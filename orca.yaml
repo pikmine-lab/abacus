@@ -1,0 +1,11 @@
+# Each Orca worktree gets its own database, URLs and dev servers
+# (scripts/orca-worktree.sh). The primary checkout keeps the shared dev database.
+scripts:
+  setup: scripts/orca-worktree.sh setup
+  archive: scripts/orca-worktree.sh archive
+setupAgentStartupPolicy: wait-for-setup
+defaultTabs:
+  - title: web
+    command: scripts/orca-worktree.sh web
+  - title: mcp
+    command: scripts/orca-worktree.sh mcp
