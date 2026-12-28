@@ -50,7 +50,7 @@ web)
   ;;
 mcp)
   mcp_url=$(sed -n 's/^MCP_URL=//p' apps/web/.env.local)
-  MCP_ALLOWED_HOSTS=$(node -e 'console.log(new URL(process.argv[1]).host)' "$mcp_url") \
+  MCP_ALLOWED_HOSTS=$(node -e 'console.log(new URL(process.argv[1]).hostname)' "$mcp_url") \
     NODE_OPTIONS=--use-system-ca exec portless "$name-mcp.abacus" \
     node --env-file=apps/web/.env.local apps/mcp/src/main.ts
   ;;
