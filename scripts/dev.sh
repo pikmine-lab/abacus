@@ -50,8 +50,8 @@ pids+=($!)
 echo "web: $public_url   mcp: $mcp_url"
 
 # One stopping stops the other, and so does removing the worktree: Next writes
-# its cache back as it is deleted, and would outlive the directory.
-root=$PWD
-while [ -e "$root/.git" ] && kill -0 "${pids[0]}" 2>/dev/null && kill -0 "${pids[1]}" 2>/dev/null; do
+# its cache back as it is deleted, and would outlive the directory. Git's own
+# record of the worktree goes even when that leaves files behind.
+while [ -d "$git_dir" ] && kill -0 "${pids[0]}" 2>/dev/null && kill -0 "${pids[1]}" 2>/dev/null; do
   sleep 1
 done
