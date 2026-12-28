@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'
 import { after, test } from 'node:test'
 import postgres, { type Sql } from 'postgres'
@@ -36,7 +37,7 @@ const databases = () =>
 
 // Each base the tests below use, dropped by name: a drop reaches its own packages only.
 after(async () => {
-  for (const base of ['a', 'one', 'two', 'drop', 'dropother', 'br', 'br_longer'])
+  for (const base of ['a', 'one', 'two', 'drop', 'dropother', 'br', 'br_longer', 'mark'])
     await dropTestDatabases(urlOf(`${run}_${base}`))
 })
 
@@ -107,6 +108,20 @@ test('a test database is created on first use, with its extensions, and migrated
     const extensions = (await sql`select extname from pg_extension`).map((row) => row.extname as string)
     for (const extension of ['vector', 'pg_trgm', 'unaccent'])
       assert.ok(extensions.includes(extension), extension)
+  })
+})
+
+// `nr setup` drops a marked database once its worktree is gone, and only a marked one.
+test('a test database created from a worktree is marked with it, elsewhere it is not', async () => {
+  const name = `${run}_mark_core`
+  await prepareTestDatabase(urlOf(name))
+  const git = (flag: string) =>
+    execFileSync('git', ['rev-parse', '--path-format=absolute', flag], { cwd: root, encoding: 'utf8' }).trim()
+  const expected = git('--git-dir') === git('--git-common-dir') ? null : `worktree ${git('--git-dir')}`
+  await query('postgres', async (sql) => {
+    const [{ mark }] =
+      await sql`select shobj_description(oid, 'pg_database') as mark from pg_database where datname = ${name}`
+    assert.equal(mark, expected)
   })
 })
 

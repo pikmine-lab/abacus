@@ -39,6 +39,11 @@ psql() { "${compose[@]}" exec -T db psql -U abacus -v ON_ERROR_STOP=1 --quiet "$
 psql -d postgres \
   -c "DROP DATABASE IF EXISTS $database WITH (FORCE)" \
   -c "CREATE DATABASE $database"
+# The mark by which `nr setup` drops it once this worktree is gone.
+git_dir=$(git rev-parse --absolute-git-dir)
+if [ "$git_dir" != "$(git rev-parse --path-format=absolute --git-common-dir)" ]; then
+  psql -d postgres -c "COMMENT ON DATABASE $database IS 'worktree ${git_dir//\'/\'\'}'"
+fi
 # The same extensions as scripts/dev-db/init.sql, which only runs on an empty volume.
 psql -d "$database" \
   -c 'create extension if not exists vector' \

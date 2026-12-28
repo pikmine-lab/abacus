@@ -95,6 +95,8 @@ Base Postgres jetable en Docker, iso socle (même image, rôle et base `abacus`,
 créées par `scripts/dev-db/init.sql`). Jamais de travail sur la base de production en local.
 
 ```sh
+nr setup         # prépare ce dossier : dépendances, base, adresses, jeu de démo
+nr dev           # lance le web et le serveur MCP, après `nr setup` s'il manque
 nr db:up         # démarre la base (port local 5544)
 nr migrate:dev   # applique les migrations dessus
 nr data:seed     # réécrit le compte de démo dans la base qu'ouvre l'app
@@ -104,18 +106,17 @@ nr db:down -v    # détruit le volume et toutes les bases, worktrees compris
 
 **Le compte de démo remplit chaque écran** : `demo@abacus.local`, mot de passe
 `demo-abacus`. `packages/data-seed` le réécrit en entier, par les services de
-`packages/core`, à chaque création de worktree et à chaque `nr data:seed` ; ce qui y est
+`packages/core`, à chaque `nr setup` et à chaque `nr data:seed` ; ce qui y est
 saisi à la main disparaît, une base non locale est refusée. Une fonctionnalité qui ajoute de
 quoi déclarer enrichit ce jeu dans la même PR, avec des noms inventés.
 
-L'app web se lance avec `pnpm --filter @abacus/web dev` et lit le `.env.local` d'`apps/web`
-(non commité) : `DATABASE_URL`, `BETTER_AUTH_SECRET`, `PUBLIC_URL` et `MCP_URL`, sans
-laquelle elle ne démarre pas. Un worktree reçoit le sien à sa création (`.config/wt.toml`,
-`orca.yaml`). Dans un worktree Orca, lancer au besoin `scripts/orca-worktree.sh web` et
-`scripts/orca-worktree.sh mcp`, chacun dans un terminal.
+Chaque worktree a sa base et ses adresses, écrites par `nr setup` dans le `.env.local`
+d'`apps/web` (non commité) ; le dossier principal garde la base `abacus`. Orca et worktrunk
+lancent `nr setup` à la création ; après un simple `git worktree add`, `nr dev` suffit. La
+base d'un worktree supprimé disparaît au `nr setup` suivant, où qu'il soit lancé.
 
-Les tests d'un paquet tournent sur sa propre base, sous l'adresse de `.env.test` (écrit à
-la création du worktree, `nr db:test:env` ailleurs). Un seul fichier :
+Les tests d'un paquet tournent sur sa propre base, sous l'adresse de `.env.test` (écrit
+par `nr setup`, ou `nr db:test:env` seul). Un seul fichier :
 `pnpm --filter @abacus/core test test/endpoints.test.ts`, chemin relatif au paquet.
 
 Un écran se valide avec `pnpm exec agent-browser`, la version épinglée du dépôt, pas une

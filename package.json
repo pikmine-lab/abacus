@@ -7,6 +7,8 @@
     "node": ">=24"
   },
   "scripts": {
+    "setup": "scripts/setup.sh",
+    "dev": "scripts/dev.sh",
     "db:up": "docker compose -f compose.dev.yml up -d --wait",
     "db:down": "docker compose -f compose.dev.yml down",
     "db:reset": "scripts/dev-db/reset.sh",
