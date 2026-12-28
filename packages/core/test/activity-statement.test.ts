@@ -939,6 +939,33 @@ async function directAssessmentRegime(user: string) {
   return { activityId, account, collector }
 }
 
+test('an invoice paid in several times: every total is the sum of its cents', async () => {
+  const user = await seedUser()
+  const activityId = await businessActivity(user, 'Instalments')
+  const account = await activityAccount(user, 'Instalment account', activityId)
+  const client = await createActor(user, { name: 'Instalment client', activityId })
+  const invoice = await insertInvoice(user, activityId, client.id, {
+    reference: 'I-1',
+    issuedOn: '2027-01-10',
+    base: 1000,
+    vat: 200,
+    withholding: 0,
+  })
+  // A third of the net each time, whose base falls on a fraction of a cent.
+  for (const on of ['2027-01-20', '2027-02-20', '2027-03-20'])
+    await payInvoice(user, invoice.id, 400, on, client.id, account)
+
+  const statement = await activityStatement(user, activityId, 2027, '2028-03-01')
+
+  assert.deepEqual(
+    statement.months.slice(0, 3).map((m) => m.revenue),
+    [333.33, 333.34, 333.33],
+  )
+  assert.equal(statement.totals.revenue, 1000)
+  assert.equal(statement.totals.vatCollected, 200)
+  assert.equal(statement.revenueByClient[0]!.amount, 1000)
+})
+
 test('a direct-assessment regime: a chosen base, an allowance by step, a schedule and a VAT balance', async () => {
   const user = await seedUser()
   const { activityId } = await directAssessmentRegime(user)
