@@ -260,7 +260,7 @@ function Line({ label, value, strong }: { label: string; value: number; strong?:
     <p className="flex items-baseline gap-2 py-px text-xs">
       <span className="text-muted-foreground">{label}</span>
       <span className={`ml-auto pl-3 font-mono tabular ${strong ? 'font-semibold' : ''}`}>
-        {format.eur(value)}
+        {format.eur(value, 2)}
       </span>
     </p>
   )

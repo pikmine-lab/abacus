@@ -408,10 +408,10 @@ export default async function ActivityPage({
           <StatTile
             hero
             label={basis.tile}
-            value={format.eur(totals.revenue)}
+            value={format.eur(totals.revenue, 2)}
             hint={
               totals.revenueOtherBasis.revenue > 0
-                ? t(`basis.${otherBasis}.other`, { amount: format.eur(totals.revenueOtherBasis.revenue) })
+                ? t(`basis.${otherBasis}.other`, { amount: format.eur(totals.revenueOtherBasis.revenue, 2) })
                 : undefined
             }
             spark={elapsed.map((m) => m.revenue)}
@@ -419,30 +419,30 @@ export default async function ActivityPage({
           />
           <StatTile
             label={t('stats.charges')}
-            value={format.eur(totals.expenses + totals.leviesPaid)}
+            value={format.eur(totals.expenses + totals.leviesPaid, 2)}
             hint={t('stats.chargesHint', {
-              expenses: format.eur(totals.expenses),
-              levies: format.eur(totals.leviesPaid),
+              expenses: format.eur(totals.expenses, 2),
+              levies: format.eur(totals.leviesPaid, 2),
             })}
           />
           {/* A net only deducts what was paid: what the rules are owed and not
               yet paid is said beside it, and taken off what may be paid out. */}
           <StatTile
             label={t('stats.net')}
-            value={format.eur(totals.net)}
-            hint={t('stats.netHint', { reserve: format.eur(statement.reserve) })}
+            value={format.eur(totals.net, 2)}
+            hint={t('stats.netHint', { reserve: format.eur(statement.reserve, 2) })}
           />
           {running ? (
             <StatTile
               label={t('stats.payable')}
-              value={format.eur(payableToSelf.amount)}
+              value={format.eur(payableToSelf.amount, 2)}
               hint={payableToSelf.shared.length > 0 ? t('stats.payableHintShared') : t('stats.payableHint')}
               href="#payable"
             />
           ) : (
             <StatTile
               label={t('stats.paid')}
-              value={format.eur(totals.paidToSelf)}
+              value={format.eur(totals.paidToSelf, 2)}
               hint={t('stats.paidHint')}
             />
           )}
@@ -529,7 +529,7 @@ export default async function ActivityPage({
                     <p className="text-[13px]">{t('payable.reserve')}</p>
                     <p className="min-w-0 truncate text-[11px] text-faint">{t('payable.reserveHint')}</p>
                     <p className="ml-auto font-mono text-[13px] tabular">
-                      {format.eur(payableToSelf.reserve)}
+                      {format.eur(payableToSelf.reserve, 2)}
                     </p>
                   </div>
                   {statement.levies.length > 0 && (
@@ -619,7 +619,7 @@ export default async function ActivityPage({
               />
             </>
           ) : (
-            <EmptyLine>{t('payable.pastYear', { amount: format.eur(totals.paidToSelf) })}</EmptyLine>
+            <EmptyLine>{t('payable.pastYear', { amount: format.eur(totals.paidToSelf, 2) })}</EmptyLine>
           )}
         </Section>
 
@@ -814,7 +814,7 @@ function Money({ value, muted, className }: { value: number; muted?: boolean; cl
     <TableCell
       className={`text-right font-mono text-[12.5px] tabular ${muted ? 'text-muted-foreground' : ''} ${className ?? ''}`}
     >
-      {format.eur(value)}
+      {format.eur(value, 2)}
     </TableCell>
   )
 }
@@ -851,7 +851,7 @@ function MoneyRow({
       <p className={`text-[13px] ${strong ? 'font-semibold' : ''}`}>{label}</p>
       {hint && <p className="min-w-0 truncate text-[11px] text-faint">{hint}</p>}
       <p className={`ml-auto font-mono text-[13px] tabular ${strong ? 'font-semibold' : ''}`}>
-        {format.eur(amount)}
+        {format.eur(amount, 2)}
       </p>
     </div>
   )
