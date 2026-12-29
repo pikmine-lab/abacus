@@ -455,7 +455,11 @@ importers:
         specifier: 3.4.9
         version: 3.4.9
 
-  packages/use-case-language: {}
+  packages/use-case-language:
+    dependencies:
+      '@abacus/platform':
+        specifier: workspace:*
+        version: link:../platform
 
   packages/use-cases:
     dependencies:

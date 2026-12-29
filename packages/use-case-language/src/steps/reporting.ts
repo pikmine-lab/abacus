@@ -1,3 +1,4 @@
+import type { RefusalCode } from '@abacus/platform'
 import type { Money } from '../index.ts'
 
 /** What a breakdown of the flows ranks: a category, its group, an actor, an activity. */
@@ -22,6 +23,8 @@ export interface Preferences {
   reading: Reading
   rankingView: RankingView
   language: Language
+  /** The one settled, or the one of the instance while nothing is. */
+  timeZone: string
 }
 
 /** The steps of overview, flows, lists, preferences. */
@@ -41,4 +44,6 @@ export interface ReportingSteps {
   setReadingPreference(reading: Reading): Promise<void>
   setRankingViewPreference(view: RankingView): Promise<void>
   setLanguagePreference(language: Language): Promise<void>
+  /** Settles the time zone the person's day is read in, as they enter it: the code of the refusal, or null once settled. */
+  setTimeZonePreference(timeZone: string): Promise<RefusalCode | null>
 }

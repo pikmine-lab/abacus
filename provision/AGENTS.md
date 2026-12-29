@@ -34,4 +34,5 @@ topologie serveur ici.
   pas secrète reste dans le provisionneur (`SPEC`).
 - Variables des conteneurs : `DATABASE_URL`, `PUBLIC_URL`, `BETTER_AUTH_SECRET`
   (obligatoire en production, sinon crash à la première requête), `PORT` (MCP), `MCP_URL`
-  (web : l'endpoint MCP donné à l'utilisateur, écrit par le provisionneur depuis `SPEC`).
+  (web : l'endpoint MCP donné à l'utilisateur, écrit par le provisionneur depuis `SPEC`),
+  `DEFAULT_TIME_ZONE` (web et MCP : le fuseau de qui n'en a pas choisi, écrit de même).

@@ -34,13 +34,14 @@ export { webSurface } from './surface.ts'
 
 const LOCAL = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
-async function signedIn(browser: Browser, env: WebEnvironment, user: CaseUser): Promise<BrowserContext> {
+/** A browser of its own, signed in as nobody, in that time zone. */
+async function openBrowser(browser: Browser, env: WebEnvironment, timeZone: string): Promise<BrowserContext> {
   // A client address of its own per case: the auth server limits sign-ins
   // and sign-ups per address, read from x-forwarded-for.
   const [a, b, c] = randomBytes(3)
   const context = await browser.newContext({
     locale: 'fr-FR',
-    timezoneId: 'Europe/Paris',
+    timezoneId: timeZone,
     extraHTTPHeaders: { 'x-forwarded-for': `10.${a}.${b}.${c}` },
   })
   context.setDefaultTimeout(env.timeoutMs)
@@ -64,6 +65,11 @@ async function signedIn(browser: Browser, env: WebEnvironment, user: CaseUser): 
   await context.route('**/*', (route) =>
     LOCAL.has(new URL(route.request().url()).hostname) ? route.continue() : route.abort(),
   )
+  return context
+}
+
+async function signedIn(browser: Browser, env: WebEnvironment, user: CaseUser): Promise<BrowserContext> {
+  const context = await openBrowser(browser, env, 'Europe/Paris')
   const host = new URL(env.webUrl).hostname
   await context.addCookies(
     user.cookie.split('; ').map((pair) => {
@@ -92,7 +98,8 @@ export function webDriver(env: WebEnvironment): Driver {
     name: 'web',
     async open(user) {
       browser ??= await chromium.launch()
-      const context = await signedIn(browser, env, user)
+      const running = browser
+      const context = await signedIn(running, env, user)
       const page = await context.newPage()
       actions ??= actionNames(
         fileURLToPath(new URL('../.next/server/server-reference-manifest.json', import.meta.url)),
@@ -109,7 +116,7 @@ export function webDriver(env: WebEnvironment): Driver {
       })
       const thrown: string[] = []
       page.on('pageerror', (error) => thrown.push(error.message))
-      const ctx = webContext(page, env)
+      const ctx = webContext(page, env, (timeZone) => openBrowser(running, env, timeZone))
       const steps: Partial<Steps> = {
         ...ledgerSteps(ctx),
         ...accountsSteps(ctx),

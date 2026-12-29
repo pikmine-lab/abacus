@@ -1,3 +1,4 @@
+import type { RefusalCode } from '@abacus/application'
 import type { FlowDimension, Language, Steps } from '@abacus/use-case-language'
 import { moneyOf, type WebContext } from './context.ts'
 
@@ -22,12 +23,17 @@ export function reportingSteps({ page, visit }: WebContext): Partial<Steps> {
     return { reading: tabs.nth(0), ranking: tabs.nth(1) }
   }
 
-  /** Clicks a tab that writes a preference on its own, and waits for the write. */
-  async function choose(tab: ReturnType<typeof page.getByRole>) {
+  /** The button of the preferences that says the time zone settled, and opens the list of the others. */
+  const timeZoneButton = () =>
+    page.getByRole('main').getByRole('button', { name: /^(Fuseau horaire|Time zone)/ })
+
+  /** Makes a gesture that writes a preference on its own, and waits for the write. */
+  async function writes(gesture: () => Promise<void>) {
     const written = page.waitForResponse((r) => r.request().method() === 'POST')
-    await tab.click()
+    await gesture()
     await written
   }
+  const choose = (tab: ReturnType<typeof page.getByRole>) => writes(() => tab.click())
 
   return {
     async readFlows({ kind, by, month }) {
@@ -97,6 +103,8 @@ export function reportingSteps({ page, visit }: WebContext): Partial<Steps> {
         reading: (await selected(reading)) === 1 ? 'accrual' : 'cash',
         rankingView: (await selected(ranking)) === 1 ? 'bars' : 'strip',
         language: LANGUAGES[language] ?? null,
+        // Named with its underscores, shown with spaces.
+        timeZone: ((await timeZoneButton().textContent()) ?? '').trim().replaceAll(' ', '_'),
       }
     },
     async setReadingPreference(value) {
@@ -113,6 +121,17 @@ export function reportingSteps({ page, visit }: WebContext): Partial<Steps> {
       // The choice is named in the language the screen speaks at that moment.
       const names = Object.keys(LANGUAGES).filter((name) => LANGUAGES[name] === language)
       await choose(page.getByRole('option', { name: new RegExp(`^(${names.join('|')})$`) }))
+    },
+    async setTimeZonePreference(timeZone) {
+      await preferences()
+      await timeZoneButton().click()
+      const field = page.getByRole('combobox', { name: 'Fuseau horaire' })
+      await field.fill(timeZone)
+      await writes(() => field.press('Enter'))
+      // Accepted, the list closes; refused, it stays open and says why.
+      const refusal = page.locator('[data-refusal]')
+      await Promise.race([refusal.waitFor(), field.waitFor({ state: 'detached' })])
+      return (await refusal.count()) ? ((await refusal.getAttribute('data-refusal')) as RefusalCode) : null
     },
   }
 }

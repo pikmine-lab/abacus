@@ -13,7 +13,8 @@ sur chaque interface déclarée, le web dans un vrai navigateur et le MCP par se
   les services de `packages/core` ; jamais par l'interface testée, jamais en base. `act` fait le geste et lit le résultat.
 - **Une lecture compare des valeurs** (`Money` en chaîne décimale), pas un format. Le web
   arrondit plusieurs montants à l'euro : les cas prennent des montants ronds.
-- **Un cas couvre le chemin nominal.** Les refus entrent dans la suite avec #192.
+- **Un cas couvre le chemin nominal, ou un refus.** Pour une entrée de la couche
+  application, l'étape rend le code du refus (`RefusalCode`), que le cas compare.
 
 ## Étapes, pilotes, inventaire
 

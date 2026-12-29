@@ -11,9 +11,11 @@ import { eur, type Steps } from '@abacus/use-case-language'
 import {
   contextFor,
   preferences,
+  Refusal,
   setLanguage,
   setRankingView,
   setReading,
+  setTimeZone,
 } from '../src/index.ts'
 import type { PreparationContext } from './context.ts'
 import { monthBounds } from './ledger.ts'
@@ -65,6 +67,15 @@ export function reportingSteps({ user }: PreparationContext): Partial<Steps> {
     },
     async setLanguagePreference(language) {
       await setLanguage(await contextFor(user.id), { language })
+    },
+    async setTimeZonePreference(timeZone) {
+      try {
+        await setTimeZone(await contextFor(user.id), { timeZone })
+        return null
+      } catch (error) {
+        if (error instanceof Refusal) return error.code
+        throw error
+      }
     },
   }
 }

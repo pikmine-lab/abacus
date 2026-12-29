@@ -21,6 +21,13 @@ import { globalSetup as startMarket, globalTeardown as stopMarket } from '@abacu
 /** The day the whole suite plays on, so no result depends on when it runs. */
 export const SUITE_DAY = '2026-06-15'
 
+/**
+ * The time zone of the instance, for whoever settled none. On the clock of the
+ * browser the web driver opens (Europe/Paris), under another name: a case then
+ * tells which of the two it reads.
+ */
+const INSTANCE_TIME_ZONE = 'Europe/Berlin'
+
 export interface Environment {
   webUrl: string
   mcpUrl: string
@@ -116,6 +123,7 @@ export function serverEnvironment(at: {
     PUBLIC_URL: at.webUrl,
     MCP_URL: at.mcpUrl,
     ABACUS_TEST_TODAY: SUITE_DAY,
+    DEFAULT_TIME_ZONE: INSTANCE_TIME_ZONE,
     NODE_OPTIONS: `--import=${import.meta.resolve('@abacus/test-harness/preload')}`,
   }
 }
@@ -166,6 +174,7 @@ export async function globalSetup(): Promise<void> {
   // The preparation driver asks the auth server with a case user's session, which this secret signs.
   process.env.BETTER_AUTH_SECRET = env.BETTER_AUTH_SECRET
   process.env.ABACUS_TEST_TODAY = SUITE_DAY
+  process.env.DEFAULT_TIME_ZONE = env.DEFAULT_TIME_ZONE
 }
 
 export async function globalTeardown(): Promise<void> {
