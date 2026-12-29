@@ -12,7 +12,10 @@ import { API } from 'typescript/sync'
 
 let compiler
 
-/** The queries of a source file, each with its line and the tables it names: { schema?, name, line }. */
+/**
+ * The queries of a source file, each with its line, whether it goes through
+ * `unsafe`, and the tables it names: { schema?, name, line }.
+ */
 export function queriesOf(source, file = 'query.ts') {
   compiler ??= new API()
   const parsed = compiler.createSourceFile(file, source)
@@ -21,27 +24,27 @@ export function queriesOf(source, file = 'query.ts') {
   const queries = []
   const visit = (node) => {
     if (node.kind === SyntaxKind.TaggedTemplateExpression) queries.push(textOf(node.template, source))
-    else if (
-      node.kind === SyntaxKind.CallExpression &&
-      node.expression.kind === SyntaxKind.PropertyAccessExpression &&
-      node.expression.name.text === 'unsafe'
-    )
-      queries.push(textOf(node.arguments[0], source))
+    else if (node.kind === SyntaxKind.CallExpression && calledName(node.expression) === 'unsafe')
+      queries.push({ ...textOf(node.arguments[0] ?? node.expression, source), unsafe: true })
     node.forEachChild(visit)
   }
   parsed.sourceFile.forEachChild(visit)
 
-  const read = queries.map(({ text, start }) => ({ start, tokens: tokensOf(text) }))
+  const read = queries.map(({ text, start, unsafe = false }) => ({ start, unsafe, tokens: tokensOf(text) }))
   // A clause named in one template may be used from a fragment written in another.
   const clauses = new Set(read.flatMap(({ tokens }) => clausesOf(tokens)))
   const lineAt = (offset) => source.slice(0, offset).split('\n').length
-  return read.map(({ start, tokens }) => ({
+  return read.map(({ start, unsafe, tokens }) => ({
     line: lineAt(start),
+    unsafe,
     tables: tablesOf(tokens)
       .filter(({ schema, name }) => schema || !clauses.has(name))
       .map(({ schema, name, at }) => ({ schema, name, line: lineAt(start + at) })),
   }))
 }
+
+/** The last name of what is called: sql.unsafe, sql['unsafe'], or unsafe taken out of it. */
+const calledName = (callee) => (callee.name ?? callee.argumentExpression ?? callee).text
 
 const LITERALS = new Set([
   SyntaxKind.StringLiteral,

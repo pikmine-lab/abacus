@@ -82,6 +82,24 @@ test('a line added for a module the base has already migrated is refused, for a 
   ])
 })
 
+test('an entry left to packages/core, or a loose tsconfig, added since the base is refused, naming it', () => {
+  for (const list of ['entries', 'looseTsconfigs']) {
+    const before = { 'architecture/legacy.json': { ...LEGACY, [list]: ['known', 'gone'] } }
+    const after = (lines) => ({ 'architecture/legacy.json': { ...LEGACY, [list]: lines } })
+    assert.deepEqual(found({ before, after: after(['known']) }), [], list)
+
+    const findings = checkLegacy(repository({ before, after: after(['known', 'added']) }), 'base')
+    assert.deepEqual(codes(findings), ['legacy_list_grew architecture/legacy.json'], list)
+    assert.match(findings[0].message, /adds added to/)
+    assert.match(findings[0].message, new RegExp(`"${list}"`))
+  }
+})
+
+test('a column written twice may be added: each step brings those of its module', () => {
+  const after = { 'architecture/legacy.json': { ...LEGACY, columns: ['ledger.movement.commitment_id'] } }
+  assert.deepEqual(found({ after }), [])
+})
+
 test('a list that shrinks passes, once its file no longer names the table', () => {
   const after = {
     'architecture/legacy.json': { ...LEGACY, tables: {} },
@@ -93,7 +111,11 @@ test('a list that shrinks passes, once its file no longer names the table', () =
 test('a base without the list, as before the first step, lets the first lines in', () => {
   const before = { 'architecture/legacy.json': null, 'migrations/0002_identity.sql': null }
   const after = {
-    'architecture/legacy.json': LEGACY,
+    'architecture/legacy.json': {
+      ...LEGACY,
+      entries: ['movement.declare'],
+      looseTsconfigs: ['tsconfig.json'],
+    },
     'migrations/0002_identity.sql': 'alter table user_preference set schema identity;\n',
   }
   assert.deepEqual(found({ before, after }), [])

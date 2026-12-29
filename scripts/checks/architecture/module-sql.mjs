@@ -1,6 +1,7 @@
 // The SQL of the modules and of the application layer. A module names its own
-// tables, each with its schema, which bears the module's name. The application
-// layer has no SQL at all.
+// tables, each with its schema, which bears the module's name, and passes its
+// values as parameters: `unsafe` sends a text as it is, and stays with the
+// platform, which runs the migrations. The application layer has no SQL at all.
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -18,7 +19,17 @@ export function checkModuleSql(root) {
   for (const owner of Object.keys(modules))
     for (const file of sourcesIn(root, `packages/${owner}/src`)) {
       read++
-      for (const { schema, name, line } of queriesIn(file).flatMap(({ tables }) => tables)) {
+      const queries = queriesIn(file)
+      for (const { line } of queries.filter(({ unsafe }) => unsafe))
+        findings.push({
+          code: 'unparameterized_sql',
+          file,
+          line,
+          message:
+            // biome-ignore lint/suspicious/noTemplateCurlyInString: shown as it is to be written.
+            'calls unsafe, which sends its text to the database as it is. Write the query as a template, sql`select … where id = ${id}`: each value then leaves as a parameter, and the tables can be checked.',
+        })
+      for (const { schema, name, line } of queries.flatMap(({ tables }) => tables)) {
         if (!schema)
           findings.push({
             code: 'unqualified_table',

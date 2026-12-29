@@ -44,6 +44,32 @@ test('the refusals name the table, its line and what to write instead', () => {
   assert.match(foreign.message, /@abacus\/ledger/)
 })
 
+test('unsafe is refused in a module, whether it is given a text or a variable', () => {
+  for (const call of [
+    "tx.unsafe('select * from identity.user_preference')",
+    'tx.unsafe(script)',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source of a file, not a template.
+    'tx.unsafe(`select 1 where ${id}`)',
+    "tx['unsafe'](script)",
+    'unsafe(script)',
+  ]) {
+    const [finding, ...others] = checkModuleSql(
+      fakeRepository({ 'packages/identity/src/read.ts': `\nexport const read = (tx) => ${call}\n` }),
+    )
+    assert.deepEqual(others, [], call)
+    assert.equal(finding?.code, 'unparameterized_sql', call)
+    assert.equal(finding.line, 2, call)
+    assert.match(finding.message, /sql`/)
+  }
+})
+
+test('unsafe is left to the platform, which runs the migrations', () => {
+  assert.deepEqual(
+    found({ 'packages/platform/src/migrate.ts': 'export const run = (tx, s) => tx.unsafe(s)\n' }),
+    [],
+  )
+})
+
 test('SQL in the application layer is refused, whatever table it names', () => {
   assert.deepEqual(found({ 'packages/application/src/gestures/x.ts': query('select 1') }), [
     'logic_in_application packages/application/src/gestures/x.ts',

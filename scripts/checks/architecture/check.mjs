@@ -11,7 +11,7 @@
 //   module_internal_imported, module_imports_legacy, logic_in_application,
 //   interface_bypasses_application;
 // - module-sql.mjs: cross_module_table_access, unqualified_table,
-//   logic_in_application;
+//   unparameterized_sql, logic_in_application;
 // - legacy.mjs: legacy_access_not_listed, legacy_list_grew, against the base of
 //   the pull request, or main outside of one.
 //

@@ -2,6 +2,10 @@
 // that does is listed under `tables` in architecture/legacy.json, by the pull
 // request that moves the table, and from then on the list only shrinks.
 //
+// `entries` and `looseTsconfigs` only shrink too, from the first pull request
+// whose base holds the file. `columns` is not compared: each step adds the
+// columns of the module it migrates, written twice until their last reader goes.
+//
 // A table belongs to a module once a migration moves it to the module's schema,
 // or creates it there.
 
@@ -21,7 +25,8 @@ export function checkLegacy(root, base) {
   const sources = sourcesIn(root, CORE)
   if (!sources.length) return [nothingToCheck(CORE)]
 
-  const { tables: listed } = readJson(root, LEGACY)
+  const legacy = readJson(root, LEGACY)
+  const listed = legacy.tables
   const moved = movedTables(root, migrations)
   const findings = []
 
@@ -43,11 +48,22 @@ export function checkLegacy(root, base) {
       })
     }
   }
-  return [...findings, ...growth(root, base, listed, migrations)]
+  return [...findings, ...growth(root, base, legacy, migrations)]
 }
 
-/** The lines added since `base` for a module that `base` had already migrated. */
-function growth(root, base, listed, migrations) {
+/** What to do instead of adding a line to a list that has no module to wait for. */
+const REMEDIES = {
+  entries:
+    'packages/core takes no new gesture or query. Remove the line, write the entry in packages/application with defineEntry, and what it does in the module that owns it.',
+  looseTsconfigs:
+    'no TypeScript project turns a strict option off any more. Remove the line, extend tsconfig.base.json without redefining its options, and fix the errors where they appear.',
+}
+
+/**
+ * The lines added since `base`: to `tables` for a module that `base` had
+ * already migrated, to `entries` and `looseTsconfigs` whatever they are.
+ */
+function growth(root, base, legacy, migrations) {
   let before
   try {
     before = readBase(root, base)
@@ -66,26 +82,38 @@ function growth(root, base, listed, migrations) {
       migrations.filter((name) => before.files.has(`migrations/${name}`)),
     ).map((table) => table.split('.')[0]),
   )
-  return Object.entries(listed).flatMap(([table, files]) => {
+  const added = Object.entries(REMEDIES).flatMap(([list, remedy]) =>
+    before.legacy
+      ? legacy[list]
+          .filter((line) => !before.legacy[list]?.includes(line))
+          .map((line) => ({
+            code: 'legacy_list_grew',
+            file: LEGACY,
+            message: `adds ${line} to "${list}", which only shrinks: ${remedy}`,
+          }))
+      : [],
+  )
+  const tables = Object.entries(legacy.tables).flatMap(([table, files]) => {
     const [owner] = table.split('.')
     if (!migrated.has(owner)) return []
     return files
-      .filter((file) => !before.tables[table]?.includes(file))
+      .filter((file) => !before.legacy?.tables[table]?.includes(file))
       .map((file) => ({
         code: 'legacy_list_grew',
         file: LEGACY,
         message: `adds ${file} to "${table}", but the module ${owner} is already migrated: its list only shrinks. Remove the line and have ${file} call @abacus/${owner}, which may need to export what is missing.`,
       }))
   })
+  return [...tables, ...added]
 }
 
-/** The list and the file names where the work left `base`. A base older than the list has an empty one. */
+/** The lists and the file names where the work left `base`. A base older than the lists has none. */
 function readBase(root, base) {
   const git = (...args) =>
     execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   const start = git('merge-base', base, 'HEAD').trim()
   const files = new Set(git('ls-tree', '-r', '--name-only', start, '--', 'migrations', LEGACY).split('\n'))
-  return { files, tables: files.has(LEGACY) ? JSON.parse(git('show', `${start}:${LEGACY}`)).tables : {} }
+  return { files, legacy: files.has(LEGACY) ? JSON.parse(git('show', `${start}:${LEGACY}`)) : undefined }
 }
 
 function movedTables(root, migrations) {
