@@ -1,22 +1,19 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
-import type { TransactionSql } from 'postgres'
-import { closeDb, db } from '../src/db/client.ts'
+import { closeDb, db, inTransaction, type Transaction } from './database.ts'
 
 after(closeDb)
 
 const UNDO = new Error('undo')
 
 /** Runs `work` in a transaction that is always rolled back: the schemas it creates never stay. */
-async function undone(work: (tx: TransactionSql) => Promise<void>): Promise<void> {
-  await db()
-    .begin(async (tx) => {
-      await work(tx)
-      throw UNDO
-    })
-    .catch((error) => {
-      if (error !== UNDO) throw error
-    })
+async function undone(work: (tx: Transaction) => Promise<void>): Promise<void> {
+  await inTransaction(async (tx) => {
+    await work(tx)
+    throw UNDO
+  }).catch((error) => {
+    if (error !== UNDO) throw error
+  })
 }
 
 test('a table moved to the schema of a module is still found by its bare name', () =>
@@ -40,3 +37,27 @@ test('a table created without a schema goes to public, whatever schemas exist', 
 
     assert.deepEqual([...rows], [{ schemaname: 'public' }])
   }))
+
+test('a transaction returns what its work returns, and keeps nothing when the work fails', async () => {
+  await db()`create table transaction_probe (id integer)`
+  try {
+    const kept = await inTransaction(async (tx) => {
+      await tx`insert into transaction_probe values (1)`
+      return ['kept']
+    })
+    assert.deepEqual(kept, ['kept'])
+
+    const failure = new Error('after the write')
+    await assert.rejects(
+      inTransaction(async (tx) => {
+        await tx`insert into transaction_probe values (2)`
+        throw failure
+      }),
+      failure,
+    )
+
+    assert.deepEqual([...(await db()`select id from transaction_probe`)], [{ id: 1 }])
+  } finally {
+    await db()`drop table transaction_probe`
+  }
+})
