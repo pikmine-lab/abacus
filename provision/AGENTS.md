@@ -11,9 +11,10 @@ fraîchement construit.
 - **Deux temps** (`provision/src/deploy.ts`) : mcp seul, qui migre la base, puis toute la
   pile. L'ancien web reste en service jusqu'à la fin de la migration, et tourne donc quelques
   secondes sur la base migrée.
-- **Job `deploy` rouge** : le déploiement suivant, ou le même job relancé, le répare. Si c'est
-  le premier temps, l'ancien web est resté en service. Le journal est dans Dokploy, au nom du
-  tag.
+- **Job `deploy` rouge** : le déploiement suivant, ou le même job relancé, le répare. Ne
+  relancer que celui du dernier commit de `main` : un plus ancien remet ses images et annule
+  le run en attente. Au premier temps, l'ancien web est resté en service. Le journal est dans
+  Dokploy, au nom du tag.
 - **Rollback** : relancer le provisionneur avec un tag antérieur
   (`IMAGE_TAG=sha-… node src/provision.ts` depuis `provision/`, tags visibles sur GHCR), hors
   d'un déploiement de `main` en cours. La base garde ses migrations.

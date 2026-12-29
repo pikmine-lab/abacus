@@ -33,8 +33,10 @@ on:
 # On main, one run at a time, from its tests to its deployment. Two deployments
 # never overlap, and an older commit whose build took longer never lands on top
 # of a newer one. A commit pushed while a run is going waits for it; only the
-# latest one waits, since it holds the others. Everywhere else, a group of its
-# own: nothing waits.
+# latest one waits, since it holds the others. A run started again by hand
+# queues like a new one: that of an older commit takes the place of the one
+# waiting, then puts the older images back. Everywhere else, a group of its own:
+# nothing waits.
 concurrency:
   group: ${{ github.ref == 'refs/heads/main' && 'ci-main' || github.run_id }}
 
