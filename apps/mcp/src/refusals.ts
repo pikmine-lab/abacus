@@ -18,7 +18,8 @@ export const REFUSALS: Readonly<Record<RefusalCode, string>> = {
     'No rate is known for that currency on that date. Check the ISO code (USD, GBP…); if it is right, ask the user for the euros the bank moved and pass them as eurAmount.',
   rate_not_read:
     'What this works on kept changing while its exchange rate was being read, so nothing was written. Read it again before retrying (list_commitments, list_movements or list_invoices): the next occurrence may no longer be the one the user meant. The rate itself is not in question, so do not ask them for euros.',
-  bad_amount: 'An amount is always positive',
+  bad_amount:
+    'An amount is always positive, and one in a foreign currency must be worth at least one euro cent once converted. Check the amount and its currency.',
   bad_month:
     'A month is written YYYY-MM (2026-08). Pass the month the movement is about, not a description of it.',
   note_too_long: `A note holds ${NOTE_MAX_LENGTH} characters at most`,
