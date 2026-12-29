@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { type Refused, setTimeZonePreferenceAction } from '@/lib/actions'
 import { useFormat } from '@/lib/format'
+import { currentName, namesOf } from '@/lib/time-zone-names'
 import { cn } from '@/lib/utils'
 
 /** A time zone is named with underscores and read, or typed, with spaces: "America/New_York". */
@@ -42,10 +43,10 @@ export function TimeZonePreference({ value, today }: { value: string; today: str
           <PopoverTrigger asChild>
             <Button
               variant="outline"
-              aria-label={t('current', { timeZone: spaced(value) })}
+              aria-label={t('current', { timeZone: spaced(currentName(value)) })}
               className="min-w-44 justify-between px-3 font-normal"
             >
-              {spaced(value)}
+              {spaced(currentName(value))}
               <ChevronDownIcon className="opacity-50" />
             </Button>
           </PopoverTrigger>
@@ -60,9 +61,11 @@ export function TimeZonePreference({ value, today }: { value: string; today: str
 
 /**
  * Every time zone the browser knows, searched by name, the browser's own on
- * top: it is nearly always the one wanted. A browser does not list every name
- * there is, so a name nothing matches can be sent as typed. The server says
- * whether it is a time zone, and what it refuses stays in the field.
+ * top: it is nearly always the one wanted. A place that changed name is listed
+ * under the current one, whichever the browser gives, and found by both. A
+ * browser does not list every name there is, so a name nothing matches can be
+ * sent as typed. The server says whether it is a time zone, and what it refuses
+ * stays in the field.
  */
 function TimeZoneSearch({ value, onSettled }: { value: string; onSettled: () => void }) {
   const t = useTranslations('settings.timeZone')
@@ -74,14 +77,14 @@ function TimeZoneSearch({ value, onSettled }: { value: string; onSettled: () => 
   const [pointed, setPointed] = useState<string | null>(null)
 
   const [{ own, others }] = useState(() => {
-    const own = new Intl.DateTimeFormat().resolvedOptions().timeZone
-    // UTC is one, and browsers leave it out of their list.
-    const all = new Set(['UTC', ...Intl.supportedValuesOf('timeZone')])
+    const own = currentName(new Intl.DateTimeFormat().resolvedOptions().timeZone)
+    // UTC is one, and some browsers leave it out of their list.
+    const all = new Set(['UTC', ...Intl.supportedValuesOf('timeZone').map(currentName).sort()])
     return { own, others: [...all].filter((timeZone) => timeZone !== own) }
   })
   const term = fold(spaced(text)).trim()
   const matching = (timeZones: string[]) =>
-    timeZones.filter((timeZone) => fold(spaced(timeZone)).includes(term))
+    timeZones.filter((timeZone) => namesOf(timeZone).some((name) => fold(spaced(name)).includes(term)))
   const groups = [
     { heading: t('browser'), timeZones: matching([own]) },
     { heading: t('all'), timeZones: matching(others) },
@@ -131,7 +134,7 @@ function TimeZoneSearch({ value, onSettled }: { value: string; onSettled: () => 
       )}
     >
       <span className="truncate">{words}</span>
-      {timeZone === value && <CheckIcon className="ml-auto size-3.5 shrink-0" />}
+      {timeZone === currentName(value) && <CheckIcon className="ml-auto size-3.5 shrink-0" />}
     </div>
   )
 
