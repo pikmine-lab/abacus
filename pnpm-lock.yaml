@@ -333,6 +333,9 @@ importers:
       '@abacus/identity':
         specifier: workspace:*
         version: link:../identity
+      '@abacus/market':
+        specifier: workspace:*
+        version: link:../market
       '@abacus/platform':
         specifier: workspace:*
         version: link:../platform
@@ -386,6 +389,9 @@ importers:
       '@abacus/identity':
         specifier: workspace:*
         version: link:../identity
+      '@abacus/market':
+        specifier: workspace:*
+        version: link:../market
       '@abacus/platform':
         specifier: workspace:*
         version: link:../platform
@@ -434,6 +440,19 @@ importers:
       decimal.js:
         specifier: ^10.6.0
         version: 10.6.0
+    devDependencies:
+      '@abacus/test-harness':
+        specifier: workspace:*
+        version: link:../test-harness
+
+  packages/market:
+    dependencies:
+      '@abacus/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@abacus/platform':
+        specifier: workspace:*
+        version: link:../platform
     devDependencies:
       '@abacus/test-harness':
         specifier: workspace:*

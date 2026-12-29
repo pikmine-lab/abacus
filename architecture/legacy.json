@@ -1,5 +1,9 @@
 {
-  "tables": {},
+  "tables": {
+    "market.instrument": ["packages/core/src/db/datasources/investments.ts"],
+    "market.instrument_price": ["packages/core/src/db/datasources/investments.ts"],
+    "market.instrument_quote": ["packages/core/src/db/datasources/investments.ts"]
+  },
   "columns": [],
   "entries": [
     "movement.declare",
