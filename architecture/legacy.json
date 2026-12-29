@@ -1,5 +1,7 @@
 {
-  "tables": {},
+  "tables": {
+    "identity.user_preference": ["packages/core/src/db/datasources/preferences.ts"]
+  },
   "columns": [],
   "entries": [],
   "looseTsconfigs": ["tsconfig.json", "apps/web/tsconfig.json", "packages/use-cases/tsconfig.json"]
