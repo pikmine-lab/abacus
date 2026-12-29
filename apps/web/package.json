@@ -10,6 +10,8 @@
     "test": "node --env-file-if-exists=../../.env.test --import @abacus/test-harness/preload --test-global-setup=./node_modules/@abacus/test-harness/src/setup.ts --test"
   },
   "dependencies": {
+    "@abacus/application": "workspace:*",
+    "@abacus/auth": "workspace:*",
     "@abacus/core": "workspace:*",
     "@better-auth/oauth-provider": "1.7.6",
     "better-auth": "1.7.6",

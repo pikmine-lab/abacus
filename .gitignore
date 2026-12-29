@@ -10,6 +10,9 @@ dist/
 next-env.d.ts
 *.tsbuildinfo
 
+# The coverage report each package's tests write.
+coverage/
+
 # This repository is public: no secret may ever be committed.
 # Runtime configuration arrives through Dokploy environment variables.
 .env
