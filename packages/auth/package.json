@@ -9,12 +9,12 @@
     "./oauth-clients": "./src/oauth-clients.ts"
   },
   "dependencies": {
-    "@better-auth/cimd": "1.7.6",
-    "@better-auth/mcp": "1.7.6",
-    "@better-auth/oauth-provider": "1.7.6",
-    "better-auth": "1.7.6",
+    "@better-auth/cimd": "1.7.32",
+    "@better-auth/mcp": "1.7.32",
+    "@better-auth/oauth-provider": "1.7.32",
+    "better-auth": "1.7.32",
     "pg": "^8.23.0",
-    "zod": "4.4.3"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@abacus/test-harness": "workspace:*",
