@@ -1,9 +1,6 @@
-import { auth } from '@abacus/auth'
-import { today } from '@abacus/core/domain/period'
 import { listActivities, listCategories } from '@abacus/core/services/catalog'
 import { listInputs, listLevies, listThresholds } from '@abacus/core/services/levies'
-import { headers } from 'next/headers'
-import { notFound, redirect } from 'next/navigation'
+import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import {
   InputFiche,
@@ -20,6 +17,7 @@ import { EntrySheet } from '@/components/entry-sheet'
 import { MasterDetail, NewEntryLink, type Part, PartTabs } from '@/components/master-detail'
 import { EmptyLine, PageBody, PageHeader } from '@/components/page-shell'
 import { entryHref } from '@/lib/entry-href'
+import { requestContext } from '@/lib/request-context'
 
 export const dynamic = 'force-dynamic'
 
@@ -44,9 +42,7 @@ export default async function ActivitySettingsPage({
   params: Promise<{ activityId: string }>
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const session = await auth.api.getSession({ headers: await headers() })
-  if (!session) redirect('/login')
-  const userId = session.user.id
+  const { userId, today: now } = await requestContext()
   const { activityId } = await params
   const query = await searchParams
   const t = await getTranslations('regime.page')
@@ -75,7 +71,6 @@ export default async function ActivitySettingsPage({
     listThresholds(userId, activity.id),
     listCategories(userId),
   ])
-  const now = today()
   const names = levies.map((levy) => ({ id: levy.id, name: levy.name }))
 
   const part: PartKey = PARTS.find((p) => p === query.part) ?? 'rules'

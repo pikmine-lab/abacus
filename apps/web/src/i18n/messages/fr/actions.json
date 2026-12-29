@@ -16,10 +16,5 @@
   },
   "levy": {
     "payeeMissing": "Indique qui a été payé."
-  },
-  "preferences": {
-    "unknownReading": "Lecture inconnue.",
-    "unknownRankingView": "Affichage inconnu.",
-    "unknownLanguage": "Langue inconnue."
   }
 }

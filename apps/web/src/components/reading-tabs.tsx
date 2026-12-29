@@ -1,6 +1,6 @@
 'use client'
 
-import type { Reading } from '@abacus/core/domain'
+import type { Reading } from '@abacus/application/vocabulary'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useOptimistic, useTransition } from 'react'

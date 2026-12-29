@@ -1,6 +1,4 @@
-import { auth } from '@abacus/auth'
 import type { ThresholdMeasure } from '@abacus/core/domain'
-import { today } from '@abacus/core/domain/period'
 import { listAccounts } from '@abacus/core/services/accounts'
 import {
   type ActivityAlert,
@@ -26,9 +24,7 @@ import {
   spendingBreakdown,
 } from '@abacus/core/services/reports'
 import { CircleAlertIcon } from 'lucide-react'
-import { headers } from 'next/headers'
 import Link from 'next/link'
-import { redirect } from 'next/navigation'
 import type { useTranslations } from 'next-intl'
 import { getTranslations } from 'next-intl/server'
 import { BalanceChart } from '@/components/balance-chart'
@@ -44,6 +40,7 @@ import type { Format } from '@/lib/format'
 import { getFormat } from '@/lib/format-server'
 import { previousWindow, resolvePeriod, seriesFrom } from '@/lib/period'
 import { currentReading } from '@/lib/reading'
+import { requestContext } from '@/lib/request-context'
 import { daysBetween } from '@/lib/utils'
 
 export const dynamic = 'force-dynamic'
@@ -66,10 +63,8 @@ export default async function OverviewPage({
 }: {
   searchParams: Promise<{ period?: string; ref?: string; reading?: string }>
 }) {
-  const session = await auth.api.getSession({ headers: await headers() })
-  if (!session) redirect('/login')
-  const userId = session.user.id
-  const now = today()
+  const context = await requestContext()
+  const { userId, today: now } = context
   const params = await searchParams
   const [t, screens, alertWords, words, periodWords, format] = await Promise.all([
     getTranslations('home'),
@@ -82,7 +77,7 @@ export default async function OverviewPage({
   const periodContext = { t: periodWords, format }
   const period = resolvePeriod(periodContext, params, now)
   const previous = previousWindow(periodContext, period)
-  const reading = await currentReading(params, userId)
+  const reading = await currentReading(params, context)
 
   const [
     accounts,

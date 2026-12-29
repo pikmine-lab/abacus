@@ -155,5 +155,8 @@
   "bad_count": "A plan has a whole number of payments.",
   "schedule_sum_mismatch": "The plan doesn’t add up to what’s owed.",
   "unknown_currency": "This currency does not exist.",
-  "note_too_long": "A note holds 500 characters at most."
+  "note_too_long": "A note holds 500 characters at most.",
+  "unauthenticated": "Your session has ended: sign in again.",
+  "invalid_input": "This value is not accepted.",
+  "invalid_time_zone": "No time zone has that name. It is written like Europe/Paris."
 }

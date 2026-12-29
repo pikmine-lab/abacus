@@ -165,7 +165,7 @@ function CardFields({
           />
         </Field>
         <Field label={t('cardForm.expiresEnd')} name="expiryMonth">
-          <MonthField name="expiryMonth" value={expiry} onValueChange={setExpiry} />
+          <MonthField name="expiryMonth" today={today} value={expiry} onValueChange={setExpiry} />
         </Field>
       </div>
       <Tabs value={mode} onValueChange={(v) => setMode(v as DebitMode)}>

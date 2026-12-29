@@ -1,3 +1,4 @@
+import type { Reading } from '@abacus/application/vocabulary'
 import type {
   ActivityMass,
   BreakdownGroup,
@@ -6,7 +7,6 @@ import type {
   FlowCut,
   FlowKind,
   FlowPlace,
-  Reading,
 } from '@abacus/core/services/reports'
 import {
   flowLeaves,

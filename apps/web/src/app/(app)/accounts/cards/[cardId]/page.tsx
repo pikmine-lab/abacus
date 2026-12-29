@@ -1,15 +1,13 @@
-import { auth } from '@abacus/auth'
 import type { Movement } from '@abacus/core/domain'
 import { isValidOn } from '@abacus/core/domain/card'
-import { addPeriod, endOfMonth, today } from '@abacus/core/domain/period'
+import { addPeriod, endOfMonth } from '@abacus/core/domain/period'
 import { listAccounts } from '@abacus/core/services/accounts'
 import { listActors } from '@abacus/core/services/actors'
 import { cardStatements, listCards } from '@abacus/core/services/cards'
 import { listActivities, listCategories } from '@abacus/core/services/catalog'
 import { listCommitmentsWithProgress, monthlyEquivalentEur } from '@abacus/core/services/commitments'
 import { listMovements } from '@abacus/core/services/movements'
-import { headers } from 'next/headers'
-import { notFound, redirect } from 'next/navigation'
+import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { BankCard } from '@/components/bank-card'
 import { CardActions, ValidateStatement } from '@/components/card-forms'
@@ -20,6 +18,7 @@ import { EmptyLine, PageBody, PageHeader } from '@/components/page-shell'
 import { StatementFold } from '@/components/statement-fold'
 import { getFormat } from '@/lib/format-server'
 import { movementFormOptions } from '@/lib/movement-form-data'
+import { requestContext } from '@/lib/request-context'
 
 export const dynamic = 'force-dynamic'
 
@@ -31,11 +30,8 @@ export const dynamic = 'force-dynamic'
  * the page, since they are what a renewed card has to be given again.
  */
 export default async function CardPage({ params }: { params: Promise<{ cardId: string }> }) {
-  const session = await auth.api.getSession({ headers: await headers() })
-  if (!session) redirect('/login')
-  const userId = session.user.id
+  const { userId, today: now } = await requestContext()
   const { cardId } = await params
-  const now = today()
   const [t, format] = await Promise.all([getTranslations('accounts'), getFormat()])
   // "le 25", or "en fin de mois" for the 31st, which is how a bank says it.
   const day = (d: number) => (d === 31 ? t('card.monthEnd') : t('card.day', { day: d }))

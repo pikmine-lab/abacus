@@ -285,7 +285,13 @@ export function MovementForm({
               open state is the attachment, exactly as it is for an advance. */}
           {monthOpen && (
             <Field className="mt-2" label={t('form.accrualMonth')} name="accrualMonth">
-              <MonthField name="accrualMonth" anchor={day} value={month} onValueChange={setMonth} />
+              <MonthField
+                name="accrualMonth"
+                today={today}
+                anchor={day}
+                value={month}
+                onValueChange={setMonth}
+              />
             </Field>
           )}
         </div>

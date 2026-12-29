@@ -1,7 +1,5 @@
-import { auth } from '@abacus/auth'
 import type { MovementKind } from '@abacus/core/domain'
 import { ADVANCE_FILTERS, shareState } from '@abacus/core/domain/advance'
-import { today } from '@abacus/core/domain/period'
 import { listAccounts } from '@abacus/core/services/accounts'
 import { listActors } from '@abacus/core/services/actors'
 import { listCards } from '@abacus/core/services/cards'
@@ -13,9 +11,7 @@ import {
   MOVEMENT_SORTS,
   selectionTotals,
 } from '@abacus/core/services/movements'
-import { headers } from 'next/headers'
 import Link from 'next/link'
-import { redirect } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { getTranslations } from 'next-intl/server'
 import { ActionCard } from '@/components/composition'
@@ -36,6 +32,7 @@ import { getFormat } from '@/lib/format-server'
 import { movementFormOptions } from '@/lib/movement-form-data'
 import { resolvePeriod } from '@/lib/period'
 import { currentReading } from '@/lib/reading'
+import { requestContext } from '@/lib/request-context'
 import { sorter } from '@/lib/sort'
 import { idParam, NONE } from '@/lib/utils'
 
@@ -55,15 +52,14 @@ export default async function MovementsPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const session = await auth.api.getSession({ headers: await headers() })
-  if (!session) redirect('/login')
-  const userId = session.user.id
+  const context = await requestContext()
+  const { userId, today } = context
   const params = await searchParams
   const t = await getTranslations('movements')
   const format = await getFormat()
   // A ledger opens on its whole history, newest first and cut at a page: a
   // search then finds what is remembered without first guessing its date.
-  const period = resolvePeriod({ t: await getTranslations('common.period'), format }, params, today(), 'all')
+  const period = resolvePeriod({ t: await getTranslations('common.period'), format }, params, today, 'all')
 
   const limit = Number(params.limit) > 0 ? Math.min(Number(params.limit), 1000) : PAGE_SIZE
 
@@ -90,7 +86,7 @@ export default async function MovementsPage({
   // is settled in SQL: the list is cut at `limit`, so ordering what came back
   // would rank the page and pass it off as the ledger.
   const sort = sorter('sort', MOVEMENT_SORTS, DEFAULT_MOVEMENT_SORT, params)
-  const reading = await currentReading(params, userId)
+  const reading = await currentReading(params, context)
 
   const filters = {
     from: period.from,
@@ -163,7 +159,7 @@ export default async function MovementsPage({
     // sent lands in a table that stays readable next to it.
     <EntryDock>
       {/* A row opens its movement in the place the declaration takes. */}
-      <MovementPanel {...options} links={links} today={today()} from="movements">
+      <MovementPanel {...options} links={links} today={today} from="movements">
         <PeriodHeader
           title={t('title')}
           period={period}
@@ -181,7 +177,7 @@ export default async function MovementsPage({
                     remaining: format.eur(Number(i.remainingAmount), 2),
                   }),
                 }))}
-                today={today()}
+                today={today}
               />
             </EntrySheet>
           }
@@ -197,7 +193,7 @@ export default async function MovementsPage({
         <PageBody className="gap-6">
           {openClaimRows.length > 0 && (
             <ActionCard label={t('list.toRecover')}>
-              <OutstandingAdvances claims={openClaimRows} today={today()} back={PATH} />
+              <OutstandingAdvances claims={openClaimRows} today={today} back={PATH} />
             </ActionCard>
           )}
 

@@ -1,5 +1,3 @@
-import { auth } from '@abacus/auth'
-import { today } from '@abacus/core/domain/period'
 import { listAccounts } from '@abacus/core/services/accounts'
 import { listActors } from '@abacus/core/services/actors'
 import { listCards } from '@abacus/core/services/cards'
@@ -17,8 +15,6 @@ import {
   pendingOccurrences,
   sortCommitments,
 } from '@abacus/core/services/commitments'
-import { headers } from 'next/headers'
-import { redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import type { CommitmentWithProgress } from '@/components/commitment-blocks'
 import { CommitmentFocus } from '@/components/commitment-focus'
@@ -33,6 +29,7 @@ import { SortMenu } from '@/components/sort'
 import { getFormat } from '@/lib/format-server'
 import { cardChoices } from '@/lib/movement-form-data'
 import { railMarks } from '@/lib/rail-marks'
+import { requestContext } from '@/lib/request-context'
 import { type Sorter, sorter } from '@/lib/sort'
 
 export const dynamic = 'force-dynamic'
@@ -49,9 +46,7 @@ export default async function RecurringExpensesPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const session = await auth.api.getSession({ headers: await headers() })
-  if (!session) redirect('/login')
-  const userId = session.user.id
+  const { userId, today: now } = await requestContext()
   const params = await searchParams
   const { error } = params
   const t = await getTranslations('recurring')
@@ -127,7 +122,6 @@ export default async function RecurringExpensesPage({
     ),
   )
   const pendingOut = pending.filter((p) => p.commitment.direction === 'outgoing' && p.placement === null)
-  const now = today()
 
   const cost = (lines: CommitmentWithProgress[]) => lines.reduce((sum, c) => sum + monthlyEquivalentEur(c), 0)
   // In euros at the latest rate: a USD plan's remainder cannot be added as-is.

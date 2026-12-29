@@ -1,5 +1,3 @@
-import { auth } from '@abacus/auth'
-import { today } from '@abacus/core/domain/period'
 import { listAccounts } from '@abacus/core/services/accounts'
 import { listActors } from '@abacus/core/services/actors'
 import { listActivities, listCategories } from '@abacus/core/services/catalog'
@@ -11,8 +9,6 @@ import {
   monthlyEquivalentEur,
   pendingOccurrences,
 } from '@abacus/core/services/commitments'
-import { headers } from 'next/headers'
-import { redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { CommitmentFocus } from '@/components/commitment-focus'
 import { NewCommitmentForm } from '@/components/commitment-forms'
@@ -26,6 +22,7 @@ import { PendingOccurrences } from '@/components/pending-occurrences'
 import { SortMenu } from '@/components/sort'
 import { getFormat } from '@/lib/format-server'
 import { railMarks } from '@/lib/rail-marks'
+import { requestContext } from '@/lib/request-context'
 import { sorter } from '@/lib/sort'
 
 export const dynamic = 'force-dynamic'
@@ -42,9 +39,7 @@ export default async function RecurringIncomePage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const session = await auth.api.getSession({ headers: await headers() })
-  if (!session) redirect('/login')
-  const userId = session.user.id
+  const { userId, today: now } = await requestContext()
   const params = await searchParams
   const { error } = params
   const t = await getTranslations('recurring')
@@ -65,7 +60,6 @@ export default async function RecurringIncomePage({
   const active = incoming.filter((c) => !c.cancelledOn)
   const stopped = incoming.filter((c) => c.cancelledOn)
   const pendingIn = pending.filter((p) => p.commitment.direction === 'incoming')
-  const now = today()
 
   const monthly = active.reduce((sum, c) => sum + monthlyEquivalentEur(c), 0)
   const accountNames = new Map(accounts.map((a) => [a.id, a.name]))

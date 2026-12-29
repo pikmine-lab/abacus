@@ -1,6 +1,4 @@
-import { auth } from '@abacus/auth'
-import { today } from '@abacus/core/domain/period'
-import { rankingViewPreference } from '@abacus/core/services/preferences'
+import { preferences } from '@abacus/application'
 import type { BreakdownMass, BreakdownRow, FlowKind } from '@abacus/core/services/reports'
 import {
   firstDeclaredDay,
@@ -9,8 +7,6 @@ import {
   spendingBreakdown,
   spendingByCategoryGroup,
 } from '@abacus/core/services/reports'
-import { headers } from 'next/headers'
-import { redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { BreakdownBars } from '@/components/breakdown-bars'
 import { Figure, FigureRow } from '@/components/composition'
@@ -28,6 +24,7 @@ import { moneyMap } from '@/lib/money-map-tree'
 import { paceMonths } from '@/lib/pace'
 import { previousWindow, readingQualifier, resolvePeriod } from '@/lib/period'
 import { currentReading } from '@/lib/reading'
+import { requestContext } from '@/lib/request-context'
 
 export const dynamic = 'force-dynamic'
 
@@ -58,10 +55,8 @@ export default async function AnalysisPage({
     view?: string
   }>
 }) {
-  const session = await auth.api.getSession({ headers: await headers() })
-  if (!session) redirect('/login')
-  const userId = session.user.id
-  const now = today()
+  const context = await requestContext()
+  const { userId, today: now } = context
   const params = await searchParams
   const [t, screens, mapWords, unset, words, periodWords, format] = await Promise.all([
     getTranslations('analysis'),
@@ -75,7 +70,7 @@ export default async function AnalysisPage({
   const periodContext = { t: periodWords, format }
   const period = resolvePeriod(periodContext, params, now)
   const previous = previousWindow(periodContext, period)
-  const reading = await currentReading(params, userId)
+  const reading = await currentReading(params, context)
   // Every flow figure says when the accrual reading is in force, as on the
   // overview; the band above them also names the whole months it covers.
   const flowQualifier = reading === 'accrual' ? periodWords('accrual') : undefined
@@ -100,7 +95,7 @@ export default async function AnalysisPage({
     : groupBy === 'categoryGroup'
       ? spendingByCategoryGroup(userId, period.from, period.to, kind, reading)
       : spendingBreakdown(userId, period.from, period.to, groupBy, kind, reading)
-  const [breakdown, tree, view, totals, previousTotals, monthly] = await Promise.all([
+  const [breakdown, tree, { rankingView: view }, totals, previousTotals, monthly] = await Promise.all([
     ranking,
     map
       ? moneyMap({
@@ -123,7 +118,7 @@ export default async function AnalysisPage({
         })
       : null,
     // How the ranking is drawn is the person's to settle, in Réglages.
-    rankingViewPreference(userId),
+    preferences(context, {}),
     flowTotals(userId, period.from, period.to, reading),
     previous ? flowTotals(userId, previous.from, previous.to, reading) : null,
     band ? monthlyFlows(userId, band.from, band.to, reading) : [],

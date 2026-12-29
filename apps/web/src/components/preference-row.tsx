@@ -1,3 +1,15 @@
+import type { Refused } from '@/lib/actions'
+
+/** Why the last choice was refused, beside its control. The code says it to whoever reads the page by program. */
+export function PreferenceRefusal({ refused }: { refused: Refused | null }) {
+  if (!refused) return null
+  return (
+    <span role="alert" data-refusal={refused.code} className="text-[11px] text-destructive">
+      {refused.message}
+    </span>
+  )
+}
+
 /**
  * One preference: its name, what it does shown on an example rather than
  * explained, and the control at the end of the line. The example follows the
