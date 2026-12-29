@@ -19,7 +19,6 @@ import {
 } from '@abacus/core/services/movements'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
-import { GUIDANCE } from '../refusals.ts'
 import {
   requireAccountByName,
   requireActivityByName,
@@ -29,7 +28,7 @@ import {
   requireCommitment,
   requireInvoice,
 } from '../resolve.ts'
-import { clearable, fail, isoDate, ok, orderedBy, run, sortDirection } from './shared.ts'
+import { clearable, fail, isoDate, lineError, ok, orderedBy, run, sortDirection } from './shared.ts'
 
 /** Who owes what of an expense, as the tools that declare and correct one take it. */
 export const expectedRefunds = z
@@ -330,9 +329,7 @@ export function registerMovementTools(server: McpServer, context: Context): void
             ...(createdActor ? { createdActor } : {}),
           })
         } catch (e) {
-          if (e instanceof DomainError)
-            results.push({ index, ok: false, error: GUIDANCE[e.code] ?? e.message })
-          else throw e
+          results.push({ index, ok: false, error: lineError(e) })
         }
       }
       const failed = results.filter((r) => !(r as { ok: boolean }).ok).length

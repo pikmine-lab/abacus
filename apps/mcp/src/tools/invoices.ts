@@ -1,4 +1,3 @@
-import { DomainError } from '@abacus/core/domain/errors'
 import { listActors } from '@abacus/core/services/actors'
 import { listActivities } from '@abacus/core/services/catalog'
 import {
@@ -12,14 +11,13 @@ import {
 } from '@abacus/core/services/invoices'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
-import { GUIDANCE } from '../refusals.ts'
 import {
   requireAccountByName,
   requireActivityByName,
   requireActorByName,
   requireInvoice,
 } from '../resolve.ts'
-import { clearable, fail, isoDate, ok, run } from './shared.ts'
+import { clearable, fail, isoDate, lineError, ok, run } from './shared.ts'
 
 /** Percent, as printed on an invoice. */
 const rate = z.number().min(0).max(100)
@@ -156,9 +154,7 @@ export function registerInvoiceTools(server: McpServer, userId: string): void {
             ...(created ? { createdClient: actor.name } : {}),
           })
         } catch (e) {
-          if (e instanceof DomainError)
-            results.push({ index, ok: false, error: GUIDANCE[e.code] ?? e.message })
-          else throw e
+          results.push({ index, ok: false, error: lineError(e) })
         }
       }
       const failed = results.filter((r) => !(r as { ok: boolean }).ok).length
