@@ -11,6 +11,7 @@
  *   - A fresh compose is created as sourceType "github" with an empty file; it
  *     has to be updated to "raw" with the YAML inline before it can deploy.
  *   - Deployments are asynchronous: the call returns "queued", not a result.
+ *     The result is read in the list of deployments (deploy.ts).
  *   - Some responses nest the whole compose object, environment included:
  *     never log a response as-is.
  */
@@ -79,10 +80,16 @@ export type Project = { projectId: string; name: string; environments?: Environm
 export type Compose = {
   composeId: string
   name: string
+  /** Name Dokploy gives the Compose project. */
+  appName: string
   sourceType: string
   composeFile: string
   env?: string
+  /** Replaces what Dokploy passes to `docker` when it is not empty. */
+  command: string
 }
+/** `status` is "running", "done", "error" or "cancelled". */
+export type Deployment = { deploymentId: string; title: string; description: string | null; status: string }
 export type Domain = { domainId: string; host: string; port?: number; serviceName?: string }
 
 export const projects = {
@@ -94,9 +101,17 @@ export const compose = {
   one: (composeId: string) => query<Compose>('compose.one', { composeId }),
   create: (o: { name: string; description: string; environmentId: string; composeType: string }) =>
     mutate<Compose>('compose.create', o),
-  update: (o: { composeId: string; sourceType?: string; composeFile?: string; env?: string }) =>
-    mutate<Compose>('compose.update', o),
-  deploy: (composeId: string) => mutate<unknown>('compose.deploy', { composeId }),
+  update: (o: {
+    composeId: string
+    sourceType?: string
+    composeFile?: string
+    env?: string
+    command?: string
+  }) => mutate<Compose>('compose.update', o),
+  deploy: (o: { composeId: string; title: string; description: string }) =>
+    mutate<unknown>('compose.deploy', o),
+  cleanQueues: (composeId: string) => mutate<unknown>('compose.cleanQueues', { composeId }),
+  deployments: (composeId: string) => query<Deployment[]>('deployment.allByCompose', { composeId }),
 }
 
 export const domains = {

@@ -8,8 +8,15 @@ fraîchement construit.
 - **Le provisionneur ne supprime jamais rien.** `node provision/src/provision.ts --dry-run`
   montre l'écart sans agir ; en local, ses variables viennent d'un `.env` de `provision`,
   jamais commité.
+- **Deux temps** (`provision/src/deploy.ts`) : mcp seul, qui migre la base, puis toute la
+  pile. L'ancien web reste en service jusqu'à la fin de la migration, et tourne donc quelques
+  secondes sur la base migrée.
+- **Job `deploy` rouge** : le déploiement suivant, ou le même job relancé, le répare. Si c'est
+  le premier temps, l'ancien web est resté en service. Le journal est dans Dokploy, au nom du
+  tag.
 - **Rollback** : relancer le provisionneur avec un tag antérieur
-  (`IMAGE_TAG=sha-… node src/provision.ts` depuis `provision/`, tags visibles sur GHCR).
+  (`IMAGE_TAG=sha-… node src/provision.ts` depuis `provision/`, tags visibles sur GHCR), hors
+  d'un déploiement de `main` en cours. La base garde ses migrations.
 - **Images** : `ghcr.io/pikmine-lab/abacus-web` (Next standalone) et `abacus-mcp`, qui migre
   la base à son démarrage sous verrou advisory. Tags `sha-<court>` immuables, plus `latest`.
 - **Stack** : `deploy/docker-compose.yml`, projet Dokploy `abacus`, réseau
