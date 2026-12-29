@@ -684,6 +684,14 @@ test('instalments rounded to the euro still add up to the period', async () => {
     statement.schedule.map((e) => e.amount),
     [301, 300],
   )
+
+  // A stated amount keeps its cents, on one date or several.
+  await db()`update levy set fixed_amount = 123.45 where activity_id = ${activityId}`
+  const stated = await activityStatement(user, activityId, 2026, '2026-07-01')
+  assert.deepEqual(
+    stated.schedule.map((e) => e.amount),
+    [62, 61.45],
+  )
 })
 
 test('a payment naming no due date of its rule is refused', async () => {
@@ -1239,6 +1247,21 @@ test('a provisional rule settles the year it ran ahead of, as a dated entry of t
       [2027, 2400, '2028-06-01', 'upcoming'],
     ],
   )
+
+  // Rounded to the euro, the closed year is rounded once: 36010 at 20 % is
+  // 7202, not twelve times a rounded month (600).
+  await db()`update levy set rounding = 'unit' where activity_id = ${activityId}`
+  await declareMovement(user, {
+    happenedOn: '2027-06-16',
+    amount: 10,
+    sourceActorId: client.id,
+    targetAccountId: account,
+  })
+  const rounded = await activityStatement(user, activityId, 2027, '2028-03-01')
+  assert.equal(
+    rounded.schedule.find((e) => e.entry === 'regularization' && e.forFiscalYear === 2027)?.amount,
+    2402,
+  )
 })
 
 // ---------------------------------------------------------------------------
@@ -1309,6 +1332,14 @@ test('a settling rule provisions the base as declared, and the closed year bills
   // months at the row's minimum. Bounding the provision as well would bill
   // that same gap a second time.
   assert.equal(2880 + 1440, (12 * 1200 * 30) / 100)
+
+  // Rounded to the euro, so is the gap of the year: twelve times 120.15.
+  const bounds = { ...BOUNDS, rows: [BOUNDS.rows[0]!, { upTo: null, minBase: 1200.5, maxBase: 3000 }] }
+  await db()`
+    update levy set rounding = 'unit', elective = ${db().json(bounds)} where activity_id = ${activityId}
+  `
+  const rounded = await activityStatement(user, activityId, 2027, '2028-03-01')
+  assert.equal(rounded.schedule.find((e) => e.entry === 'regularization')?.amount, 1442)
 })
 
 test('a quarterly instalment on a yearly measure takes its quarter, the rate staying the rate', async () => {

@@ -726,7 +726,7 @@ class StatementEngine {
         if (chosen === null) continue
         total += deadzoneAdjustment(levy.elective, definitive.result.base.base, chosen).amount
       }
-      return total
+      return roundAs(total, row.rounding)
     }
     // The periods ran on an older year or on a stated figure; the definitive
     // amount is the same rule read on the closed year itself, which is what
@@ -736,7 +736,7 @@ class StatementEngine {
     let provisional = 0
     for (const period of periods) provisional += (await this.evaluate(levy, period)).amount
     return roundAs(
-      settlementDifference(definitive.result.net * periods.length, provisional),
+      settlementDifference(definitive.result.exactNet * periods.length, provisional),
       levy.row.rounding,
     )
   }
@@ -1023,7 +1023,10 @@ async function buildStatement(
         // is still worth listing, because the return is owed either way.
         // Each is what the instalments so far come to less what the ones before
         // came to, so that rounded instalments still add up to the period.
-        const upTo = (n: number) => roundAs((evaluated.result.net * n) / window.instalments, row.rounding)
+        const upTo = (n: number) =>
+          n === window.instalments
+            ? evaluated.result.net
+            : roundAs((evaluated.result.net * n) / window.instalments, row.rounding)
         const amount = round2(upTo(window.instalment) - upTo(window.instalment - 1))
         const nilReturn = nilReturns.some((n) => sameDue(n, due))
         // A zero resting on a figure never stated is unknown, and nothing

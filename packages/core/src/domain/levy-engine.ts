@@ -563,6 +563,8 @@ export interface LevyResult {
   credits: number
   /** `gross − credits`, signed: below zero it is what the rule gives back. */
   net: number
+  /** `net` before the collector's rounding, for what multiplies it before rounding. */
+  exactNet: number
   elective?: ElectiveResolution
   exempt: boolean
   replaced: boolean
@@ -575,11 +577,19 @@ export interface LevyResult {
  */
 export function evaluateLevy(computation: LevyComputation): LevyResult {
   const effects = computation.modifiers ?? effectsOf([])
-  const rounding = computation.rounding ?? 'cent'
+  // A stated amount is what the collector asked for: nothing of it is rounded.
+  const rounding = computation.amount.form === 'fixed' ? 'cent' : (computation.rounding ?? 'cent')
   const resolved = resolveBase({ ...computation.base, coefficientModifiers: effects.coefficients })
   const base = { ...resolved, base: roundAs(resolved.base, rounding) }
-  if (effects.exempt) return { base, gross: 0, credits: 0, net: 0, exempt: true, replaced: false }
-  const computed = computeAmount(computation.amount, base.base)
+  if (effects.exempt)
+    return { base, gross: 0, credits: 0, net: 0, exactNet: 0, exempt: true, replaced: false }
+  const amount = computation.amount
+  const computed = computeAmount(
+    amount.form === 'elective_base' && amount.chosenBase !== null
+      ? { ...amount, chosenBase: roundAs(amount.chosenBase, rounding) }
+      : amount,
+    base.base,
+  )
   const replaced = effects.replaceAmount !== null
   const gross = replaced ? effects.replaceAmount! : computed.gross * effects.rateFactor
   const { credits, net } = applyCredits(
@@ -593,6 +603,7 @@ export function evaluateLevy(computation: LevyComputation): LevyResult {
     gross,
     credits,
     net: roundAs(net, rounding),
+    exactNet: net,
     elective: computed.elective,
     exempt: false,
     replaced,
@@ -775,5 +786,7 @@ export function round2(value: number): number {
  */
 export function roundAs(value: number, rounding: LevyRounding): number {
   if (rounding === 'cent') return value
-  return Math.sign(value) * Math.round(Math.abs(round2(value)))
+  // Six decimals only clear the floating-point noise: rounding to the cent
+  // first would carry 522.496 up to 523.
+  return Math.sign(value) * Math.round(Number(Math.abs(value).toFixed(6)))
 }
