@@ -6,6 +6,9 @@ const nextConfig: NextConfig = {
   transpilePackages: ['@abacus/core'],
   // Self-contained server bundle for the Docker image.
   output: 'standalone',
+  // Upgrades are decided in an issue. Left on, `next dev` adds upgrade
+  // instructions for agents to AGENTS.md and can stop to ask for an upgrade.
+  experimental: { agentUpgrade: false },
   // Never framed: a framed consent page lets another site overlay it and
   // trick the click that hands an AI client the account. Nothing here is meant
   // to be embedded, so the rule holds for every page.

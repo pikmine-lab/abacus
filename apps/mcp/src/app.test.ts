@@ -6,10 +6,12 @@ import { after, before, beforeEach, test } from 'node:test'
 import { auth } from '@abacus/core/auth'
 import { listAuthorizations, revokeAuthorization } from '@abacus/core/authorizations'
 import { authIssuer, MCP_SCOPE, PREREGISTERED_CLIENT_IDS } from '@abacus/core/oauth'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { toNodeHandler } from '@modelcontextprotocol/node'
 import { setupDb, teardownDb, truncateAll } from '../../../packages/core/test/helpers.ts'
-import { createApp } from './app.ts'
+import { createApp, MAX_REQUEST_BYTES } from './app.ts'
 import { protect } from './auth.ts'
+import { MAX_TOOL_INPUT_ELEMENTS } from './server.ts'
 
 /**
  * The whole authorization flow a client runs, against the real authorization
@@ -234,4 +236,126 @@ test('a revoked client keeps the access token it holds until it expires, the aut
   await revokeAuthorization(userId, authorization!.consentId, headers)
 
   assert.equal((await whoAmI(mcpRequest(tokens.access_token))).status, 200)
+})
+
+/** Serves the app on a free port for the time of `use`, given its MCP endpoint. */
+async function serving(use: (url: string) => Promise<void>): Promise<void> {
+  const server = createApp().listen(0, '127.0.0.1')
+  try {
+    if (!server.listening) await new Promise((resolve) => server.once('listening', resolve))
+    await use(`http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`)
+  } finally {
+    server.close()
+  }
+}
+
+type Reply = { isError?: boolean; text: string }
+
+/** Authorizes a client for a new user, then lets `use` call the tools with its token. */
+async function callingTools(
+  use: (call: (name: string, args: Record<string, unknown>) => Promise<Reply>) => Promise<void>,
+): Promise<void> {
+  const tokens = await connect((await signUp()).cookie)
+  await serving(async (url) => {
+    const client = new Client({ name: 'test-client', version: '0.0.0' })
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(url), {
+        requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } },
+      }),
+    )
+    try {
+      await use(async (name, args) => {
+        const reply = (await client.callTool({ name, arguments: args })) as {
+          isError?: boolean
+          content: { text: string }[]
+        }
+        return { isError: reply.isError, text: reply.content.map((c) => c.text).join('\n') }
+      })
+    } finally {
+      await client.close()
+    }
+  })
+}
+
+test('the largest calls the tools are made for go through', async () => {
+  await callingTools(async (call) => {
+    const answer = async (name: string, args: Record<string, unknown>) => {
+      const reply = await call(name, args)
+      assert.ok(!reply.isError, reply.text)
+      return JSON.parse(reply.text)
+    }
+    await answer('manage_accounts', { action: 'create', name: 'Compte courant', behavior: 'payment' })
+
+    // A month-by-month plan over thirty years, restated whole with its ids.
+    const { commitmentId } = await answer('declare_financing', {
+      label: 'Maison',
+      actor: 'Banque du Port',
+      account: 'Compte courant',
+      totalAmount: 360_000,
+      installmentsTotal: 360,
+      firstDueOn: '2026-01-05',
+      createUnknownActor: true,
+    })
+    const plan = await answer('manage_financing_schedule', { action: 'show', commitment: commitmentId })
+    const installments = plan.installments.map(
+      ({ id, dueOn }: { id: string; dueOn: string }, index: number) => ({
+        id,
+        dueOn,
+        amount: 1000.25 + (index % 2) / 2,
+      }),
+    )
+    const revised = await answer('manage_financing_schedule', {
+      action: 'revise',
+      commitment: commitmentId,
+      installments,
+    })
+    assert.equal(revised.installments.length, 360)
+
+    // Several months of statements taken over in one batch, each line annotated.
+    const { results } = await answer('declare_movements', {
+      createUnknownActors: true,
+      movements: Array.from({ length: 300 }, (_, index) => ({
+        date: '2026-03-14',
+        amount: 12.34 + index,
+        type: 'expense',
+        account: 'Compte courant',
+        actor: 'Supermarché du Port',
+        ghost: false,
+        month: '2026-03',
+        note: `Paiement par carte, ligne ${index} du relevé, courses de la semaine et entretien`,
+      })),
+    })
+    assert.equal(results.filter((line: { ok: boolean }) => line.ok).length, 300)
+  })
+})
+
+test('a call with more values than any tool needs is refused by name, and the next one is served', async () => {
+  await callingTools(async (call) => {
+    const accounts = Array.from({ length: MAX_TOOL_INPUT_ELEMENTS }, () => 'x')
+    const refused = await call('manage_activities', { action: 'set_accounts', accounts })
+    assert.equal(refused.isError, true)
+    assert.match(refused.text, /manage_activities.*more than the maximum of 5000 elements/)
+
+    assert.ok(!(await call('manage_accounts', { action: 'list' })).isError)
+  })
+})
+
+test('a request over the size limit is answered 413 as a JSON-RPC error, whatever its content type', async () => {
+  await serving(async (url) => {
+    const post = (contentType: string, bytes: number) =>
+      fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': contentType, accept: 'application/json, text/event-stream' },
+        body: JSON.stringify('x'.repeat(bytes - 2)),
+      })
+    for (const contentType of ['application/json', 'text/plain']) {
+      const refused = await post(contentType, MAX_REQUEST_BYTES + 1)
+      assert.equal(refused.status, 413, contentType)
+      const { jsonrpc, error } = (await refused.json()) as { jsonrpc: string; error: { message: string } }
+      assert.equal(jsonrpc, '2.0')
+      assert.match(error.message, /102400 bytes/)
+    }
+    // Within the limit, the request reaches the token check.
+    assert.equal((await post('text/plain', MAX_REQUEST_BYTES)).status, 401)
+  })
 })
