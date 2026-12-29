@@ -148,7 +148,14 @@ async function ensureCompose(refs: ComposeRef[], environmentId: string, secrets:
   if (DRY_RUN) return planned(`compose ${SPEC.service}`, `deploy in two steps: ${why}`)
 
   console.log(`  > deploying compose ${SPEC.service} in two steps: ${why}`)
-  await deployInTwoSteps({ dokploy: compose, composeId, appName: current.appName, wanted, release: imageTag })
+  await deployInTwoSteps({
+    dokploy: compose,
+    composeId,
+    appName: current.appName,
+    previous: { sourceType: current.sourceType, composeFile: current.composeFile, env: current.env ?? '' },
+    wanted,
+    release: imageTag,
+  })
   updated(`compose ${SPEC.service}`, `${imageTag} deployed`)
 }
 

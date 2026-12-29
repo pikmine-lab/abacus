@@ -6,6 +6,7 @@ import type { Deployment } from './dokploy.ts'
 const APP = 'compose-abacus'
 const { mcp: MCP_ONLY, stack: WHOLE_STACK } = commands(APP)
 const wanted = { sourceType: 'raw', composeFile: 'services: {}', env: 'IMAGE_TAG=sha-0000002' }
+const previous = { sourceType: 'raw', composeFile: 'services: { web: {} }', env: 'IMAGE_TAG=sha-0000001' }
 
 type Outcome = 'done' | 'error' | 'cancelled' | 'never ends' | 'never starts'
 
@@ -15,12 +16,14 @@ type Outcome = 'done' | 'error' | 'cancelled' | 'never ends' | 'never starts'
  */
 class FakeDokploy implements Dokploy {
   now = 0
-  config: Record<string, string> = { command: '', env: 'IMAGE_TAG=sha-0000001' }
+  config: Record<string, string> = { ...previous, command: '' }
   /** What each deployment of the provisioner started with. */
   ran: Record<string, string>[] = []
   rows: Deployment[] = []
   /** Reads that fail before the next one answers. */
   failingReads = 0
+  /** Says which updates fail, from what they write. */
+  refuses: (config: Record<string, string>) => boolean = () => false
   onRead = () => {}
   #queue: { title: string; description: string; outcome: Outcome }[] = []
   #running: { row: Deployment; outcome: Outcome; since: number } | undefined
@@ -37,6 +40,7 @@ class FakeDokploy implements Dokploy {
   }
 
   async update({ composeId: _, ...config }: { composeId: string }) {
+    if (this.refuses(config)) throw new Error('compose.update -> HTTP 502')
     Object.assign(this.config, config)
   }
 
@@ -95,6 +99,7 @@ const deploy = (dokploy: FakeDokploy) =>
     dokploy,
     composeId: 'abacus',
     appName: APP,
+    previous,
     wanted,
     release: 'sha-0000002',
     clock: dokploy.clock,
@@ -141,7 +146,40 @@ describe('a deployment in two steps', () => {
     await assert.rejects(deploy(dokploy), /never started/)
     assert.equal(dokploy.queued, 0)
     assert.deepEqual(dokploy.ran, [])
-    assert.equal(dokploy.config.command, WHOLE_STACK)
+  })
+
+  // The provisioner run again compares what Dokploy holds with what it wants:
+  // left there, a release that was never deployed would read as up to date.
+  it('puts the previous configuration back when the first step never started', async () => {
+    const dokploy = new FakeDokploy('never starts')
+    await assert.rejects(deploy(dokploy), /never started/)
+    assert.deepEqual(dokploy.config, { ...previous, command: WHOLE_STACK })
+  })
+
+  it('keeps the new configuration when the second step never started', async () => {
+    const dokploy = new FakeDokploy('done', 'never starts')
+    await assert.rejects(deploy(dokploy), /step 2 of 2.*never started/)
+    assert.deepEqual(dokploy.config, { ...wanted, command: WHOLE_STACK })
+    assert.match(unfinished(dokploy.rows) ?? '', /between its two steps/)
+  })
+
+  it('tries again to put the whole command back when Dokploy does not answer', async () => {
+    const dokploy = new FakeDokploy()
+    let refusals = 3
+    dokploy.refuses = (config) => config.command === WHOLE_STACK && refusals-- > 0
+    await deploy(dokploy)
+    assert.deepEqual(
+      dokploy.ran.map((config) => config.command),
+      [MCP_ONLY, WHOLE_STACK],
+    )
+  })
+
+  it('says why the first step failed even when nothing can be put back', async () => {
+    const dokploy = new FakeDokploy('never starts')
+    dokploy.refuses = (config) => config.command === WHOLE_STACK
+    await assert.rejects(deploy(dokploy), /never started/)
+    // Not the command of the whole stack: the next run sees it and starts over.
+    assert.equal(dokploy.config.command, MCP_ONLY)
   })
 
   // An earlier provisioner, run again to roll back, does not write the command:

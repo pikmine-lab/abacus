@@ -28,6 +28,8 @@ import type { Deployment } from './dokploy.ts'
  */
 export const TIME_LIMIT_MS = 9 * 60_000
 const POLL_MS = 5_000
+/** How long to insist when Dokploy does not take the whole command back. */
+const PUT_BACK_MS = 60_000
 
 const FIRST_STEP = 'step 1 of 2: mcp and its migrations'
 const SECOND_STEP = 'step 2 of 2: the whole stack'
@@ -61,14 +63,44 @@ export async function deployInTwoSteps(o: {
   dokploy: Dokploy
   composeId: string
   appName: string
+  /** What Dokploy holds now, put back when nothing was deployed. */
+  previous: Configuration
   wanted: Configuration
   /** Names the deployments in Dokploy: the image tag. */
   release: string
   log?: (line: string) => void
   clock?: { now(): number; sleep(ms: number): Promise<unknown> }
 }): Promise<void> {
-  const { dokploy, composeId, wanted, log = console.log, clock = { now: () => performance.now(), sleep } } = o
+  const {
+    dokploy,
+    composeId,
+    previous,
+    wanted,
+    log = console.log,
+    clock = { now: () => performance.now(), sleep },
+  } = o
   const command = commands(o.appName)
+
+  /** Tries until there is a result. Dokploy may be restarting: only the deadline makes it a failure. */
+  async function insist<T>(deadline: number, late: string, attempt: () => Promise<T | undefined>) {
+    while (true) {
+      let unanswered = ''
+      try {
+        const result = await attempt()
+        if (result !== undefined) return result
+      } catch (error) {
+        unanswered = `, last answer: ${error instanceof Error ? error.message : error}`
+      }
+      if (clock.now() >= deadline) throw new Error(`${late}${unanswered}`)
+      await clock.sleep(POLL_MS)
+    }
+  }
+
+  const putBack = (configuration?: Configuration) =>
+    insist(clock.now() + PUT_BACK_MS, 'the whole command could not be put back', async () => {
+      await dokploy.update({ composeId, ...configuration, command: command.stack })
+      return true
+    })
 
   async function run(step: string, stepCommand: string): Promise<void> {
     const title = `${o.release}, ${step}`
@@ -77,35 +109,27 @@ export async function deployInTwoSteps(o: {
     const deadline = clock.now() + TIME_LIMIT_MS
 
     /** Reads this deployment until it is as expected. */
-    async function until(expected: (d: Deployment) => boolean, late: string): Promise<Deployment> {
-      let unanswered = ''
-      while (true) {
-        try {
-          const found = (await dokploy.deployments(composeId)).find((d) => d.description === description)
-          unanswered = ''
-          if (found && expected(found)) return found
-        } catch (error) {
-          // Dokploy may be restarting: only the deadline makes it a failure.
-          unanswered = `, last answer: ${error instanceof Error ? error.message : error}`
-        }
-        if (clock.now() >= deadline) throw new Error(`${late}${unanswered}`)
-        await clock.sleep(POLL_MS)
-      }
-    }
+    const until = (expected: (d: Deployment) => boolean, late: string) =>
+      insist(deadline, late, async () =>
+        (await dokploy.deployments(composeId)).find((d) => d.description === description && expected(d)),
+      )
 
-    await dokploy.update({ composeId, ...wanted, command: stepCommand })
     try {
+      await dokploy.update({ composeId, ...wanted, command: stepCommand })
       await dokploy.deploy({ composeId, title, description })
       await until(() => true, 'never started')
     } catch (error) {
-      // Left in the queue, it would run on its own later, with the command below.
+      // Left in the queue, it would run on its own later.
       await dokploy.cleanQueues(composeId).catch(() => {})
+      // The next run looks for a gap with what Dokploy holds: a configuration
+      // written there and never deployed would hide it. Should this fail too,
+      // the command limited to mcp is a gap in itself.
+      if (stepCommand !== command.stack) await putBack(previous).catch(() => {})
       throw error
-    } finally {
-      // Dokploy has read the command. It goes back at once: a provisioner from
-      // before the two steps, run again to roll back, does not write it.
-      if (stepCommand !== command.stack) await dokploy.update({ composeId, command: command.stack })
     }
+    // Dokploy has read the command. It goes back at once: a provisioner from
+    // before the two steps, run again to roll back, does not write it.
+    if (stepCommand !== command.stack) await putBack()
 
     const ended = await until(
       (d) => d.status !== 'running',
