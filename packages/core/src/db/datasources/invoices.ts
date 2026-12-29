@@ -61,9 +61,9 @@ export async function paidSoFar(tx: Executor, invoiceId: string, except?: string
 
 export interface InvoiceFilters {
   /** These invoices only: the ones a list of movements settles. */
-  ids?: string[]
-  activityId?: string
-  actorId?: string
+  ids?: string[] | undefined
+  activityId?: string | undefined
+  actorId?: string | undefined
 }
 
 /**

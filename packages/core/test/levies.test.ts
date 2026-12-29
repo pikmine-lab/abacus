@@ -431,7 +431,8 @@ test('a rule settled by an expense in its category is history: it closes, it is 
   await addModifier(user, base.id, { label: 'Exo', effect: 'exempt' })
   await deleteLevy(user, base.id)
   assert.equal((await listLevies(user, activity)).length, 1)
-  const [{ count }] = await db()<{ count: string }[]>`select count(*) from levy_modifier`
+  const [row] = await db()<{ count: string }[]>`select count(*) from levy_modifier`
+  const count = row?.count
   assert.equal(Number(count), 0)
 })
 

@@ -157,26 +157,26 @@ export interface SubscriptionInput {
   label: string
   actorId: string
   accountId: string
-  direction?: 'outgoing' | 'incoming'
-  categoryId?: string
-  activityId?: string
+  direction?: 'outgoing' | 'incoming' | undefined
+  categoryId?: string | undefined
+  activityId?: string | undefined
   amount: number
   /** ISO 4217 code the commitment bills in; each occurrence converts like any movement. */
-  currency?: string
+  currency?: string | undefined
   periodUnit: PeriodUnit
-  periodCount?: number
+  periodCount?: number | undefined
   firstDueOn: string
-  judgment?: Judgment
-  judgmentNote?: string
-  engagedUntil?: string
+  judgment?: Judgment | undefined
+  judgmentNote?: string | undefined
+  engagedUntil?: string | undefined
   /** Outgoing only: the card it is billed to, which must debit `accountId`. */
-  cardId?: string
+  cardId?: string | undefined
   /**
    * Outgoing only: who pays part of each occurrence back, and how much of it,
    * in the billing currency. Every confirmed occurrence is an advance on
    * these shares (see advances.ts).
    */
-  refundShares?: ShareInput[]
+  refundShares?: ShareInput[] | undefined
 }
 
 export async function createSubscription(
@@ -236,33 +236,33 @@ export interface FinancingInput {
   label: string
   actorId: string
   accountId: string
-  categoryId?: string
-  activityId?: string
+  categoryId?: string | undefined
+  activityId?: string | undefined
   installmentsTotal: number
   /**
    * What is owed in total. The default schedule is built from it: equal
    * amounts, the rounding cent landing on the last one, one period apart.
    */
-  totalAmount?: number
+  totalAmount?: number | undefined
   /**
    * The plan spelled out, when it is not N equal amounts on the same day: a
    * prorated first month, a date pushed off a weekend, uneven thirds. It
    * replaces the generated schedule and its sum must match the total.
    */
-  installments?: InstallmentInput[]
+  installments?: InstallmentInput[] | undefined
   /** ISO 4217 code the whole plan is written in: total, installments, nominal. */
-  currency?: string
-  periodUnit?: PeriodUnit
-  periodCount?: number
+  currency?: string | undefined
+  periodUnit?: PeriodUnit | undefined
+  periodCount?: number | undefined
   firstDueOn: string
   /** The card its installments are charged to, which must debit `accountId`. */
-  cardId?: string
+  cardId?: string | undefined
   /**
    * Who pays part of it back: per instalment (each confirmed one is an
    * advance on its share), or on the total, paid back on a rhythm of their
    * own. One way for everyone (see advances.ts).
    */
-  refundShares?: CommitmentShareInput[]
+  refundShares?: CommitmentShareInput[] | undefined
 }
 
 /**
@@ -274,8 +274,8 @@ export function defaultSchedule(input: {
   totalAmount: number
   installmentsTotal: number
   firstDueOn: string
-  periodUnit?: PeriodUnit
-  periodCount?: number
+  periodUnit?: PeriodUnit | undefined
+  periodCount?: number | undefined
 }): InstallmentInput[] {
   const unit = input.periodUnit ?? 'month'
   const count = input.periodCount ?? 1

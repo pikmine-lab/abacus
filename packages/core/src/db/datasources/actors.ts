@@ -128,12 +128,12 @@ export async function updateActorRow(
 /** Which of an actor's movements a reattachment looks at. */
 export interface ReattachScope {
   /** Only the movements from this day on. */
-  from?: string
+  from?: string | undefined
   /**
    * The activity the actor was attached to before: the movements still
    * carrying it were inheriting it and come along with those carrying none.
    */
-  previousActivityId?: string | null
+  previousActivityId?: string | null | undefined
 }
 
 /**

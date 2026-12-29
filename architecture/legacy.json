@@ -108,5 +108,5 @@
     "operations"
   ],
   "looseTsconfigs": ["tsconfig.json", "apps/web/tsconfig.json", "packages/use-cases/tsconfig.json"],
-  "withoutTsconfig": ["apps/mcp", "packages/core", "packages/data-seed"]
+  "withoutTsconfig": ["apps/mcp", "packages/data-seed"]
 }

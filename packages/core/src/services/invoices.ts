@@ -43,21 +43,21 @@ import { declareMovementIn, rateNeedsOf } from './movements.ts'
 export interface DeclareInvoiceInput {
   activityId: string
   actorId: string
-  reference?: string
+  reference?: string | undefined
   issuedOn: string
-  dueOn?: string
+  dueOn?: string | undefined
   /** Excluding VAT, in `currency`. */
   baseAmount: number
   /** Percent. Omitted: the client's default, then the activity's. */
-  vatRate?: number
+  vatRate?: number | undefined
   /** Omitted: computed from the rate, rounded to the cent. Given: kept as written. */
-  vatAmount?: number
+  vatAmount?: number | undefined
   /** Percent, on the base. Omitted: the client's default, else none. */
-  withholdingRate?: number
-  withholdingAmount?: number
+  withholdingRate?: number | undefined
+  withholdingAmount?: number | undefined
   /** ISO 4217. Omitted: the activity's currency. */
-  currency?: string
-  note?: string
+  currency?: string | undefined
+  note?: string | undefined
 }
 
 export type InvoiceState = 'pending' | 'overdue' | 'paid' | 'cancelled'
@@ -389,12 +389,12 @@ function withState(invoice: Invoice, paid: string, on: string): InvoiceView {
 
 export interface ListInvoicesFilters {
   /** These invoices only: the ones a list of movements settles. */
-  ids?: string[]
-  activityId?: string
-  actorId?: string
-  state?: InvoiceState
+  ids?: string[] | undefined
+  activityId?: string | undefined
+  actorId?: string | undefined
+  state?: InvoiceState | undefined
   /** The day states are read against: the person's own unless given. */
-  on?: string
+  on?: string | undefined
 }
 
 /** Every invoice of the selection with its state, newest issue first. */
