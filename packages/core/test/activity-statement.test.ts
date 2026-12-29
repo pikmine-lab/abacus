@@ -12,7 +12,7 @@ import {
 } from '../src/services/activityStatement.ts'
 import { createActor } from '../src/services/actors.ts'
 import { createActivity, createCategory, setActivityAccounts } from '../src/services/catalog.ts'
-import { deleteLevy } from '../src/services/levies.ts'
+import { createLevy, deleteLevy } from '../src/services/levies.ts'
 import { declareMovement } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 
@@ -456,6 +456,60 @@ function periodStarting(statement: Awaited<ReturnType<typeof activityStatement>>
   const entry = statement.schedule.find((e) => e.entry === 'period' && e.period.from === from)
   assert.ok(entry, `no period starting ${from}`)
   return entry
+}
+
+/** A monthly rule its collector rounds to the euro, on one July of 2003.40. */
+async function roundedRegime(userId: string) {
+  const activityId = await businessActivity(userId, 'Freelance', { startedOn: '2026-01-01' })
+  const account = await activityAccount(userId, 'Pro', activityId)
+  const client = await createActor(userId, { name: 'ACME', activityId })
+  const collector = await createActor(userId, { name: 'Collector' })
+  const social = await createCategory(userId, 'Social contributions')
+  const levy = await createLevy(userId, {
+    activityId,
+    name: 'Contributions',
+    kind: 'social',
+    validFrom: '2026-01-01',
+    baseMeasure: 'revenue',
+    amountForm: 'rate',
+    rate: 25.6,
+    period: 'month',
+    due: { type: 'end_of_next_month' },
+    settlementCategoryId: social.id,
+    rounding: 'unit',
+  })
+  await declareMovement(userId, {
+    happenedOn: '2026-07-15',
+    amount: 2003.4,
+    sourceActorId: client.id,
+    targetAccountId: account,
+  })
+  return { activityId, account, collector, levy }
+}
+
+// The base is rounded first (2003), then the amount (512.77 gives 513).
+for (const [paid, reserve] of [
+  [513, 0],
+  [400, 113],
+] as const) {
+  test(`a rounded rule paid ${paid} of 513 keeps ${reserve}, and nothing from the cents`, async () => {
+    const user = await seedUser()
+    const { activityId, account, collector, levy } = await roundedRegime(user)
+    await confirmLevyPayment(user, {
+      levyId: levy.id,
+      periodStart: '2026-07-01',
+      amount: paid,
+      date: '2026-08-10',
+      accountId: account,
+      actorId: collector.id,
+    })
+    const statement = await activityStatement(user, activityId, 2026, '2026-08-20')
+    assert.equal(periodStarting(statement, '2026-07-01').amount, 513)
+    const contributions = levyNamed(statement, 'Contributions')
+    assert.equal(contributions.accrued, 513)
+    assert.equal(contributions.reserve, reserve)
+    assert.equal(contributions.overpaid, 0)
+  })
 }
 
 test('a payment early in its window settles the period it names, not the one that just closed', async () => {

@@ -148,6 +148,7 @@ function view(levy: LevyWithModifiers, names: Map<string, string>, categories: M
       deductible: levy.deductible,
       passThrough: levy.passThrough,
     },
+    rounding: levy.rounding,
     note: levy.note ?? undefined,
     modifiers: levy.modifiers.map(modifierView),
   }
@@ -389,6 +390,12 @@ export function registerLevyTools(server: McpServer, userId: string): void {
           .boolean()
           .optional()
           .describe('Neither revenue nor charge: VAT, collected for the state and owed to it'),
+        rounding: z
+          .enum(['cent', 'unit'])
+          .optional()
+          .describe(
+            'How the collector rounds the base, then the amount: unit (whole unit of currency, half up; French levies) or cent (default)',
+          ),
         note: z.string().nullable().optional(),
         modifierLabel: z
           .string()
@@ -511,6 +518,7 @@ export function registerLevyTools(server: McpServer, userId: string): void {
                   : (await requireCategoryByName(userId, a.settlementCategory)).id,
             deductible: a.deductible,
             passThrough: a.passThrough,
+            rounding: a.rounding,
             note: a.note,
           }
           const [byId, categories] = await Promise.all([names(), categoryNames()])

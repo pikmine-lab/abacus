@@ -504,6 +504,8 @@ export type LevyMeasure =
 export type PeriodRef = 'current' | 'ytd' | 'year' | 'year-1' | 'year-2' | 'rolling-12'
 export type BaseScale = 'none' | 'per_month' | 'per_period' | 'annualized'
 export type AmountForm = 'rate' | 'brackets' | 'elective_base' | 'fixed' | 'none'
+export type LevyRounding = 'cent' | 'unit'
+
 export type LevyPeriod = 'month' | 'quarter' | 'half' | 'year'
 export type Regularization = 'none' | 'annual_deadzone' | 'provisional_then_settled'
 
@@ -555,6 +557,8 @@ export interface Levy {
   settlementCategoryId: string | null
   deductible: boolean
   passThrough: boolean
+  /** How the collector rounds, hence how the rule is computed (migration 0034). */
+  rounding: LevyRounding
   note: string | null
 }
 

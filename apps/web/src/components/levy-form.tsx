@@ -72,6 +72,7 @@ export interface LevyDraft {
   settlementCategoryId: string | null
   deductible: boolean
   passThrough: boolean
+  rounding: string
   note: string | null
 }
 
@@ -884,6 +885,13 @@ export function LevyForm({
           <span>
             {t('passThrough')}
             <span className="block text-[11px] text-faint">{t('passThroughHint')}</span>
+          </span>
+        </Label>
+        <Label className="flex items-start gap-2 text-[12.5px] font-normal text-foreground">
+          <Checkbox name="roundToUnit" defaultChecked={draft?.rounding === 'unit'} className="mt-px" />
+          <span>
+            {t('roundToUnit')}
+            <span className="block text-[11px] text-faint">{t('roundToUnitHint')}</span>
           </span>
         </Label>
         <TextField name="note" label={t('note')} defaultValue={draft?.note ?? ''} />

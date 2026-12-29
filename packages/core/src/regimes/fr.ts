@@ -44,6 +44,7 @@ const SOCIAL_LEVY = {
   name: 'Cotisations sociales',
   settlementCategory: 'Cotisations sociales',
   kind: 'social',
+  rounding: 'unit',
   validFrom: '2026-01-01',
   source: SOCIAL_SOURCE,
   baseMeasure: 'revenue',
@@ -82,6 +83,7 @@ const TRAINING_LEVY = {
   name: 'Contribution à la formation professionnelle',
   settlementCategory: 'Formation professionnelle',
   kind: 'other',
+  rounding: 'unit',
   validFrom: '2026-01-01',
   source: {
     url: 'https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000044056633',
@@ -107,6 +109,7 @@ const CFE_LEVY = {
   name: 'Cotisation foncière des entreprises',
   settlementCategory: 'Impôts locaux',
   kind: 'other',
+  rounding: 'unit',
   validFrom: '2026-01-01',
   source: {
     url: 'https://entreprendre.service-public.gouv.fr/vosdroits/F23547',
@@ -128,6 +131,7 @@ const VAT_LEVY = {
   name: 'TVA',
   settlementCategory: 'TVA',
   kind: 'vat',
+  rounding: 'unit',
   validFrom: '2026-01-01',
   source: {
     url: 'https://entreprendre.service-public.gouv.fr/vosdroits/F23566',
@@ -330,6 +334,7 @@ export const FR = {
           name: "Versement libératoire de l'impôt sur le revenu",
           settlementCategory: 'Impôt sur le revenu',
           kind: 'income_tax',
+          rounding: 'unit',
           validFrom: '2026-01-01',
           source: {
             url: 'https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000051765182',
@@ -370,6 +375,7 @@ export const FR = {
           name: 'Acompte de prélèvement à la source',
           settlementCategory: 'Impôt sur le revenu',
           kind: 'income_tax',
+          rounding: 'unit',
           validFrom: '2026-01-01',
           source: {
             url: 'https://entreprendre.service-public.gouv.fr/vosdroits/F23267',

@@ -47,6 +47,7 @@ import type {
   LevyMeasure,
   LevyModifier,
   LevyPeriod,
+  LevyRounding,
   LevyStatus,
   ModifierEffect,
   PeriodRef,
@@ -147,6 +148,8 @@ export interface NewLevy {
   settlementCategoryId?: string | null
   deductible?: boolean
   passThrough?: boolean
+  /** How the collector rounds the base and the amount; 'cent' when not said. */
+  rounding?: LevyRounding
   note?: string | null
 }
 
@@ -237,6 +240,7 @@ function fromRow(levy: Levy): NewLevy {
     settlementCategoryId: levy.settlementCategoryId,
     deductible: levy.deductible,
     passThrough: levy.passThrough,
+    rounding: levy.rounding,
     note: levy.note,
   }
 }
@@ -457,6 +461,7 @@ async function normalize(
     settlementCategoryId: input.settlementCategoryId ?? null,
     deductible: input.deductible ?? false,
     passThrough: input.passThrough ?? false,
+    rounding: input.rounding ?? 'cent',
     note: input.note?.trim() || null,
   }
 }

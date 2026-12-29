@@ -63,6 +63,7 @@ import {
   regularizationWindow,
   resolvePeriodRef,
   round2,
+  roundAs,
   settlementDifference,
   widened,
 } from '../domain/levy-engine.ts'
@@ -690,6 +691,7 @@ class StatementEngine {
       credits,
       fixedCredit: row.fixedCredit === null ? null : Number(row.fixedCredit),
       inputCredit: this.input(row.creditInputName, period.to),
+      rounding: row.rounding,
     })
     // A period still running owes what it has lived through: the figures were
     // read scaled to the whole period just above (a schedule has to be read on
@@ -733,7 +735,10 @@ class StatementEngine {
     const definitive = await this.evaluate(levy, last, new Set(), 'ytd')
     let provisional = 0
     for (const period of periods) provisional += (await this.evaluate(levy, period)).amount
-    return settlementDifference(definitive.result.net * periods.length, provisional)
+    return roundAs(
+      settlementDifference(definitive.result.net * periods.length, provisional),
+      levy.row.rounding,
+    )
   }
 }
 
@@ -1017,7 +1022,7 @@ async function buildStatement(
         // A period whose figures are not in yet estimates nothing; the window
         // is still worth listing, because the return is owed either way.
         const share = window.instalments > 1 ? 1 / window.instalments : 1
-        const amount = round2(evaluated.result.net * share)
+        const amount = round2(roundAs(evaluated.result.net * share, row.rounding))
         const nilReturn = nilReturns.some((n) => sameDue(n, due))
         // A zero resting on a figure never stated is unknown, and nothing
         // answers it but that figure, or a payment.

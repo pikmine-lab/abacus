@@ -26,6 +26,7 @@ import {
   resolveBase,
   resolvePeriodRef,
   round2,
+  roundAs,
   rowFor,
   settlementDifference,
   stepAmount,
@@ -723,4 +724,12 @@ test('a yearly amount accrues pro rata of the months elapsed', () => {
   assert.equal(proratedAnnual(1200, 12), 1200)
   assert.equal(proratedAnnual(1200, 15), 1200)
   assert.equal(proratedAnnual(1200, 0), 0)
+})
+
+test('a collector rounding to the unit takes the half away from zero, a cent one leaves the figure', () => {
+  assert.deepEqual(
+    [512.49, 512.5, -12.5, -12.49].map((v) => roundAs(v, 'unit')),
+    [512, 513, -13, -12],
+  )
+  assert.equal(roundAs(512.768, 'cent'), 512.768)
 })
