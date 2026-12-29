@@ -3,16 +3,11 @@ import { eur } from '@abacus/use-case-language'
 import { useCase } from '../../../src/play.ts'
 
 // The biggest first unless asked otherwise, whatever its kind; at the same amount
-// the most recent comes first, both ways.
+// the most recent comes first, both ways: by the day it happened, however late it
+// was declared, then the last declared of the same day.
 useCase('ledger.movement.list-sorted-by-amount', async ({ arrange, act }) => {
   await arrange.createAccount({ name: 'Compte courant', opening: eur('1000.00') })
   await arrange.createAccount({ name: 'Livret', opening: eur('1000.00') })
-  await arrange.declareExpense({
-    account: 'Compte courant',
-    amount: eur('20.00'),
-    payee: 'Primeur',
-    on: '2026-05-04',
-  })
   await arrange.declareExpense({
     account: 'Compte courant',
     amount: eur('9.00'),
@@ -31,6 +26,19 @@ useCase('ledger.movement.list-sorted-by-amount', async ({ arrange, act }) => {
     payee: 'Garage',
     on: '2026-05-07',
   })
+  // Declared after a more recent one, then one of the same day.
+  await arrange.declareExpense({
+    account: 'Compte courant',
+    amount: eur('20.00'),
+    payee: 'Primeur',
+    on: '2026-05-04',
+  })
+  await arrange.declareExpense({
+    account: 'Compte courant',
+    amount: eur('20.00'),
+    payee: 'Fromager',
+    on: '2026-05-07',
+  })
   await arrange.declareTransfer({
     from: 'Compte courant',
     to: 'Livret',
@@ -43,12 +51,14 @@ useCase('ledger.movement.list-sorted-by-amount', async ({ arrange, act }) => {
   assert.deepEqual(await counterparties({ sort: 'amount' }), [
     'Employeur',
     'Livret',
+    'Fromager',
     'Garage',
     'Primeur',
     'Boulangerie',
   ])
   assert.deepEqual(await counterparties({ sort: 'amount', direction: 'asc' }), [
     'Boulangerie',
+    'Fromager',
     'Garage',
     'Primeur',
     'Livret',

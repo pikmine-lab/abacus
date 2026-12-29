@@ -3,8 +3,8 @@ import { eur } from '@abacus/use-case-language'
 import { useCase } from '../../../src/play.ts'
 
 // A search is typed from memory: accents and case never count, a word may be a
-// fragment, an alias finds its actor, a number reads as the start of an amount,
-// and every word has to be found.
+// fragment, an alias finds its actor, a number reads as the start of an amount, in
+// euros or in the currency paid, and every word has to be found.
 useCase('ledger.movement.list-search', async ({ arrange, act }) => {
   await arrange.createAccount({ name: 'Compte courant', opening: eur('1000.00') })
   await arrange.createAccount({ name: 'Livret', opening: eur('1000.00') })
@@ -33,6 +33,19 @@ useCase('ledger.movement.list-search', async ({ arrange, act }) => {
     payee: 'Notaire',
     on: '2026-05-07',
   })
+  await arrange.declareExpense({
+    account: 'Compte courant',
+    amount: eur('87.00'),
+    payee: 'Fleuriste',
+    on: '2026-05-12',
+  })
+  await arrange.declareForeignExpense({
+    account: 'Compte courant',
+    paid: { amount: '86.00', currency: 'USD' },
+    debited: eur('79.00'),
+    payee: 'Motel',
+    on: '2026-05-13',
+  })
   await arrange.addAlias({ actor: 'Notaire', alias: 'Étude Lambert' })
   await arrange.declareExpense({
     account: 'Compte courant',
@@ -57,8 +70,9 @@ useCase('ledger.movement.list-search', async ({ arrange, act }) => {
   assert.deepEqual(await act.readMovements({ search: 'etude' }), [
     { on: '2026-05-07', counterparty: 'Notaire', amount: eur('186.00') },
   ])
-  // An amount: its start, then its cents.
+  // An amount: its start, the dollars paid included, then its cents.
   assert.deepEqual(await act.readMovements({ search: '86' }), [
+    { on: '2026-05-13', counterparty: 'Motel', amount: eur('79.00') },
     { on: '2026-05-06', counterparty: 'Garage', amount: eur('86.00') },
     { on: '2026-05-04', counterparty: 'Café Émile', amount: eur('86.40') },
   ])

@@ -71,6 +71,14 @@ export interface MovementLine {
 /** The steps of movements and their links. */
 export interface LedgerSteps {
   declareExpense(input: { account: string; amount: Money; payee: string; on: string }): Promise<void>
+  /** An expense paid in another currency, with the euros the bank really debited for it. */
+  declareForeignExpense(input: {
+    account: string
+    paid: Money
+    debited: Money
+    payee: string
+    on: string
+  }): Promise<void>
   declareIncome(input: { account: string; amount: Money; payer: string; on: string }): Promise<void>
   declareTransfer(input: { from: string; to: string; amount: Money; on: string }): Promise<void>
   /** An expense paid for others too: each share is what one person owes back of it. */

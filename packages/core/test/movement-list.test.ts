@@ -323,3 +323,51 @@ test('the totals of a search, a window and filters together add up the same move
   assert.equal((await listMovements(l.user, cut)).length, 1)
   assert.equal((await selectionTotals(l.user, cut)).count, '4')
 })
+
+/** Expenses at one place, in the order they are declared; answers what a filter lists of them, by note. */
+async function declaredInOrder(expenses: Pick<DeclareMovementInput, 'happenedOn' | 'amount' | 'note'>[]) {
+  const user = await seedUser()
+  const checking = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
+  const shop = await createActor(user, { name: 'Shop' })
+  const declare = (
+    more: Pick<DeclareMovementInput, 'happenedOn' | 'amount'> & Partial<DeclareMovementInput>,
+  ) => declareMovement(user, { sourceAccountId: checking.id, targetActorId: shop.id, ...more })
+  for (const expense of expenses) await declare(expense)
+  const listed = async (filters: MovementFilters) => (await listMovements(user, filters)).map((m) => m.note)
+  return { user, declare, listed }
+}
+
+test('the most recent is the last that happened, not the last declared, which only settles a same day', async () => {
+  const { listed } = await declaredInOrder([
+    { happenedOn: '2026-05-07', amount: 20, note: 'may' },
+    { happenedOn: '2026-03-04', amount: 20, note: 'march, declared late' },
+    { happenedOn: '2026-05-07', amount: 20, note: 'may, declared last' },
+  ])
+
+  const newestFirst = ['may, declared last', 'may', 'march, declared late']
+  assert.deepEqual(await listed({}), newestFirst)
+  assert.deepEqual(await listed({ sort: { field: 'date', direction: 'asc' } }), [
+    'march, declared late',
+    'may, declared last',
+    'may',
+  ])
+  // At the same amount, the same order both ways.
+  assert.deepEqual(await listed({ sort: { field: 'amount', direction: 'desc' } }), newestFirst)
+  assert.deepEqual(await listed({ sort: { field: 'amount', direction: 'asc' } }), newestFirst)
+})
+
+test('a number finds the amounts it starts, in euros or in the currency paid, and not the next euro', async () => {
+  const { user, declare, listed } = await declaredInOrder([
+    { happenedOn: '2026-05-01', amount: 86, note: 'from' },
+    { happenedOn: '2026-05-02', amount: 86.99, note: 'last cent' },
+    { happenedOn: '2026-05-03', amount: 87, note: 'next euro' },
+  ])
+  const abroad = { currency: 'USD', eurAmount: 79 }
+  await declare({ ...abroad, happenedOn: '2026-05-04', amount: 86, note: 'dollars' })
+  await declare({ ...abroad, happenedOn: '2026-05-05', amount: 87, note: 'next dollar' })
+
+  assert.deepEqual(await listed({ search: '86' }), ['dollars', 'last cent', 'from'])
+  // What the bank debited is what adds up.
+  assert.equal((await selectionTotals(user, { search: '86' })).expense, '251.99')
+  assert.deepEqual(await listed({ search: '79' }), ['next dollar', 'dollars'])
+})

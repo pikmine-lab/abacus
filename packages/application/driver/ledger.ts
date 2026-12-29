@@ -61,6 +61,16 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
         targetActorId: await actorId(payee),
       })
     },
+    async declareForeignExpense({ account, paid, debited, payee, on }) {
+      await declareMovement(user.id, {
+        happenedOn: on,
+        amount: amountOf(paid),
+        currency: paid.currency,
+        eurAmount: amountOf(debited),
+        sourceAccountId: await accountId(account),
+        targetActorId: await actorId(payee),
+      })
+    },
     async declareIncome({ account, amount, payer, on }) {
       await declareMovement(user.id, {
         happenedOn: on,
