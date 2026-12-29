@@ -1,4 +1,4 @@
-import { searchInstruments } from '@abacus/core/prices/search'
+import { contextFor, searchInstruments } from '@abacus/application'
 import { createAccount } from '@abacus/core/services/accounts'
 import {
   assetHistory,
@@ -50,14 +50,15 @@ export function investmentsSteps({ user, accountId }: PreparationContext): Parti
       })
     },
     async searchInstruments(query) {
-      return (await searchInstruments(query)).map((hit) => ({
+      return (await searchInstruments(await contextFor(user.id), { query })).map((hit) => ({
         name: hit.name,
         ticker: hit.reference,
-        price: { amount: Number(hit.price).toFixed(2), currency: hit.currency ?? 'EUR' },
+        price: { amount: Number(hit.price?.amount ?? 0).toFixed(2), currency: hit.currency ?? 'EUR' },
       }))
     },
     async followInstrument({ query, ticker, as }) {
-      const hit = (await searchInstruments(query)).find((h) => h.reference === ticker)
+      const hits = await searchInstruments(await contextFor(user.id), { query })
+      const hit = hits.find((h) => h.reference === ticker)
       if (!hit) throw new Error(`no instrument ${ticker} found for "${query}"`)
       await declareAsset(user.id, {
         name: as,

@@ -273,3 +273,12 @@ test('list_instrument_venues says the name has to be exact when no venue carries
       ],
     )
 })
+
+test('a search or a fund name of more than 200 characters is refused, and one of 200 is answered', async () => {
+  const userId = await seedUser()
+  const answers = async (tool: string, args: Record<string, unknown>) => (await call(userId, tool, args)).text
+  assert.match(await answers('search_instruments', { query: 'x'.repeat(200) }), /^Nothing found/)
+  assert.match(await answers('list_instrument_venues', { fund: 'x'.repeat(200) }), /^No venue found/)
+  assert.match(await answers('search_instruments', { query: 'x'.repeat(201) }), /query: Too big.*<=200/)
+  assert.match(await answers('list_instrument_venues', { fund: 'x'.repeat(201) }), /fund: Too big.*<=200/)
+})
