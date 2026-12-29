@@ -563,8 +563,6 @@ export interface LevyResult {
   credits: number
   /** `gross − credits`, signed: below zero it is what the rule gives back. */
   net: number
-  /** `net` before the collector's rounding, for what multiplies it before rounding. */
-  exactNet: number
   elective?: ElectiveResolution
   exempt: boolean
   replaced: boolean
@@ -577,20 +575,17 @@ export interface LevyResult {
  */
 export function evaluateLevy(computation: LevyComputation): LevyResult {
   const effects = computation.modifiers ?? effectsOf([])
-  // A stated amount is what the collector asked for: nothing of it is rounded.
-  const rounding = computation.amount.form === 'fixed' ? 'cent' : (computation.rounding ?? 'cent')
-  const resolved = resolveBase({ ...computation.base, coefficientModifiers: effects.coefficients })
-  const base = { ...resolved, base: roundAs(resolved.base, rounding) }
-  if (effects.exempt)
-    return { base, gross: 0, credits: 0, net: 0, exactNet: 0, exempt: true, replaced: false }
   const amount = computation.amount
-  const computed = computeAmount(
-    amount.form === 'elective_base' && amount.chosenBase !== null
-      ? { ...amount, chosenBase: roundAs(amount.chosenBase, rounding) }
-      : amount,
-    base.base,
-  )
   const replaced = effects.replaceAmount !== null
+  // A stated amount is what the collector asked for: nothing of it is rounded.
+  const rounding = amount.form === 'fixed' || replaced ? 'cent' : (computation.rounding ?? 'cent')
+  const resolved = resolveBase({ ...computation.base, coefficientModifiers: effects.coefficients })
+  // An elective rule reads its base only to name a row; what it taxes is a
+  // bound of the table or the user's choice, both taken as stated.
+  const base =
+    amount.form === 'elective_base' ? resolved : { ...resolved, base: roundAs(resolved.base, rounding) }
+  if (effects.exempt) return { base, gross: 0, credits: 0, net: 0, exempt: true, replaced: false }
+  const computed = computeAmount(amount, base.base)
   const gross = replaced ? effects.replaceAmount! : computed.gross * effects.rateFactor
   const { credits, net } = applyCredits(
     gross,
@@ -603,7 +598,6 @@ export function evaluateLevy(computation: LevyComputation): LevyResult {
     gross,
     credits,
     net: roundAs(net, rounding),
-    exactNet: net,
     elective: computed.elective,
     exempt: false,
     replaced,

@@ -1248,19 +1248,19 @@ test('a provisional rule settles the year it ran ahead of, as a dated entry of t
     ],
   )
 
-  // Rounded to the euro, the closed year is rounded once: 36010 at 20 % is
-  // 7202, not twelve times a rounded month (600).
+  // Rounded to the euro, the closed year is rounded once: 36005 at 20 % is
+  // 7201, not twelve times a month whose base was rounded (3000 for 3000.42).
   await db()`update levy set rounding = 'unit' where activity_id = ${activityId}`
   await declareMovement(user, {
     happenedOn: '2027-06-16',
-    amount: 10,
+    amount: 5,
     sourceActorId: client.id,
     targetAccountId: account,
   })
   const rounded = await activityStatement(user, activityId, 2027, '2028-03-01')
   assert.equal(
     rounded.schedule.find((e) => e.entry === 'regularization' && e.forFiscalYear === 2027)?.amount,
-    2402,
+    2401,
   )
 })
 

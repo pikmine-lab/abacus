@@ -10,6 +10,7 @@ alter table levy add column rounding text not null default 'cent' check (roundin
 
 -- French collectors round to the euro (CSS L133-10, CGI 1649 undecies). The
 -- rules already copied from the French models were written before the column.
+-- The jurisdiction is free text, hence the spellings.
 update levy set rounding = 'unit'
 from activity
-where activity.id = levy.activity_id and activity.jurisdiction = 'France';
+where activity.id = levy.activity_id and lower(trim(activity.jurisdiction)) in ('france', 'fr');

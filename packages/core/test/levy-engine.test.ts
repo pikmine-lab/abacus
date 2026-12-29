@@ -734,14 +734,43 @@ test('a collector rounding to the unit takes the half away from zero, a cent one
   assert.equal(roundAs(512.768, 'cent'), 512.768)
 })
 
-test('rounding to the unit rounds once, rounds a chosen base, and leaves a stated amount alone', () => {
+test('rounding to the unit rounds a computed amount once, and nothing that was stated', () => {
   const base = { measure: 0, coefficient: null, abatement: null, abatementReference: null }
   const rounded = (computation: Omit<Parameters<typeof evaluateLevy>[0], 'rounding'>) =>
     evaluateLevy({ ...computation, rounding: 'unit' }).net
   // 2041 at 25.6 % is 522.496: not 522.50 first.
-  assert.equal(rounded({ base: { ...base, measure: 2041 }, amount: { form: 'rate', rate: 25.6 } }), 522)
-  // 1001.50 is taxed as 1002, at 31.4 % 314.63.
-  const elective = { inputName: 'b', rate: 31.4, rows: [{ upTo: null, minBase: 500, maxBase: 3000 }] }
-  assert.equal(rounded({ base, amount: { form: 'elective_base', elective, chosenBase: 1001.5 } }), 315)
+  const amount = { form: 'rate' as const, rate: 25.6 }
+  assert.equal(rounded({ base: { ...base, measure: 2041 }, amount }), 522)
   assert.equal(rounded({ base, amount: { form: 'fixed', amount: 123.45 } }), 123.45)
+  const modifiers = effectsOf([
+    {
+      effect: 'replace_amount',
+      value: 88.72,
+      startsOn: null,
+      durationMonths: null,
+      durationPeriods: null,
+      endsOn: null,
+    },
+  ])
+  assert.equal(rounded({ base: { ...base, measure: 2041 }, amount, modifiers }), 88.72)
+})
+
+test('a base read in a table is taken as the table and the choice state it, only its amount is rounded', () => {
+  const elective = {
+    inputName: 'b',
+    rate: 31.4,
+    rows: [
+      { upTo: 1166.7, minBase: 950.5, maxBase: 1166.7 },
+      { upTo: null, minBase: 1200, maxBase: 3000 },
+    ],
+  }
+  const at = (chosenBase: number | null) =>
+    evaluateLevy({
+      // Rounded, 1166.60 would pass the bound of its row.
+      base: { measure: 1166.6, coefficient: null, abatement: null, abatementReference: null },
+      amount: { form: 'elective_base', elective, chosenBase },
+      rounding: 'unit',
+    }).net
+  // 950.50 at 31.4 % is 298.46, assumed or chosen; 951 would make 298.61.
+  assert.deepEqual([at(null), at(950.5)], [298, 298])
 })

@@ -731,14 +731,13 @@ class StatementEngine {
     // The periods ran on an older year or on a stated figure; the definitive
     // amount is the same rule read on the closed year itself, which is what
     // `ytd` names on its last period. That gives one period's worth at the
-    // definitive figures, so the year is that many periods.
-    const definitive = await this.evaluate(levy, last, new Set(), 'ytd')
+    // definitive figures, so the year is that many periods. It is read to the
+    // cent: a rounding made on one period would be multiplied by their number.
+    const exact = { ...levy, row: { ...levy.row, rounding: 'cent' as const } }
+    const definitive = await this.evaluate(exact, last, new Set(), 'ytd')
     let provisional = 0
     for (const period of periods) provisional += (await this.evaluate(levy, period)).amount
-    return roundAs(
-      settlementDifference(definitive.result.exactNet * periods.length, provisional),
-      levy.row.rounding,
-    )
+    return roundAs(settlementDifference(definitive.result.net * periods.length, provisional), row.rounding)
   }
 }
 
@@ -1372,7 +1371,9 @@ async function requireLevyRow(userId: string, levyId: string): Promise<Levy> {
  * still running, whose figures are not in; an estimate resting on a figure
  * never stated, which is unknown rather than zero; and an estimate that is not
  * zero, because declaring nothing over receipts the facts record is a mistake
- * on one side or the other, to be found rather than written over.
+ * on one side or the other, to be found rather than written over. Receipts so
+ * small that the collector rounds their amount to zero are not refused:
+ * nothing is asked, so no payment could ever answer that due date.
  */
 export async function confirmNilReturn(
   userId: string,
