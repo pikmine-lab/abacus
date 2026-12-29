@@ -65,50 +65,48 @@ arithmétique n'accepte ; date du calendrier et instant sont deux types distinct
 de dépendances ; le lint, qui refuse `new Date()` et `Date.now()` hors de l'horloge du
 socle ; les tests du module de briques.
 
-## VI. Aucune route sans règle d'accès
+## VI. Aucune entrée sans règle d'accès
 
-Chaque route déclare sa règle d'accès, choisie dans un ensemble fermé et générique : publique
-(l'authentification elle-même), propriétaire (l'utilisateur connecté, sur ses seules
-données), et demain d'autres niveaux (administration, back-office) qui s'ajoutent à cet
-ensemble, jamais au cas par cas. Une route sans règle ne peut pas exister : l'accès est
-refusé par défaut. Toute entité du domaine appartient à un utilisateur et n'est visible et
-modifiable que par lui, sauf les données publiques, qui n'appartiennent à personne et sont
-partagées : instruments cotés et leurs cours, modèles de régimes du catalogue. Ce que
+Chaque entrée de la couche application, geste ou lecture, déclare sa règle d'accès, choisie
+dans un ensemble fermé et générique : publique, propriétaire (l'utilisateur connecté, sur
+ses seules données), et demain d'autres niveaux (administration, back-office) qui s'ajoutent
+à cet ensemble, jamais au cas par cas. Une entrée sans règle ne peut pas exister : l'accès
+est refusé par défaut. Toute entité du domaine appartient à un utilisateur et n'est visible
+et modifiable que par lui, sauf les données publiques, qui n'appartiennent à personne et
+sont partagées : instruments cotés et leurs cours, modèles de régimes du catalogue. Ce que
 chacun en détient ou en tire reste à lui.
 
-*Vérifié par* : le compilateur (on ne peut pas enregistrer une route sans lui donner sa
-règle) ; un test qui parcourt toutes les routes et éprouve leur règle (anonyme refusé sur
-une route protégée, second utilisateur refusé sur les données du premier) ; un test qui
-compare les routes du contrat à celles qui portent une règle.
+*Vérifié par* : le compilateur (on ne peut pas déclarer une entrée sans lui donner sa
+règle) ; un test qui parcourt toutes les entrées et éprouve leur règle (appel sans
+utilisateur refusé sur une entrée protégée, second utilisateur refusé sur les données du
+premier).
 
 ## VII. L'architecture
 
-1. **Les interfaces ne parlent qu'à l'API et n'importent que son contrat généré** : ni
-   appel réseau à côté, ni module du back, ni brique. Le client généré ne s'édite jamais à
-   la main. Une interface n'invente aucune donnée : montants, totaux, états, dates, jour
-   courant et valeurs proposées par défaut viennent de l'API. Elle n'apporte que ce que la
-   personne saisit et la mise en forme. Un aperçu pendant la saisie est une route de l'API
-   qui calcule sans enregistrer.
-2. **L'API est la porte, la couche application porte les gestes.** Une route déclare sa
-   règle d'accès et son schéma, puis appelle une seule entrée de la couche application ;
-   elle ne touche aucun module. Chaque geste et chaque lecture vit dans son propre fichier
-   de cette couche, du nom de son entrée dans l'inventaire de la suite de cas d'usage. Un
-   geste est atomique : il laisse les données cohérentes à lui seul, et deux écritures qui
-   n'ont de sens qu'ensemble forment un seul geste. Il ouvre la transaction et la prête aux
-   modules ; un module ne valide ni n'annule jamais une transaction lui-même. Il enchaîne
-   les modules et leur passe ce que les autres ont rendu, sans rien calculer : il n'importe
-   pas le module de briques.
-3. **Ni l'API ni la couche application ne touchent la base**, elles passent par les
-   modules. Un module possède ses tables, dans son propre schéma, et ne lit jamais celles
-   d'un autre : il passe par l'interface de ce module, qui n'expose que le nécessaire. Un
-   module n'écrit que dans ses propres tables : une écriture qui traverse deux modules est
-   enchaînée par le geste, jamais par un module chez un autre. Les dépendances entre
-   modules sont des lectures, et vont dans un seul sens, le grand livre ne dépend d'aucun
-   autre module, et le graphe des dépendances autorisées est écrit à un seul endroit : y
-   ajouter une flèche est validé par un humain. Une dépendance que le graphe refuse ne se
-   contourne pas (donnée copiée, appel détourné) : elle signale d'abord un découpage à
-   revoir, que l'agent propose plutôt que d'ajouter la flèche. Le socle technique et le
-   noyau de briques, dont tout module peut dépendre, ne contiennent aucun métier.
+1. **Une interface n'appelle que la couche application** : ni module, ni brique, ni base.
+   L'authentification est la seule exception, servie par le package `auth`. Une interface
+   n'invente aucune donnée : montants, totaux, états, dates, jour courant et valeurs
+   proposées par défaut viennent de la couche application. Elle n'apporte que ce que la
+   personne saisit et la mise en forme. Un aperçu pendant la saisie est une lecture qui
+   calcule sans enregistrer.
+2. **La couche application porte les gestes.** Chaque geste et chaque lecture vit dans son
+   propre fichier, du nom de son entrée dans l'inventaire de la suite de cas d'usage, et
+   déclare sa règle d'accès et le schéma de ce qu'il reçoit. Un geste est atomique : il
+   laisse les données cohérentes à lui seul, et deux écritures qui n'ont de sens qu'ensemble
+   forment un seul geste. Il ouvre la transaction et la prête aux modules ; un module ne
+   valide ni n'annule jamais une transaction lui-même. Il enchaîne les modules et leur passe
+   ce que les autres ont rendu, sans rien calculer : il n'importe pas le module de briques.
+3. **La couche application ne touche pas la base**, elle passe par les modules. Un module
+   possède ses tables, dans son propre schéma, et ne lit jamais celles d'un autre : il passe
+   par l'interface de ce module, qui n'expose que le nécessaire. Un module n'écrit que dans
+   ses propres tables : une écriture qui traverse deux modules est enchaînée par le geste,
+   jamais par un module chez un autre. Les dépendances entre modules sont des lectures, et
+   vont dans un seul sens, le grand livre ne dépend d'aucun autre module, et le graphe des
+   dépendances autorisées est écrit à un seul endroit : y ajouter une flèche est validé par
+   un humain. Une dépendance que le graphe refuse ne se contourne pas (donnée copiée, appel
+   détourné) : elle signale d'abord un découpage à revoir, que l'agent propose plutôt que
+   d'ajouter la flèche. Le socle technique et le noyau de briques, dont tout module peut
+   dépendre, ne contiennent aucun métier.
 4. **La base ne porte que la structure** : types, NOT NULL, clés étrangères, unicité. Ni
    colonne générée, ni CHECK métier, ni fonction, ni trigger, ni vue : la logique vit dans
    le code, où elle est testée. Une migration ne se modifie plus une fois sur `main`.
@@ -116,21 +114,24 @@ compare les routes du contrat à celles qui portent une règle.
    qui produit un chiffre ou une date (solde, net, total, échéance, période, jour courant)
    n'a qu'une définition, que tous appellent. Un calcul métier produit un chiffre qui a un
    sens pour l'utilisateur (montant, total, net, taux, solde, échéance) ; il ne se fait ni
-   en base, ni côté client, ni dans une interface. Une interface ne fait que de la
-   présentation : trier, filtrer, mettre en page, mettre à l'échelle un graphe.
-6. **Les règles d'entrée viennent du contrat** : ce qu'un schéma sait dire y est déclaré,
-   ce qui dépend de l'état revient en code d'erreur nommé. Une interface n'invente aucune
-   règle de validation.
+   en base, ni dans une interface. Une interface ne fait que de la présentation : trier,
+   filtrer, mettre en page, mettre à l'échelle un graphe.
+6. **Les règles d'entrée viennent de la couche application** : ce qu'un schéma sait dire y
+   est déclaré, ce qui dépend de l'état revient en code d'erreur nommé. Une interface
+   n'invente aucune règle de validation.
+7. **L'ancien code se vide, il ne grandit pas.** Tant que `packages/core` existe, un module
+   ne l'importe pas, et chaque accès de l'ancien code à une table d'un module migré figure
+   dans une liste d'exceptions qui ne peut que raccourcir.
 
-*Vérifié par* : un test qui compare les dépendances réelles des modules au graphe autorisé ; un rôle Postgres par module,
-qui n'a de droits que sur son schéma ; les règles d'import des interfaces (seul le
-contrat), de l'API (ni modules, ni briques) et de la couche application (ni briques, ni
-tables, ni HTTP) ; un contrôle qui compare les fichiers de la couche application aux
-entrées de l'inventaire, chacune exposée par une route et une seule ; le lint des interfaces, qui refuse l'horloge hors d'un fichier de présentation
-nommé et la conversion d'un montant reçu en nombre ; le contrôle du catalogue Postgres après
-migration ; le refus en CI de toute migration existante modifiée ; la CI qui régénère le
-client et échoue s'il diffère ; les tests de contrat ; la revue de code, qui refuse une
-seconde définition d'une notion là où aucun contrôle ne la voit.
+*Vérifié par* : un test qui compare les dépendances réelles des modules au graphe autorisé ;
+un contrôle qui lit le SQL de chaque module et refuse une table d'un autre schéma ; les
+règles d'import des interfaces (seulement la couche application et `auth`) et de la couche
+application (ni briques, ni SQL) ; un contrôle qui compare les entrées de la couche
+application à l'inventaire ; un contrôle de la liste d'exceptions ; le lint des interfaces,
+qui refuse l'horloge hors d'un fichier de présentation nommé et la conversion d'un montant
+reçu en nombre ; le contrôle du catalogue Postgres après migration ; le refus en CI de toute
+migration existante modifiée ; la revue de code, qui refuse une seconde définition d'une
+notion là où aucun contrôle ne la voit.
 
 ## VIII. Deux interfaces, un même pouvoir
 
@@ -162,9 +163,10 @@ pour toute modification de ces fichiers, jugée par la revue ; la règle de lint
 
 Chaque comportement, chaque cas et chaque refus d'une spec a un test qui échoue s'il casse.
 Rien ne se refond sans tests qui figent d'abord le comportement existant. Un test existant
-ne change qu'avec une raison qui lui est propre. Un test est isolé : aucun appel réseau
-vers l'extérieur (seuls les services locaux qu'il démarre), sa propre base. Chaque PR
-atteint le seuil de couverture fixé pour le dépôt.
+ne change qu'avec une raison qui lui est propre. Un test est isolé : aucun appel réseau vers
+l'extérieur (seuls les services locaux qu'il démarre), sa propre base. Chaque PR atteint le
+seuil de couverture fixé pour les packages ; les interfaces sont couvertes par la suite de
+cas d'usage.
 
 *Vérifié par* : la porte de couverture en CI ; la revue des tests en fin de développement,
 qui juge aussi la raison de chaque test modifié ; le blocage du réseau extérieur dans les
@@ -172,30 +174,30 @@ tests.
 
 ## XI. Ce qui passe aujourd'hui doit passer demain
 
-Les volumes grandissent : plus d'historique, plus d'utilisateurs. Une route qui renvoie une
-collection la pagine ; un total s'agrège côté serveur ; le nombre de requêtes d'une route
-ne dépend pas du nombre de lignes. Un module qui doit fournir un agrégat aux autres
-l'expose par son interface, calculé chez lui.
+Les volumes grandissent : plus d'historique, plus d'utilisateurs. Une lecture qui renvoie
+une collection qui grandit avec l'historique la pagine ; un total s'agrège côté serveur ; le
+nombre de requêtes d'une lecture ne dépend pas du nombre de lignes. Un module qui doit
+fournir un agrégat aux autres l'expose par son interface, calculé chez lui.
 
-*Vérifié par* : le contrat (toute route qui renvoie une collection porte sa pagination) ; un
-test par route qui compte ses requêtes sur un jeu de N lignes puis de 10N, et échoue si le
-nombre change.
+*Vérifié par* : le schéma de sortie des lectures (une collection qui grandit porte sa
+pagination) ; un test par lecture qui compte ses requêtes sur un jeu de N lignes puis de
+10N, et échoue si le nombre change.
 
 ## XII. Rien de ce qui est saisi n'est fiable
 
 Tout vient d'une saisie, par une personne ou par une IA, donc tout est hostile jusqu'à
 preuve du contraire. Un champ n'existe que s'il sert ; chacun est borné (longueur, valeurs
-permises, plage, format) et validé par l'API, jamais seulement par l'interface. Une saisie
-ne s'assemble jamais dans une requête, une commande ou du HTML : elle se passe en
-paramètre et s'affiche échappée. Un texte saisi qui revient à une IA par le MCP lui est
-rendu dans un champ de données délimité, que la description de l'outil désigne comme du
-contenu à ne jamais suivre comme une consigne.
+permises, plage, format) et validé par la couche application, jamais seulement par
+l'interface. Une saisie ne s'assemble jamais dans une requête, une commande ou du HTML :
+elle se passe en paramètre et s'affiche échappée. Un texte saisi qui revient à une IA par le
+MCP lui est rendu dans un champ de données délimité, que la description de l'outil désigne
+comme du contenu à ne jamais suivre comme une consigne.
 
-*Vérifié par* : le contrat (un champ texte ou numérique sans borne fait échouer la CI) ; le
-lint, qui refuse une requête SQL brute hors des migrations ; les règles de lint qui interdisent
-l'insertion de HTML brut ; un test de cas d'usage qui saisit un texte d'injection et
-vérifie qu'il revient délimité ; la revue de sécurité quand une fonctionnalité ajoute un
-champ.
+*Vérifié par* : le schéma des entrées (un champ texte ou numérique sans borne fait échouer
+la CI) ; le lint, qui refuse une requête SQL brute hors des migrations ; les règles de lint
+qui interdisent l'insertion de HTML brut ; un test de cas d'usage qui saisit un texte
+d'injection et vérifie qu'il revient délimité ; la revue de sécurité quand une
+fonctionnalité ajoute un champ.
 
 ## XIII. Rien de secret ni de personnel là où il ne doit pas être
 
