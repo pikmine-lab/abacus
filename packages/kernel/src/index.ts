@@ -7,6 +7,7 @@
 export {
   type CalendarDate,
   dateIn,
+  epochMsOf,
   type Instant,
   instantOf,
   parseCalendarDate,

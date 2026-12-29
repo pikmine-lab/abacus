@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import {
   type CalendarDate,
   dateIn,
+  epochMsOf,
   type Instant,
   instantOf,
   parseCalendarDate,
@@ -22,6 +23,10 @@ test('one instant falls on two calendar days, each side of the world', () => {
   const instant = at('2026-10-31T23:30:00Z')
   assert.equal(dateIn(instant, zone('Pacific/Auckland')), '2026-11-01')
   assert.equal(dateIn(instant, zone('America/New_York')), '2026-10-31')
+})
+
+test('an instant gives back the milliseconds it was made from', () => {
+  for (const ms of [0, -1, 1_787_326_512_345]) assert.equal(epochMsOf(instantOf(ms)), ms)
 })
 
 test('the day follows the clock change of the time zone', () => {
