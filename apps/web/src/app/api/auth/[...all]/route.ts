@@ -1,4 +1,4 @@
-import { contextFor, setTimeZone } from '@abacus/application'
+import { contextFor, logEvent, Refusal, setTimeZone } from '@abacus/application'
 import { auth } from '@abacus/auth'
 import { toNextJsHandler } from 'better-auth/next-js'
 
@@ -27,11 +27,20 @@ async function startInTimeZone(timeZone: string, created: Response): Promise<voi
     .getSetCookie()
     .map((line) => line.split(';', 1)[0])
     .join('; ')
+  let userId: string | undefined
   try {
     const session = await auth.api.getSession({ headers: new Headers({ cookie }) })
-    if (session) await setTimeZone(await contextFor(session.user.id), { timeZone })
-  } catch {
+    if (!session) throw new Error('the sign-up opened no session')
+    userId = session.user.id
+    await setTimeZone(await contextFor(userId), { timeZone })
+  } catch (error) {
     // The account exists and stays on the time zone of the instance, which the
-    // person can change: nothing here is worth failing a sign-up.
+    // person can change: nothing here is worth failing a sign-up. It is logged,
+    // as nobody would otherwise know that days are read in the wrong zone, by
+    // the person and the refusal: the message may quote what was received.
+    logEvent('sign_up_time_zone_not_saved', {
+      ...(userId && { userId }),
+      ...(error instanceof Refusal && { code: error.code }),
+    })
   }
 }

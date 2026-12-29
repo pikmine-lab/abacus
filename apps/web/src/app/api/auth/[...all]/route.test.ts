@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { after, test } from 'node:test'
+import { after, mock, test } from 'node:test'
 import { contextFor } from '@abacus/application'
 import { auth } from '@abacus/auth'
 import { authIssuer, MCP_SCOPE, PREREGISTERED_CLIENT_IDS } from '@abacus/auth/oauth'
@@ -51,10 +51,30 @@ async function signUp({
   return { response, email }
 }
 
-/** The time zone of an account, read once signed in with it. */
-async function timeZoneOf(email: string): Promise<string> {
+/** The id of an account, read once signed in with it. */
+async function idOf(email: string): Promise<string> {
   const { user } = await auth.api.signInEmail({ body: { email, password: 'long-enough' } })
-  return (await contextFor(user.id)).timeZone
+  return user.id
+}
+
+/** The time zone of an account. */
+async function timeZoneOf(email: string): Promise<string> {
+  return (await contextFor(await idOf(email))).timeZone
+}
+
+/** The events `work` logs, and everything it wrote on the way. */
+async function logged(work: () => Promise<void>): Promise<{ events: unknown[]; written: string }> {
+  const write = mock.method(process.stderr, 'write', () => true)
+  try {
+    await work()
+    const lines = write.mock.calls.map(({ arguments: [line] }) => String(line))
+    return {
+      events: lines.filter((line) => line.startsWith('{"event"')).map((line) => JSON.parse(line)),
+      written: lines.join(''),
+    }
+  } finally {
+    write.mock.restore()
+  }
 }
 
 test('an account starts on the time zone of its browser', async () => {
@@ -80,6 +100,49 @@ test('a refused time zone never prevents an account from being created', async (
     assert.ok(response.headers.getSetCookie().length > 0, timeZone)
     assert.equal(await timeZoneOf(email), INSTANCE, timeZone)
   }
+})
+
+// Without it nobody would know that accounts are dated in the wrong time zone.
+test('a time zone that is not saved is logged by the person and the refusal, never by what was received', async () => {
+  for (const [timeZone, code] of [
+    ['Mars/Olympus', 'invalid_time_zone'],
+    ['+02:00', 'invalid_time_zone'],
+    ['x'.repeat(65), 'invalid_input'],
+  ] as const) {
+    let email = ''
+    const { events, written } = await logged(async () => {
+      const signedUp = await signUp({ timeZone })
+      assert.equal(signedUp.response.status, 200, timeZone)
+      email = signedUp.email
+    })
+
+    assert.deepEqual(events, [{ event: 'sign_up_time_zone_not_saved', userId: await idOf(email), code }])
+    assert.equal(written.includes(timeZone), false, timeZone)
+    assert.equal(written.includes(email), false, timeZone)
+  }
+})
+
+test('a time zone that fails for another reason is logged too, and the account is created', async () => {
+  let email = ''
+  process.env.DEFAULT_TIME_ZONE = 'Nowhere/Known'
+  const { events, written } = await logged(async () => {
+    const signedUp = await signUp({ timeZone: 'Pacific/Auckland' })
+    assert.equal(signedUp.response.status, 200)
+    email = signedUp.email
+  }).finally(() => {
+    process.env.DEFAULT_TIME_ZONE = INSTANCE
+  })
+
+  assert.deepEqual(events, [{ event: 'sign_up_time_zone_not_saved', userId: await idOf(email) }])
+  assert.equal(written.includes('Nowhere/Known'), false)
+})
+
+test('an account whose time zone is saved, or whose browser names none, logs nothing', async () => {
+  const { events } = await logged(async () => {
+    await signUp({ timeZone: 'Pacific/Auckland' })
+    await signUp({})
+  })
+  assert.deepEqual(events, [])
 })
 
 // The answer then says where the authorization goes next, and no longer who signed up.

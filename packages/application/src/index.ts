@@ -7,11 +7,13 @@ import { preferences } from './queries/preferences.ts'
 
 /**
  * What a person can do and read, one entry per gesture and per query: the only
- * way in for the web app and the MCP server.
+ * way in for the web app and the MCP server. The log comes with it, for what
+ * an interface does around an entry.
  */
 export type { Preferences } from '@abacus/identity'
 export {
   type CalendarDate,
+  logEvent,
   REFUSAL_CODES,
   Refusal,
   type RefusalCode,
