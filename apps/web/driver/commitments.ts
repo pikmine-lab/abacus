@@ -325,7 +325,7 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
       await settle(panel)
     },
     async readCommitment(label) {
-      const { path, row, account } = await locate(label)
+      const { row, account } = await locate(label)
       const text = await row.innerText()
       const amount = amountsIn(text).pop()
       if (!amount) throw new Error(`no amount on the row of "${label}": ${text}`)
@@ -353,7 +353,7 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
       return view
     },
     async readCommitmentTerms(label) {
-      const { path, row } = await locate(label)
+      const { row } = await locate(label)
       // Partly paid back: the row says what comes back of each occurrence and
       // from whom, and the page no month's worth per line. Read on monthly
       // subscriptions only, where each occurrence is a month: the row does not

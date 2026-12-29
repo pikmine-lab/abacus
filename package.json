@@ -14,12 +14,12 @@
     "db:reset": "scripts/dev-db/reset.sh",
     "db:test:env": "node packages/test-harness/src/database.ts env",
     "data:seed": "node --env-file=apps/web/.env.local packages/data-seed/src/main.ts",
-    "lint": "biome check .",
+    "lint": "biome check --error-on-warnings .",
     "lint:fix": "biome check --write .",
     "migrate": "node packages/platform/src/migrate.ts",
     "migrate:dev": "DATABASE_URL=postgresql://abacus:abacus@127.0.0.1:5544/abacus node packages/platform/src/migrate.ts",
     "test": "pnpm run test:repo && pnpm --recursive test",
-    "test:repo": "node --env-file-if-exists=.env.test --import @abacus/test-harness/preload --test 'scripts/**/*.test.mjs' 'speckit/extensions/*/test/*.test.mjs'",
+    "test:repo": "node --env-file-if-exists=.env.test --import @abacus/test-harness/preload --test 'scripts/**/*.test.mjs' 'lint/*.test.mjs' 'speckit/extensions/*/test/*.test.mjs'",
     "typecheck": "tsc --noEmit && pnpm --recursive run typecheck"
   },
   "devDependencies": {

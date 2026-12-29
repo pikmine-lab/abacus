@@ -19,6 +19,25 @@
       "!.claude/hooks/agents-md-reminder.mjs"
     ]
   },
+  "plugins": [
+    {
+      "path": "./lint/clock.grit",
+      "includes": [
+        "**",
+        "!**/packages/platform/src/clock.ts",
+        "!**/packages/test-harness/**",
+        "!**/packages/use-cases/**",
+        "!**/driver/**",
+        "!**/test/**",
+        "!**/*.test.*",
+        "!**/packages/core/src/**",
+        "!**/apps/web/src/lib/presentation-clock.ts",
+        "!**/apps/web/src/components/forms.tsx",
+        "!**/apps/web/src/app/consent/page.tsx",
+        "!**/apps/mcp/src/tools/activity.ts"
+      ]
+    }
+  ],
   "formatter": {
     "enabled": true,
     "indentStyle": "space",
@@ -38,6 +57,9 @@
       "preset": "recommended",
       "style": {
         "noNonNullAssertion": "off"
+      },
+      "suspicious": {
+        "noExplicitAny": "error"
       }
     }
   },
