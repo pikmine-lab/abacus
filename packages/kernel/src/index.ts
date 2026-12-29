@@ -13,3 +13,17 @@ export {
   parseTimeZone,
   type TimeZone,
 } from './date.ts'
+export {
+  abs,
+  amountOf,
+  type Currency,
+  compare,
+  convert,
+  currency,
+  currencyOf,
+  type Money,
+  money,
+  type Rate,
+  round,
+  subtract,
+} from './money.ts'
