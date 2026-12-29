@@ -397,7 +397,7 @@ export function electiveResolution(
 export interface AmountResolution {
   /** Before any credit. */
   gross: number
-  elective?: ElectiveResolution
+  elective?: ElectiveResolution | undefined
 }
 
 export function computeAmount(amount: AmountInput, base: number): AmountResolution {
@@ -563,7 +563,7 @@ export interface LevyResult {
   credits: number
   /** `gross − credits`, signed: below zero it is what the rule gives back. */
   net: number
-  elective?: ElectiveResolution
+  elective?: ElectiveResolution | undefined
   exempt: boolean
   replaced: boolean
 }

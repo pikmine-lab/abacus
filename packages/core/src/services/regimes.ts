@@ -106,7 +106,7 @@ export interface PreviewLevy {
    * Without it the engine would never learn that a levy was paid, and its
    * reserve would stay up forever.
    */
-  settlementCategory?: string
+  settlementCategory?: string | undefined
 }
 
 /**
@@ -293,7 +293,7 @@ export function previewRegime(modelId: string, answers: Answers = {}): RegimePre
 
   const value = <T>(parameter: Parameter<T> | undefined): T | undefined =>
     parameter === undefined ? undefined : resolveParameter(parameter, answers)
-  const kept = <T extends { when?: Record<string, string[]> }>(items: T[]): T[] =>
+  const kept = <T extends { when?: Record<string, string[]> | undefined }>(items: T[]): T[] =>
     items.filter((item) => satisfies(item.when, answers))
 
   const activity: RegimeActivity = {

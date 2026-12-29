@@ -1,3 +1,4 @@
+import { resolveSort } from '@abacus/core/domain/sort'
 import { listAccounts } from '@abacus/core/services/accounts'
 import { listActors } from '@abacus/core/services/actors'
 import { listActivities, listCategories } from '@abacus/core/services/catalog'
@@ -5,9 +6,11 @@ import { listCommitments } from '@abacus/core/services/commitments'
 import { listInvoices } from '@abacus/core/services/invoices'
 import {
   correctMovement,
+  DEFAULT_MOVEMENT_SORT,
   declareMovement,
   deleteMovement,
   listMovements,
+  MOVEMENT_SORTS,
   readMovement,
 } from '@abacus/core/services/movements'
 import { spendingBreakdown } from '@abacus/core/services/reports'
@@ -41,12 +44,29 @@ export async function movementOf(userId: string, { counterparty, on }: MovementR
   return found
 }
 
+/** The id of the entry of that name, which has to exist. */
+function idOf(entries: { id: string; name: string }[], name: string): string {
+  const found = entries.find((entry) => entry.name === name)
+  if (!found) throw new Error(`nothing named "${name}"`)
+  return found.id
+}
+
 export function ledgerSteps({ user, accountId, actorId }: PreparationContext): Partial<Steps> {
   return {
     async declareExpense({ account, amount, payee, on }) {
       await declareMovement(user.id, {
         happenedOn: on,
         amount: amountOf(amount),
+        sourceAccountId: await accountId(account),
+        targetActorId: await actorId(payee),
+      })
+    },
+    async declareForeignExpense({ account, paid, debited, payee, on }) {
+      await declareMovement(user.id, {
+        happenedOn: on,
+        amount: amountOf(paid),
+        currency: paid.currency,
+        eurAmount: amountOf(debited),
         sourceAccountId: await accountId(account),
         targetActorId: await actorId(payee),
       })
@@ -114,6 +134,36 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
       const found = (await listCategories(user.id)).find((c) => c.name === category)
       if (!found) throw new Error(`no category named "${category}"`)
       await correctMovement(user.id, (await movementOf(user.id, movement)).id, { categoryId: found.id })
+    },
+    async attachMovementToMonth({ movement, month }) {
+      await correctMovement(user.id, (await movementOf(user.id, movement)).id, { accrualMonth: month })
+    },
+    async readMovements({ account, actor, category, activity, sort, direction, ...stated }) {
+      const [accounts, actors, categories, activities, { reading }] = await Promise.all([
+        listAccounts(user.id),
+        listActors(user.id),
+        listCategories(user.id),
+        listActivities(user.id),
+        preferences(await contextFor(user.id), {}),
+      ])
+      const movements = await listMovements(user.id, {
+        reading,
+        ...stated,
+        ...(account ? { accountId: idOf(accounts, account) } : {}),
+        ...(actor ? { actorId: idOf(actors, actor) } : {}),
+        ...(category === undefined ? {} : { categoryId: category && idOf(categories, category) }),
+        ...(activity === undefined ? {} : { activityId: activity && idOf(activities, activity) }),
+        sort: resolveSort(MOVEMENT_SORTS, DEFAULT_MOVEMENT_SORT, sort, direction),
+      })
+      const name = new Map([...actors, ...accounts].map((e) => [e.id, e.name]))
+      return movements.map((m) => ({
+        on: m.happenedOn,
+        counterparty:
+          name.get(
+            (m.kind === 'transfer' ? m.targetAccountId : (m.sourceActorId ?? m.targetActorId)) ?? '',
+          ) ?? '?',
+        amount: eur(m.amount),
+      }))
     },
     async readMovementLinks(movement) {
       const m = await movementOf(user.id, movement)

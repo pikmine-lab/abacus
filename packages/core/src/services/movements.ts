@@ -40,58 +40,58 @@ export interface DeclareMovementInput {
    * ISO 4217 code of the amount as it was paid. Foreign: the movement stores
    * its EUR counter-value (the account holds euros), the original alongside.
    */
-  currency?: string
+  currency?: string | undefined
   /**
    * With a foreign currency only: the euros the bank actually moved, when the
    * statement says so. Omitted, the counter-value is computed at the
    * transaction day's rate.
    */
-  eurAmount?: number
-  sourceAccountId?: string
-  sourceActorId?: string
-  targetAccountId?: string
-  targetActorId?: string
-  categoryId?: string
+  eurAmount?: number | undefined
+  sourceAccountId?: string | undefined
+  sourceActorId?: string | undefined
+  targetAccountId?: string | undefined
+  targetActorId?: string | undefined
+  categoryId?: string | undefined
   /** Omitted: inherited from the external actor. Explicit null: none. */
-  activityId?: string | null
-  note?: string
-  commitmentId?: string
-  balanceCheckId?: string
+  activityId?: string | null | undefined
+  note?: string | undefined
+  commitmentId?: string | undefined
+  balanceCheckId?: string | undefined
   /**
    * Marks the expense as an advance: who owes what of it back, one share per
    * person, adding up to at most the amount.
    */
-  refundShares?: ShareInput[]
+  refundShares?: ShareInput[] | undefined
   /**
    * Links this income to the advanced expense it refunds: the share of the
    * person it comes from, created for what it brings when they owed nothing
    * on it yet.
    */
-  refundsMovementId?: string
+  refundsMovementId?: string | undefined
   /** Links this income to one share: of an expense, or of a financing's total. */
-  refundsShareId?: string
+  refundsShareId?: string | undefined
   /**
    * The commitment this income was received for: an outgoing subscription or
    * a financing, whose occurrences draw from it (see checkReserve).
    */
-  reservesCommitmentId?: string
+  reservesCommitmentId?: string | undefined
   /**
    * Incomes already declared that paid this expense back before it was: each
    * becomes the refund of its sender's share, created when they owe nothing
    * on it yet, as a correction of the income would do.
    */
-  refundedBy?: string[]
+  refundedBy?: string[] | undefined
   /**
    * The advance came back the same day: the refund of every share is written
    * in the same transaction, so the account balance never lies in between.
    */
-  refundedNow?: boolean
+  refundedNow?: boolean | undefined
   /**
    * The month this movement is about, when it is not the month it settles in:
    * "YYYY-MM" (a full date is accepted and truncated to its month). Omitted,
    * the movement counts in the month of its date, and keeps following it.
    */
-  accrualMonth?: string | null
+  accrualMonth?: string | null | undefined
   /**
    * Out of every analysis: totals, breakdowns, monthly curve. The movement
    * still counts in every balance and in the balance check, and still shows in
@@ -99,19 +99,19 @@ export interface DeclareMovementInput {
    * the flows: an insurance payout, a gift, a regularisation, money from an
    * account that is not tracked.
    */
-  ghost?: boolean
+  ghost?: boolean | undefined
   /**
    * The invoice this income pays, in full or in part. Only an income of the
    * invoice's client, in the invoice's activity and currency, can pay it, and
    * the incomes linked to one invoice never add up to more than it asks for.
    */
-  invoiceId?: string
+  invoiceId?: string | undefined
   /**
    * The VAT inside `amount`, on a movement of a VAT-registered business
    * activity: what it reclaims on an expense, what it collected on an income
    * that pays no invoice. Part of the amount, never on top of it.
    */
-  vatAmount?: number
+  vatAmount?: number | undefined
   /**
    * The card that paid an expense, or that a merchant's refund is credited
    * back to. Omitted, the account was debited directly (a direct debit, a
@@ -119,7 +119,7 @@ export interface DeclareMovementInput {
    * day: the movement is dated on the day the card's schedule debits it, and
    * the purchase day is kept alongside.
    */
-  cardId?: string
+  cardId?: string | undefined
 }
 
 /**
@@ -127,9 +127,9 @@ export interface DeclareMovementInput {
  * day it came from, and whether that statement still waits for its debit day.
  */
 type Dated = DeclareMovementInput & {
-  purchasedOn?: string
-  cardStatementId?: string
-  awaitingDebit?: boolean
+  purchasedOn?: string | undefined
+  cardStatementId?: string | undefined
+  awaitingDebit?: boolean | undefined
 }
 
 /**
@@ -168,7 +168,7 @@ async function requireActor(tx: Executor, userId: string, id: string, role: stri
 function inAccountCurrency(
   input: Dated,
   rates: Rates,
-): Dated & { originalAmount?: number; originalCurrency?: string } {
+): Dated & { originalAmount?: number | undefined; originalCurrency?: string | undefined } {
   const code = (input.currency ?? 'EUR').toUpperCase()
   if (code === 'EUR') {
     if (input.eurAmount !== undefined)
@@ -269,7 +269,7 @@ async function writeRefundIn(
   userId: string,
   shareId: string,
   today: string,
-  { amount, on }: { amount?: number; on?: string },
+  { amount, on }: { amount?: number | undefined; on?: string | undefined },
 ): Promise<Movement> {
   const share = await getShareForUpdate(tx, userId, shareId)
   if (!share) throw new DomainError('claim_not_found', `No share ${shareId} for this user`)
@@ -591,24 +591,24 @@ export type { MovementFilters, MovementSelection }
 
 /** Fields a correction may touch; anything absent keeps its current value. */
 export interface CorrectMovementInput {
-  happenedOn?: string
+  happenedOn?: string | undefined
   /** Alone: the euros that hit the account. With `currency`: what was paid abroad. */
-  amount?: number
+  amount?: number | undefined
   /**
    * Redeclares the money side, as on declaration: a foreign code converts the
    * amount at the day's rate (unless eurAmount gives the bank's figure) and
    * keeps the original alongside; 'EUR' drops a wrongly declared original.
    * Absent, the stored original is kept as it is.
    */
-  currency?: string
-  eurAmount?: number
-  sourceAccountId?: string | null
-  sourceActorId?: string | null
-  targetAccountId?: string | null
-  targetActorId?: string | null
-  categoryId?: string | null
-  activityId?: string | null
-  note?: string | null
+  currency?: string | undefined
+  eurAmount?: number | undefined
+  sourceAccountId?: string | null | undefined
+  sourceActorId?: string | null | undefined
+  targetAccountId?: string | null | undefined
+  targetActorId?: string | null | undefined
+  categoryId?: string | null | undefined
+  activityId?: string | null | undefined
+  note?: string | null | undefined
   /**
    * Who owes what of the expense, restated whole: a share kept by its person
    * keeps its refunds and its plan, null or an empty list drops them all.
@@ -616,41 +616,41 @@ export interface CorrectMovementInput {
    * by name. Absent, the stored shares are kept, and checked against the
    * corrected movement.
    */
-  refundShares?: ShareInput[] | null
+  refundShares?: ShareInput[] | null | undefined
   /**
    * The expense this income pays back (the share of the person it comes
    * from), or the share itself: an id links it, null unlinks it, and the
    * income is then a plain income again. Absent, the stored link is kept.
    */
-  refundsMovementId?: string | null
-  refundsShareId?: string | null
+  refundsMovementId?: string | null | undefined
+  refundsShareId?: string | null | undefined
   /** Incomes already declared to link to this expense, as on declaration. */
-  refundedBy?: string[]
+  refundedBy?: string[] | undefined
   /**
    * The commitment this income was received for: an id links it, null
    * unlinks it, and the income is then a plain income again. Absent, the
    * stored link is kept.
    */
-  reservesCommitmentId?: string | null
+  reservesCommitmentId?: string | null | undefined
   /**
    * The month the movement is about: "YYYY-MM" attaches it, null detaches it
    * (it then follows its date again). Absent, the stored one is kept, which is
    * the whole point of storing it: correcting a date must not move a month
    * that was stated on purpose.
    */
-  accrualMonth?: string | null
+  accrualMonth?: string | null | undefined
   /** Out of every analysis, or back in. Absent, the stored value is kept. */
-  ghost?: boolean
+  ghost?: boolean | undefined
   /** The invoice this income pays: an id links it, null unlinks it. Absent, the stored link is kept. */
-  invoiceId?: string | null
+  invoiceId?: string | null | undefined
   /** The VAT inside the amount: a figure states it, null clears it. Absent, the stored one is kept. */
-  vatAmount?: number | null
+  vatAmount?: number | null | undefined
   /**
    * The card that paid: an id sets it, null says the account was debited
    * directly. Absent, the stored one is kept. On a movement paid with a
    * deferred card, `happenedOn` is the purchase day, as on declaration.
    */
-  cardId?: string | null
+  cardId?: string | null | undefined
 }
 
 const CORRECTABLE = [

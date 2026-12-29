@@ -1,5 +1,4 @@
 import type { Context } from '@abacus/application'
-import { DomainError } from '@abacus/core/domain/errors'
 import { fiscalYearOf } from '@abacus/core/domain/levy-engine'
 import type { Levy } from '@abacus/core/domain/types'
 import {
@@ -11,9 +10,8 @@ import {
 } from '@abacus/core/services/activityStatement'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
-import { GUIDANCE } from '../refusals.ts'
 import { requireAccountByName, requireActivityByName, requireActorByName } from '../resolve.ts'
-import { fail, isoDate, ok, run } from './shared.ts'
+import { fail, isoDate, lineError, ok, run } from './shared.ts'
 
 /**
  * The activity statement, for an AI that never sees a screen: everything one
@@ -265,13 +263,12 @@ export function registerActivityTools(server: McpServer, context: Context): void
             else await confirmNilReturn(userId, due, context.today)
             results.push({ index, ok: true, levy: levy.name, periodStart: item.periodStart })
           } catch (e) {
-            if (!(e instanceof DomainError)) throw e
             results.push({
               index,
               ok: false,
               levy: levy.name,
               periodStart: item.periodStart,
-              error: GUIDANCE[e.code] ?? e.message,
+              error: lineError(e),
             })
           }
         }

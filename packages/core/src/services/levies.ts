@@ -107,50 +107,50 @@ export interface NewLevy {
   name: string
   kind: LevyKind
   validFrom: string
-  validTo?: string | null
-  sourceUrl?: string | null
-  verifiedOn?: string | null
-  reviewOn?: string | null
-  status?: LevyStatus
+  validTo?: string | null | undefined
+  sourceUrl?: string | null | undefined
+  verifiedOn?: string | null | undefined
+  reviewOn?: string | null | undefined
+  status?: LevyStatus | undefined
   baseMeasure: LevyMeasure
-  baseLevyId?: string | null
-  baseInputName?: string | null
-  basePeriodRef?: PeriodRef
-  baseCoefficient?: number | null
+  baseLevyId?: string | null | undefined
+  baseInputName?: string | null | undefined
+  basePeriodRef?: PeriodRef | undefined
+  baseCoefficient?: number | null | undefined
   /** Validated against `abatementSchema`. */
-  baseAbatement?: unknown
-  baseAddBackLevyIds?: string[] | null
-  baseFloor?: number | null
-  baseCap?: number | null
+  baseAbatement?: unknown | undefined
+  baseAddBackLevyIds?: string[] | null | undefined
+  baseFloor?: number | null | undefined
+  baseCap?: number | null | undefined
   /** Validated against `creditsSchema`. */
-  baseCredits?: unknown
-  baseScale?: BaseScale
+  baseCredits?: unknown | undefined
+  baseScale?: BaseScale | undefined
   amountForm: AmountForm
-  rate?: number | null
+  rate?: number | null | undefined
   /** Validated against `bracketsSchema`. */
-  brackets?: unknown
+  brackets?: unknown | undefined
   /** Validated against `electiveSchema`. */
-  elective?: unknown
-  fixedAmount?: number | null
-  fixedInputName?: string | null
-  fixedCredit?: number | null
-  creditInputName?: string | null
+  elective?: unknown | undefined
+  fixedAmount?: number | null | undefined
+  fixedInputName?: string | null | undefined
+  fixedCredit?: number | null | undefined
+  creditInputName?: string | null | undefined
   period: LevyPeriod
   /** Validated against `dueSchema`. */
   due: unknown
-  declarationLagMonths?: number | null
-  firstDueAfterDays?: number | null
+  declarationLagMonths?: number | null | undefined
+  firstDueAfterDays?: number | null | undefined
   /** Validated against `skipPeriodsSchema`. */
-  skipPeriods?: unknown
-  regularization?: Regularization
+  skipPeriods?: unknown | undefined
+  regularization?: Regularization | undefined
   /** Validated against `regularizationParamsSchema`. */
-  regularizationParams?: unknown
-  settlementCategoryId?: string | null
-  deductible?: boolean
-  passThrough?: boolean
+  regularizationParams?: unknown | undefined
+  settlementCategoryId?: string | null | undefined
+  deductible?: boolean | undefined
+  passThrough?: boolean | undefined
   /** How the collector rounds the base and the amount; 'cent' when not said. */
-  rounding?: LevyRounding
-  note?: string | null
+  rounding?: LevyRounding | undefined
+  note?: string | null | undefined
 }
 
 /** Fields a correction may touch; anything absent keeps its current value. */
@@ -597,15 +597,15 @@ export async function listLevies(
 export interface NewModifier {
   label: string
   effect: ModifierEffect
-  value?: number | null
-  startsOn?: string | null
-  durationMonths?: number | null
-  durationPeriods?: number | null
-  endsOn?: string | null
-  condition?: string | null
-  sourceUrl?: string | null
-  verifiedOn?: string | null
-  status?: LevyStatus
+  value?: number | null | undefined
+  startsOn?: string | null | undefined
+  durationMonths?: number | null | undefined
+  durationPeriods?: number | null | undefined
+  endsOn?: string | null | undefined
+  condition?: string | null | undefined
+  sourceUrl?: string | null | undefined
+  verifiedOn?: string | null | undefined
+  status?: LevyStatus | undefined
 }
 
 export type ModifierEdit = Partial<NewModifier>
@@ -706,7 +706,7 @@ export interface NewInput {
   name: string
   validFrom: string
   value: number
-  note?: string | null
+  note?: string | null | undefined
 }
 
 export async function setInputIn(
@@ -758,13 +758,13 @@ export async function removeInput(userId: string, id: string): Promise<void> {
 export interface NewThreshold {
   label: string
   measure: ThresholdMeasure
-  periodRef?: PeriodRef
-  comparison?: 'lte' | 'gte'
+  periodRef?: PeriodRef | undefined
+  comparison?: 'lte' | 'gte' | undefined
   value: number
   consequence: string
-  sourceUrl?: string | null
-  verifiedOn?: string | null
-  reviewOn?: string | null
+  sourceUrl?: string | null | undefined
+  verifiedOn?: string | null | undefined
+  reviewOn?: string | null | undefined
 }
 
 export type ThresholdEdit = Partial<NewThreshold>

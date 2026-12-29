@@ -21,7 +21,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
-import { deleteMovementAction } from '@/lib/actions'
+import { deleteMovementAction } from '@/lib/actions/movements'
 import { useFormat } from '@/lib/format'
 import type { LinkedCommitment, LinkedMovement, MovementReading } from '@/lib/movement-detail'
 import { cn, idParam } from '@/lib/utils'

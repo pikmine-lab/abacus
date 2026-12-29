@@ -7,10 +7,10 @@ export interface NewCard {
   accountId: string
   expiryMonth: string
   debitMode: Card['debitMode']
-  statementDay?: number | null
-  statementShift?: Card['statementShift']
-  debitDay?: number | null
-  debitShift?: Card['debitShift']
+  statementDay?: number | null | undefined
+  statementShift?: Card['statementShift'] | undefined
+  debitDay?: number | null | undefined
+  debitShift?: Card['debitShift'] | undefined
 }
 
 export async function insertCard(tx: Executor, row: NewCard): Promise<Card> {

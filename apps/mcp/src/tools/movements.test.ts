@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { contextFor } from '@abacus/application'
+import { contextFor, Refusal } from '@abacus/application'
 import { db } from '@abacus/core/db'
 import { createAccount } from '@abacus/core/services/accounts'
 import { createActor } from '@abacus/core/services/actors'
@@ -14,6 +14,7 @@ import type { AuthInfo } from '@modelcontextprotocol/server'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { seedUser, setupDb, teardownDb, truncateAll } from '../../../../packages/core/test/helpers.ts'
 import { userIdOf } from '../auth.ts'
+import { REFUSALS } from '../refusals.ts'
 import { buildServer } from '../server.ts'
 
 before(setupDb)
@@ -280,5 +281,36 @@ test('declare_movements records the lines around one whose currency nobody quote
     'No rate is known for that currency on that date. Check the ISO code (USD, GBP…); if it is right, ask the user for the euros the bank moved and pass them as eurAmount.',
   )
   assert.equal(results[2]?.eurAmount, 8.6)
+  assert.equal((await movements(userId)).length, 2)
+})
+
+test('declare_movements records the lines around one the application layer refuses', async (t) => {
+  const userId = await seedUser()
+  await createAccount({ userId, name: 'Courant', behavior: 'payment', openedOn: '2026-01-01' })
+  await createActor(userId, { name: 'Quincaillerie' })
+  const spent = (note: string) => ({
+    type: 'expense',
+    date: '2026-03-01',
+    amount: 10,
+    account: 'Courant',
+    actor: 'Quincaillerie',
+    note,
+  })
+  // One transaction a line: the second is refused the way a migrated gesture refuses.
+  const { mock } = t.mock.method(db(), 'begin')
+  mock.mockImplementationOnce(() => Promise.reject(new Refusal('bad_currency', 'for developers')), 1)
+
+  const reply = await call(userId, 'declare_movements', {
+    movements: [spent('before'), spent('refused'), spent('after')],
+  })
+
+  assert.equal(reply.isError, false, reply.text)
+  const { results, declared, failed } = reply.json() as {
+    results: { index: number; ok: boolean; error?: string }[]
+    declared: number
+    failed: number
+  }
+  assert.deepEqual([declared, failed], [2, 1])
+  assert.deepEqual(results[1], { index: 1, ok: false, error: REFUSALS.bad_currency })
   assert.equal((await movements(userId)).length, 2)
 })

@@ -8,34 +8,34 @@ export interface NewMovement {
   userId: string
   happenedOn: string
   amount: number
-  currency?: string
-  sourceAccountId?: string | null
-  sourceActorId?: string | null
-  targetAccountId?: string | null
-  targetActorId?: string | null
-  categoryId?: string | null
-  activityId?: string | null
-  note?: string | null
-  commitmentId?: string | null
-  balanceCheckId?: string | null
-  refundsShareId?: string | null
-  reservesCommitmentId?: string | null
-  originalAmount?: number | null
-  originalCurrency?: string | null
+  currency?: string | undefined
+  sourceAccountId?: string | null | undefined
+  sourceActorId?: string | null | undefined
+  targetAccountId?: string | null | undefined
+  targetActorId?: string | null | undefined
+  categoryId?: string | null | undefined
+  activityId?: string | null | undefined
+  note?: string | null | undefined
+  commitmentId?: string | null | undefined
+  balanceCheckId?: string | null | undefined
+  refundsShareId?: string | null | undefined
+  reservesCommitmentId?: string | null | undefined
+  originalAmount?: number | null | undefined
+  originalCurrency?: string | null | undefined
   /** First day of the month the movement is about; null follows its date. */
-  accrualMonth?: string | null
+  accrualMonth?: string | null | undefined
   /** Out of every analysis, while still counted in balances. */
-  ghost?: boolean
+  ghost?: boolean | undefined
   /** The invoice this income pays, when it pays one. */
-  invoiceId?: string | null
+  invoiceId?: string | null | undefined
   /** The VAT inside the amount, when the activity reclaims it and it was stated. */
-  vatAmount?: number | null
+  vatAmount?: number | null | undefined
   /** The card it was paid with, or credited back to. */
-  cardId?: string | null
+  cardId?: string | null | undefined
   /** Deferred card only: the purchase day, happenedOn being the debit. */
-  purchasedOn?: string | null
+  purchasedOn?: string | null | undefined
   /** Deferred card only: the statement that debits it. */
-  cardStatementId?: string | null
+  cardStatementId?: string | null | undefined
 }
 
 export async function insertMovement(tx: Executor, row: NewMovement): Promise<Movement> {
@@ -82,22 +82,22 @@ export async function getMovement(tx: Executor, userId: string, id: string): Pro
 
 export interface MovementFilters {
   /** One movement, read with everything the list reads on a row. */
-  id?: string
+  id?: string | undefined
   /** These movements, read the same way in one query. */
-  ids?: string[]
+  ids?: string[] | undefined
   /** The incomes paying back these shares: what came back of an advance, movement by movement. */
-  refundsShareIds?: string[]
-  from?: string
-  to?: string
+  refundsShareIds?: string[] | undefined
+  from?: string | undefined
+  to?: string | undefined
   /**
    * What the window above selects on: the settlement day (`cash`, the
    * default), or the month the movement is about (`accrual`, which rounds the
    * window out to whole months, as every accrual reading does).
    */
-  reading?: Reading
-  kind?: MovementKind
-  accountId?: string
-  actorId?: string
+  reading?: Reading | undefined
+  kind?: MovementKind | undefined
+  accountId?: string | undefined
+  actorId?: string | undefined
   /**
    * `null` selects the expenses and incomes carrying no category, the ones
    * left to categorise. A transfer never carries one (the schema refuses it),
@@ -106,26 +106,26 @@ export interface MovementFilters {
    * row the selection must add up to; nor is an income feeding a reserve,
    * which the occurrences drawing from it carry for the same reason.
    */
-  categoryId?: string | null
+  categoryId?: string | null | undefined
   /** `null` selects what belongs to no activity, transfers included. */
-  activityId?: string | null
-  commitmentId?: string
+  activityId?: string | null | undefined
+  commitmentId?: string | undefined
   /** What a card paid, or was credited back. */
-  cardId?: string
+  cardId?: string | undefined
   /** Free text, read word by word (`searchTerms`): every word must be found on the movement. */
-  search?: string
+  search?: string | undefined
   /**
    * One side of the advance mechanism: the advanced expenses in one state of
    * their claim, or the incomes refunding one. Each row stays dated on its own
    * day, so the window selects an advance on the day it was paid and a refund
    * on the day the money came back.
    */
-  advances?: AdvanceFilter
+  advances?: AdvanceFilter | undefined
   /** Paying back no share, feeding no reserve and settling no invoice: an income that says nothing of what it is yet. */
-  unlinked?: boolean
-  limit?: number
+  unlinked?: boolean | undefined
+  limit?: number | undefined
   /** How the selection is ordered; the date, newest first, by default. */
-  sort?: SortChoice<MovementSortField>
+  sort?: SortChoice<MovementSortField> | undefined
 }
 
 /**

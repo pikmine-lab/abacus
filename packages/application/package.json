@@ -8,6 +8,7 @@
     "./driver": "./driver/index.ts"
   },
   "dependencies": {
+    "@abacus/core": "workspace:*",
     "@abacus/identity": "workspace:*",
     "@abacus/market": "workspace:*",
     "@abacus/platform": "workspace:*",
@@ -15,7 +16,6 @@
   },
   "devDependencies": {
     "@abacus/auth": "workspace:*",
-    "@abacus/core": "workspace:*",
     "@abacus/test-harness": "workspace:*",
     "@abacus/use-case-language": "workspace:*"
   },

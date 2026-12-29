@@ -31,24 +31,24 @@ import { currentDayOf } from './day.ts'
  */
 export interface NewActivity {
   name: string
-  kind?: ActivityKind
-  startedOn?: string | null
+  kind?: ActivityKind | undefined
+  startedOn?: string | null | undefined
   /** The day the fiscal year opens; 1 January unless the regime says otherwise. */
-  fiscalYearStartMonth?: number
-  fiscalYearStartDay?: number
+  fiscalYearStartMonth?: number | undefined
+  fiscalYearStartDay?: number | undefined
   /** Which date brings a receipt into the revenue: the payment or the invoice. */
-  revenueBasis?: RevenueBasis
-  vatRegistered?: boolean
+  revenueBasis?: RevenueBasis | undefined
+  vatRegistered?: boolean | undefined
   /** Percent; only with `vatRegistered`. */
-  defaultVatRate?: number | null
-  deductibleExpenses?: DeductibleExpenses
+  defaultVatRate?: number | null | undefined
+  deductibleExpenses?: DeductibleExpenses | undefined
   /** Free words for the screen; the code never reads them. */
-  regimeLabel?: string | null
+  regimeLabel?: string | null | undefined
   /** Where the activity is run, in words. Shown, never read by a calculation. */
-  jurisdiction?: string | null
-  currency?: string
+  jurisdiction?: string | null | undefined
+  currency?: string | undefined
   /** The accounts the activity lives on, stated as a whole (see setActivityAccounts). */
-  accountIds?: string[]
+  accountIds?: string[] | undefined
 }
 
 /**

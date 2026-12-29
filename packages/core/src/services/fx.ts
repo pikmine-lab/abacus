@@ -107,7 +107,9 @@ const REPLAYS = 20
  * it read changed before the transaction, the transaction asks for a rate
  * nobody read: it is cancelled whole, the rate is read, and the gesture starts
  * again in a new transaction, from the data as it is now. Only that starts it
- * again: a refusal, the one of a currency nobody quotes included, is final.
+ * again, whichever error comes out: a gesture that went on without the rate and
+ * refused something later starts again too. A refusal is final when no rate was
+ * left unread, the one of a currency nobody quotes included.
  *
  * `write` may therefore run several times: everything it does goes through its
  * transaction, and it leaves what it was given as it is.
@@ -120,12 +122,23 @@ export async function writeAtRates<T>(
   const known: Known = new Map()
   let missing: RateNeed[] = []
   for (let replays = 0; ; replays++) {
-    const rates = await readRates([...missing, ...(await needs(db()))], history, known)
+    const read = await readRates([...missing, ...(await needs(db()))], history, known)
+    // Noted when the rate is asked for, not read on the error that comes out:
+    // the application layer translates the errors of this package on their way.
+    const unread: RateNeed[] = []
+    const rates: Rates = (currency, on) => {
+      try {
+        return read(currency, on)
+      } catch (e) {
+        if (e instanceof RateNotRead) unread.push(e.need)
+        throw e
+      }
+    }
     try {
       return await inTransaction((tx) => write(tx, rates))
     } catch (e) {
-      if (!(e instanceof RateNotRead) || replays === REPLAYS) throw e
-      missing = [e.need]
+      if (unread.length === 0 || replays === REPLAYS) throw e
+      missing = unread
     }
   }
 }

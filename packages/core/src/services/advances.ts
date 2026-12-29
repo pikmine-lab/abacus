@@ -293,8 +293,8 @@ export async function shareOfEachOccurrence(
 
 /** How an income says what it pays back: one share, or an expense, the share then being its debtor's. */
 export interface RefundTarget {
-  refundsShareId?: string
-  refundsMovementId?: string
+  refundsShareId?: string | undefined
+  refundsMovementId?: string | undefined
 }
 
 /**
@@ -309,10 +309,10 @@ export async function refundShareFor(
   tx: Executor,
   userId: string,
   income: {
-    sourceActorId?: string
-    targetAccountId?: string
+    sourceActorId?: string | undefined
+    targetAccountId?: string | undefined
     amount: number
-    cardId?: string
+    cardId?: string | undefined
   },
   target: RefundTarget,
   /** On a correction: the income being corrected, left out of what the share already received. */

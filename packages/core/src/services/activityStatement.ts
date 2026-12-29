@@ -1271,9 +1271,9 @@ export interface ConfirmLevyPaymentInput {
   /** The period being settled, by its first day; a regularisation names the year it settles. */
   periodStart: string
   /** A period unless said otherwise: a year's settlement opens on the same day as its first period. */
-  entry?: LevyEntry
+  entry?: LevyEntry | undefined
   /** Which instalment of the period, when it is paid in several: the first unless said otherwise. */
-  instalment?: number
+  instalment?: number | undefined
   /** What actually left, which is the assessment and not necessarily the estimate. */
   amount: number
   date: string
@@ -1281,7 +1281,7 @@ export interface ConfirmLevyPaymentInput {
   accountId: string
   /** Who was paid: the tax office, the social fund. */
   actorId: string
-  note?: string
+  note?: string | undefined
 }
 
 /**

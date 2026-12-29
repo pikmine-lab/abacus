@@ -28,9 +28,57 @@ export interface MovementLinks {
   origin?: 'commitment' | 'balanceCheck'
 }
 
+/** Where an advanced expense stands across its shares, or the incomes that paid one back. */
+export type AdvanceSide = 'open' | 'settled' | 'written_off' | 'refunds'
+
+/**
+ * What the movement list is narrowed to, and how it is ordered: each criterion
+ * absent leaves everything in, and those given apply together. Everything is
+ * named the way the person names it.
+ */
+export type MovementFilter = {
+  kind?: 'expense' | 'income' | 'transfer'
+  /** The movements of that account, on either side of a transfer. */
+  account?: string
+  actor?: string
+  /** `null`: the expenses and incomes left to categorise. */
+  category?: string | null
+  /** `null`: what belongs to no activity, transfers included. */
+  activity?: string | null
+  advances?: AdvanceSide
+  /** Free text, every word of which must be found on the movement. */
+  search?: string
+  /** What the window selects on: the day the money moved, or the month the movement is about. Absent, the reading the person counts in. */
+  reading?: 'cash' | 'accrual'
+  /** Absent, the date. */
+  sort?: 'date' | 'counterparty' | 'account' | 'category' | 'amount'
+  /** Absent, the way that criterion opens on. */
+  direction?: 'asc' | 'desc'
+} & (
+  | { from: string; to: string }
+  // Both ends or none: the web knows no window open on one side.
+  | { from?: never; to?: never }
+)
+
+/** A movement as a line of the list: its amount carries no sign. */
+export interface MovementLine {
+  on: string
+  /** As a `MovementRef` names it: a transfer reads by the account it went to. */
+  counterparty: string
+  amount: Money
+}
+
 /** The steps of movements and their links. */
 export interface LedgerSteps {
   declareExpense(input: { account: string; amount: Money; payee: string; on: string }): Promise<void>
+  /** An expense paid in another currency, with the euros the bank really debited for it. */
+  declareForeignExpense(input: {
+    account: string
+    paid: Money
+    debited: Money
+    payee: string
+    on: string
+  }): Promise<void>
   declareIncome(input: { account: string; amount: Money; payer: string; on: string }): Promise<void>
   declareTransfer(input: { from: string; to: string; amount: Money; on: string }): Promise<void>
   /** An expense paid for others too: each share is what one person owes back of it. */
@@ -57,6 +105,10 @@ export interface LedgerSteps {
   readNetSpent(input: { payee: string; month: string }): Promise<Money>
   /** Files a movement under one of the person's categories. */
   fileMovement(input: { movement: MovementRef; category: string }): Promise<void>
+  /** States the month a movement is about, `YYYY-MM`, when it is not the one it was paid in. */
+  attachMovementToMonth(input: { movement: MovementRef; month: string }): Promise<void>
   /** What a movement is tied to, read on the movement itself. */
   readMovementLinks(movement: MovementRef): Promise<MovementLinks>
+  /** The movements a filter keeps, in the order the list shows them. */
+  readMovements(filter: MovementFilter): Promise<MovementLine[]>
 }

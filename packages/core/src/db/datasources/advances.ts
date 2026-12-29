@@ -3,9 +3,9 @@ import { compact, type Executor } from '../client.ts'
 
 export interface NewShare {
   userId: string
-  movementId?: string | null
-  commitmentId?: string | null
-  perOccurrence?: boolean
+  movementId?: string | null | undefined
+  commitmentId?: string | null | undefined
+  perOccurrence?: boolean | undefined
   debtorActorId: string
   amount: number
 }

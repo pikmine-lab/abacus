@@ -177,20 +177,20 @@ export async function stopFollowing(userId: string, assetId: string): Promise<vo
 
 export interface RecordOperationInput {
   accountId: string
-  assetId?: string
+  assetId?: string | undefined
   type: InvestmentOperationType
-  quantity?: number
+  quantity?: number | undefined
   /** What left or entered the account. Omit it to give `unitPrice` instead. */
-  amount?: number
+  amount?: number | undefined
   /**
    * The price of one unit, which is what a broker displays: the total is then
    * `quantity x unitPrice`, rounded to the cent. Reconstructing a total from a
    * valuation instead would fold the difference between two venues' prices into
    * the cost basis, and leave it there for as long as the holding is held.
    */
-  unitPrice?: number
+  unitPrice?: number | undefined
   operatedOn: string
-  note?: string
+  note?: string | undefined
 }
 
 /** The total of an operation, however it was expressed. */

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { contextFor } from '@abacus/application'
+import { type Context, contextFor, Refusal } from '@abacus/application'
 import { db } from '@abacus/core/db'
 import { today } from '@abacus/core/domain/period'
 import { createAccount } from '@abacus/core/services/accounts'
@@ -12,16 +12,17 @@ import type { AuthInfo } from '@modelcontextprotocol/server'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { seedUser, setupDb, teardownDb, truncateAll } from '../../../../packages/core/test/helpers.ts'
 import { userIdOf } from '../auth.ts'
+import { REFUSALS } from '../refusals.ts'
 import { buildServer } from '../server.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
 after(teardownDb)
 
-async function clientFor(userId: string): Promise<Client> {
+async function clientFor(userId: string, alter = (context: Context) => context): Promise<Client> {
   const authInfo: AuthInfo = { token: 'test', clientId: userId, scopes: ['mcp'], extra: { userId } }
   const handler = createMcpHandler(async ({ authInfo: info }) =>
-    buildServer(await contextFor(userIdOf(info))),
+    buildServer(alter(await contextFor(userIdOf(info)))),
   )
   const transport = new StreamableHTTPClientTransport(new URL('http://in-process.test/mcp'), {
     fetch: (url, init) => handler.fetch(new Request(url, init), { authInfo }),
@@ -223,6 +224,38 @@ test('a quarter with nothing in it is confirmed filed at zero, and one with rece
   })
   assert.equal((withdrawn.json() as { withdrawn: number }).withdrawn, 1)
   assert.equal(await statusOf('2026-04-01'), 'overdue')
+})
+
+test('confirm_nil_returns answers the lines around one the application layer refuses', async () => {
+  const user = await seedUser()
+  await activityWithOneRule(user)
+  // Building the server reads the day once, then each line reads it once: the second line is
+  // refused, the way a migrated gesture refuses.
+  let reads = 0
+  const client = await clientFor(user, (context) => ({
+    ...context,
+    get today() {
+      if (++reads === 3) throw new Refusal('bad_currency', 'for developers')
+      return context.today
+    },
+  }))
+  reads = 0
+
+  const reply = await call(client, 'confirm_nil_returns', {
+    activity: 'Freelance',
+    returns: ['2026-04-01', '2026-07-01', '2026-04-01'].map((periodStart) => ({
+      levy: 'Contributions',
+      periodStart,
+    })),
+  })
+
+  assert.equal(reply.isError, undefined, reply.text)
+  const { results } = reply.json() as { results: { ok: boolean; error?: string }[] }
+  assert.deepEqual(
+    results.map(({ ok }) => ok),
+    [true, false, true],
+  )
+  assert.equal(results[1]!.error, REFUSALS.bad_currency)
 })
 
 test('an amount resting on a figure never stated says so, rather than reading zero', async () => {

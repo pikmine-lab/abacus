@@ -6,7 +6,8 @@ import { useOptimistic, useState, useTransition } from 'react'
 import { PreferenceRefusal, PreferenceRow } from '@/components/preference-row'
 import { READINGS } from '@/components/reading-tabs'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { type Refused, setReadingPreferenceAction } from '@/lib/actions'
+import { setReadingPreferenceAction } from '@/lib/actions'
+import type { Refused } from '@/lib/actions/shared'
 
 /**
  * The reading every session opens in, and the only place it is written. The

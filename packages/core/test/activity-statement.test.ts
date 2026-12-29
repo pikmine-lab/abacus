@@ -715,7 +715,8 @@ test('a payment naming no due date of its rule is refused', async () => {
   await assert.rejects(pay({ periodStart: '2026-07-01', instalment: 2 }), refused)
   // A rule that never settles a closed year.
   await assert.rejects(pay({ periodStart: '2026-01-01', entry: 'regularization' }), refused)
-  const [{ count }] = await db()<{ count: string }[]>`select count(*) from movement where kind = 'expense'`
+  const [row] = await db()<{ count: string }[]>`select count(*) from movement where kind = 'expense'`
+  const count = row?.count
   assert.equal(Number(count), 0)
 })
 
@@ -724,7 +725,8 @@ test('a payment naming no due date of its rule is refused', async () => {
 // ---------------------------------------------------------------------------
 
 async function nilReturnCount(): Promise<number> {
-  const [{ count }] = await db()<{ count: string }[]>`select count(*) from levy_nil_return`
+  const [row] = await db()<{ count: string }[]>`select count(*) from levy_nil_return`
+  const count = row?.count
   return Number(count)
 }
 

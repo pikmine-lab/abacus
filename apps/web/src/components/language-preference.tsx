@@ -5,7 +5,8 @@ import { useOptimistic, useState, useTransition } from 'react'
 import { PreferenceRefusal, PreferenceRow } from '@/components/preference-row'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { BROWSER_LANGUAGE, LANGUAGE_NAME, LANGUAGES, type Language } from '@/i18n/config'
-import { type Refused, setLanguagePreferenceAction } from '@/lib/actions'
+import { setLanguagePreferenceAction } from '@/lib/actions'
+import type { Refused } from '@/lib/actions/shared'
 import { useFormat } from '@/lib/format'
 
 /**

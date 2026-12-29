@@ -28,10 +28,19 @@ export function clearable(value: string | undefined): string | null | undefined 
   return value === undefined ? undefined : value.toLowerCase() === 'none' ? null : value
 }
 
-function toFailure(e: unknown): ToolResult {
-  if (e instanceof Refusal) return { ...fail(REFUSALS[e.code]), _meta: { code: e.code } }
-  if (e instanceof DomainError) return fail(GUIDANCE[e.code] ?? e.message)
+/**
+ * What the AI reads for a refusal, whichever layer it comes from. A batch puts
+ * it on the line that was refused. Anything else is a bug, and is thrown again.
+ */
+export function lineError(e: unknown): string {
+  if (e instanceof Refusal) return REFUSALS[e.code]
+  if (e instanceof DomainError) return GUIDANCE[e.code] ?? e.message
   throw e
+}
+
+function toFailure(e: unknown): ToolResult {
+  const failure = fail(lineError(e))
+  return e instanceof Refusal ? { ...failure, _meta: { code: e.code } } : failure
 }
 
 export async function run(handler: () => Promise<ToolResult>): Promise<ToolResult> {

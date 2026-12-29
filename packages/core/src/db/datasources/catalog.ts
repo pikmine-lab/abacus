@@ -5,17 +5,17 @@ import { compact, type Executor } from '../client.ts'
 export interface NewActivityRow {
   userId: string
   name: string
-  kind?: Activity['kind']
-  startedOn?: string | null
-  fiscalYearStartMonth?: number
-  fiscalYearStartDay?: number
-  revenueBasis?: Activity['revenueBasis']
-  vatRegistered?: boolean
-  defaultVatRate?: number | null
-  deductibleExpenses?: Activity['deductibleExpenses']
-  regimeLabel?: string | null
-  jurisdiction?: string | null
-  currency?: string
+  kind?: Activity['kind'] | undefined
+  startedOn?: string | null | undefined
+  fiscalYearStartMonth?: number | undefined
+  fiscalYearStartDay?: number | undefined
+  revenueBasis?: Activity['revenueBasis'] | undefined
+  vatRegistered?: boolean | undefined
+  defaultVatRate?: number | null | undefined
+  deductibleExpenses?: Activity['deductibleExpenses'] | undefined
+  regimeLabel?: string | null | undefined
+  jurisdiction?: string | null | undefined
+  currency?: string | undefined
 }
 
 export async function insertActivity(tx: Executor, row: NewActivityRow): Promise<Activity> {

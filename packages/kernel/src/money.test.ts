@@ -9,6 +9,7 @@ import {
   convert,
   currency,
   currencyOf,
+  decimalText,
   type Money,
   money,
   type Rate,
@@ -149,6 +150,25 @@ test('a conversion multiplies by its rate without rounding, whatever the number 
 test('a rate converts from its own currency only, and is a plain decimal number', () => {
   assert.throws(() => convert(eur('1'), rate('0.85')), RangeError)
   assert.throws(() => convert(money('1', USD), rate('0,85')), RangeError)
+})
+
+test('a number is written in plain decimals, never with an exponent', () => {
+  for (const [value, text] of [
+    [12.5, '12.5'],
+    [-12, '-12'],
+    [0, '0'],
+    [-0, '0'],
+    [0.0000001, '0.0000001'],
+    [-1.5e-9, '-0.0000000015'],
+    [1e21, '1000000000000000000000'],
+    // What the number holds, not what was meant: rounding it is a separate decision.
+    [0.1 + 0.2, '0.30000000000000004'],
+    // Not refused here: no field takes these texts, so the entry refuses them as any other input.
+    [Number.NaN, 'NaN'],
+    [Number.NEGATIVE_INFINITY, '-Infinity'],
+  ] as const)
+    assert.equal(decimalText(value), text)
+  assert.equal(amountOf(eur(decimalText(0.0000001))), '0.0000001')
 })
 
 test('an amount refuses to be read as a number or a text', () => {

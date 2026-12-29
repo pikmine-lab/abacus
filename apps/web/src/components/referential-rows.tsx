@@ -29,17 +29,16 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { createCategoryAction, editCategoryAction } from '@/lib/actions/accounts'
 import {
   type ActorFormState,
   addAliasAction,
   countReattachableAction,
   createActorAction,
-  createCategoryAction,
   editActorAction,
-  editCategoryAction,
   mergeActorsAction,
   reattachActorHistoryAction,
-} from '@/lib/actions'
+} from '@/lib/actions/actors'
 import { entryHref } from '@/lib/entry-href'
 import { useFormat } from '@/lib/format'
 
