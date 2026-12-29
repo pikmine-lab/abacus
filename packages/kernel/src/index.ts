@@ -27,3 +27,14 @@ export {
   round,
   subtract,
 } from './money.ts'
+export {
+  addDays,
+  addMonths,
+  daysBetween,
+  endOfMonth,
+  firstDayOf,
+  type Month,
+  monthOf,
+  type Weekday,
+  weekday,
+} from './period.ts'
