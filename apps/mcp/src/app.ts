@@ -1,3 +1,4 @@
+import { contextFor } from '@abacus/application'
 import { createMcpExpressApp } from '@modelcontextprotocol/express'
 import { toNodeHandler } from '@modelcontextprotocol/node'
 import { createMcpHandler } from '@modelcontextprotocol/server'
@@ -6,8 +7,9 @@ import { buildServer } from './server.ts'
 
 // Both protocol eras are served: most clients (Cursor, VS Code, Codex by
 // default) still open with the 2025 `initialize` handshake, and the token
-// check in front of the handler is the same for either.
-const handler = createMcpHandler(({ authInfo }) => buildServer(userIdOf(authInfo)))
+// check in front of the handler is the same for either. The server is built
+// anew for each request, so a call reads the person's day once and keeps it.
+const handler = createMcpHandler(async ({ authInfo }) => buildServer(await contextFor(userIdOf(authInfo))))
 
 export function createApp() {
   // Behind Traefik the Host header is the public domain: without it in the

@@ -1,3 +1,4 @@
+import type { Context } from '@abacus/application'
 import { DomainError } from '@abacus/core/domain/errors'
 import { fiscalYearOf } from '@abacus/core/domain/levy-engine'
 import type { Levy } from '@abacus/core/domain/types'
@@ -10,8 +11,9 @@ import {
 } from '@abacus/core/services/activityStatement'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
+import { GUIDANCE } from '../refusals.ts'
 import { requireAccountByName, requireActivityByName, requireActorByName } from '../resolve.ts'
-import { fail, GUIDANCE, isoDate, ok, run } from './shared.ts'
+import { fail, isoDate, ok, run } from './shared.ts'
 
 /**
  * The activity statement, for an AI that never sees a screen: everything one
@@ -57,7 +59,8 @@ function levyNamed(levies: Levy[], name: string, periodStart: string, activityNa
   )
 }
 
-export function registerActivityTools(server: McpServer, userId: string): void {
+export function registerActivityTools(server: McpServer, context: Context): void {
+  const { userId } = context
   server.registerTool(
     'get_activity_statement',
     {
@@ -81,8 +84,12 @@ export function registerActivityTools(server: McpServer, userId: string): void {
           startMonth: activity.fiscalYearStartMonth,
           startDay: activity.fiscalYearStartDay,
         }
-        const today = new Date().toISOString().slice(0, 10)
-        const statement = await activityStatement(userId, activity.id, year ?? fiscalYearOf(today, cal))
+        const statement = await activityStatement(
+          userId,
+          activity.id,
+          year ?? fiscalYearOf(context.today, cal),
+          context.today,
+        )
         return ok({
           activity: {
             name: statement.activity.name,
@@ -255,7 +262,7 @@ export function registerActivityTools(server: McpServer, userId: string): void {
           }
           try {
             if (a.withdraw) await withdrawNilReturn(userId, due)
-            else await confirmNilReturn(userId, due)
+            else await confirmNilReturn(userId, due, context.today)
             results.push({ index, ok: true, levy: levy.name, periodStart: item.periodStart })
           } catch (e) {
             if (!(e instanceof DomainError)) throw e

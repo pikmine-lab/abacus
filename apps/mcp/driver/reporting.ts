@@ -61,7 +61,10 @@ export function reportingSteps({ call }: McpContext): Partial<Steps> {
       )
     },
     async readPreferences() {
-      return await call<Preferences>('manage_preferences', { action: 'show' })
+      const { reading, rankingView, language } = await call<Preferences>('manage_preferences', {
+        action: 'show',
+      })
+      return { reading, rankingView, language }
     },
     async setReadingPreference(reading) {
       await call('manage_preferences', { action: 'update', reading })

@@ -1,4 +1,4 @@
-import { today } from '@abacus/core/domain/period'
+import type { Context } from '@abacus/application'
 import { balanceSeries, firstDeclaredDay } from '@abacus/core/services/reports'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
@@ -10,17 +10,17 @@ import { fail, isoDate, ok, run, windowProblem } from './shared.ts'
  * first declared day when it is later; the last day of the month alone when
  * nothing is declared. A history that starts after this month gives no day.
  */
-async function homeWindow(userId: string): Promise<{ from: string; to: string }> {
-  const now = today()
-  const [y, m] = now.split('-').map(Number) as [number, number]
-  const monthStart = `${now.slice(0, 7)}-01`
-  const monthEnd = `${now.slice(0, 7)}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`
+async function homeWindow({ userId, today }: Context): Promise<{ from: string; to: string }> {
+  const [y, m] = today.split('-').map(Number) as [number, number]
+  const monthStart = `${today.slice(0, 7)}-01`
+  const monthEnd = `${today.slice(0, 7)}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`
   const first = await firstDeclaredDay(userId)
   if (!first) return { from: monthEnd, to: monthEnd }
   return { from: first > monthStart ? first : monthStart, to: monthEnd }
 }
 
-export function registerBalanceTools(server: McpServer, userId: string): void {
+export function registerBalanceTools(server: McpServer, context: Context): void {
+  const { userId } = context
   server.registerTool(
     'get_balance_history',
     {
@@ -40,7 +40,7 @@ export function registerBalanceTools(server: McpServer, userId: string): void {
           const problem = windowProblem(a.from, a.to)
           if (problem) return fail(problem)
         }
-        const { from, to } = a.from && a.to ? { from: a.from, to: a.to } : await homeWindow(userId)
+        const { from, to } = a.from && a.to ? { from: a.from, to: a.to } : await homeWindow(context)
         const points = await balanceSeries(userId, from, to, account.id)
         return ok({
           account: account.name,
