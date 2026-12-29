@@ -27,6 +27,9 @@ export const NO_RATES: Rates = (currency, on) => {
   )
 }
 
+/** Has no close to give, which leaves the stored ones to answer. */
+const NO_SOURCE: HistoryFetcher = async () => []
+
 const keyOf = (currency: string, on: string) => `${currency.toUpperCase()} ${on}`
 
 /**
@@ -41,18 +44,22 @@ const keyOf = (currency: string, on: string) => `${currency.toUpperCase()} ${on}
  * first lines already recorded.
  *
  * One need at a time: two needs of one pair would otherwise both ask the
- * source for the same closes.
+ * source for the same closes. Once a rate is refused, the source is not asked
+ * again: the gesture will be refused, and a source that is down would make the
+ * person wait for each of the others. Those are read from what is stored.
  */
 export async function readRates(needs: readonly RateNeed[], history?: HistoryFetcher): Promise<Rates> {
   const read = new Map<string, Rate | DomainError>()
+  let source = history
   for (const { currency, on } of needs) {
     const key = keyOf(currency, on)
     if (read.has(key)) continue
     try {
-      read.set(key, await rateOn(db(), currency, on, history))
+      read.set(key, await rateOn(db(), currency, on, source))
     } catch (e) {
       if (!(e instanceof Refusal)) throw e
       read.set(key, new DomainError(e.code, e.message))
+      source = NO_SOURCE
     }
   }
   return (currency, on) => {

@@ -138,26 +138,48 @@ test('each distinct need is read once, whatever the case of its code', async () 
 })
 
 test('reading rates never refuses: the refusal waits for whoever asks for that rate', async () => {
-  const history: HistoryFetcher = async (_source, reference) =>
-    reference === 'USDEUR=X' ? yearOfCloses() : []
   const on = daysAgo(3)
-
   const rates = await readRates(
     [
-      { currency: 'dollars', on },
-      { currency: 'XXX', on },
       { currency: 'USD', on },
+      { currency: 'dollars', on },
     ],
-    history,
+    quiet,
   )
+  const unknown = await readRates([{ currency: 'XXX', on }], async () => [])
+
   const refuses = (ask: () => unknown, code: string) =>
     assert.throws(ask, (e) => e instanceof DomainError && e.code === code)
   assert.equal(Number(rates('USD', on).value), 0.9)
   refuses(() => rates('dollars', on), 'bad_currency')
-  refuses(() => rates('XXX', on), 'no_exchange_rate')
+  refuses(() => unknown('XXX', on), 'no_exchange_rate')
   // Neither the day nor the currency was read.
   refuses(() => rates('USD', daysAgo(4)), 'no_exchange_rate')
   refuses(() => NO_RATES('USD', on), 'no_exchange_rate')
+})
+
+test('once a rate is refused the source is left alone, and the stored closes still answer', async () => {
+  // Stored: a close on day 50, and nothing after it.
+  await readRates([{ currency: 'USD', on: daysAgo(50) }], async () => yearOfCloses().slice(50))
+  let asked = 0
+  const down: HistoryFetcher = async () => {
+    asked += 1
+    throw new Error('the source is down')
+  }
+
+  const rates = await readRates(
+    [10, 20, 45, 60].map((days) => ({ currency: 'USD', on: daysAgo(days) })),
+    down,
+  )
+  assert.equal(asked, 1)
+  for (const days of [10, 20])
+    assert.throws(
+      () => rates('USD', daysAgo(days)),
+      (e: DomainError) => e.code === 'no_exchange_rate',
+    )
+  // Five days after the last close, then on a day that has its own.
+  assert.equal(rates('USD', daysAgo(45)).on, daysAgo(50))
+  assert.equal(rates('USD', daysAgo(60)).on, daysAgo(60))
 })
 
 /** Each gesture that converts, set up in dollars; it hands back the gesture itself. */
@@ -283,6 +305,33 @@ test('an unknown currency does not hide the refusal that came before it', async 
       nothing,
     ),
     'bad_currency',
+  )
+})
+
+test('revising several paid lines asks a source that is down once, and changes nothing', async () => {
+  const ledger = await seedLedger()
+  const { user } = ledger
+  const { id } = await createFinancing(user, financing(ledger), quiet)
+  for (let paid = 0; paid < 3; paid++) await confirmNextOccurrence(user, id, {}, quiet)
+  const plan = await financingSchedule(user, id)
+  const paid = await listMovements(user)
+  await forgetRates()
+  let asked = 0
+  const down: HistoryFetcher = async () => {
+    asked += 1
+    throw new Error('the source is down')
+  }
+
+  const lines = await revisedPlan(user, id)
+  await rejects(reviseSchedule(user, id, lines, down), 'no_exchange_rate')
+  assert.equal(asked, 1)
+  assert.deepEqual(await financingSchedule(user, id), plan)
+  assert.deepEqual(await listMovements(user), paid)
+
+  // Refused for another reason first, it keeps that reason.
+  await rejects(
+    reviseSchedule(user, id, [...lines, { id: NOBODY, dueOn: daysAgo(1), amount: 1 }], down),
+    'installment_not_found',
   )
 })
 
