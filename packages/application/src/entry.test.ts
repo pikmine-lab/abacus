@@ -4,6 +4,7 @@ import { DomainError } from '@abacus/core/domain/errors'
 import { closeDb, currentDay, db, defaultTimeZone, Refusal, type RefusalCode } from '@abacus/platform'
 import * as z from 'zod'
 import { type Context, defineEntry, defineGestureAtRates, type Entry } from './entry.ts'
+import { amount, day, month } from './fields.ts'
 import { throughLegacy } from './legacy.ts'
 
 const timeZone = defaultTimeZone()
@@ -69,6 +70,35 @@ test('an input outside the schema is refused with invalid_input, naming the fiel
     return true
   })
   assert.deepEqual(await notes(), [])
+})
+
+test('a field that has a code of its own is refused with it, the first field at fault deciding', async () => {
+  const fields = {
+    access: 'owner',
+    input: z.object({ on: day, amount, month: month.nullish(), lines: z.array(z.object({ amount })) }),
+    output: z.object({}),
+    run: async () => ({}),
+  } as const
+  const good = { on: '2026-12-29', amount: '1', lines: [] }
+  for (const entry of [
+    defineEntry({ name: 'fields', kind: 'gesture', ...fields }),
+    defineGestureAtRates({ name: 'fields', needs: async () => [], ...fields }),
+  ])
+    for (const [input, code] of [
+      [{ ...good, month: '2026-13' }, 'bad_month'],
+      [{ ...good, amount: '0' }, 'bad_amount'],
+      [{ ...good, lines: [{ amount: '1' }, { amount: '-1' }] }, 'bad_amount'],
+      [{ ...good, amount: 'abc' }, 'invalid_input'],
+      // Two at fault, given in the other order: the schema decides, not the caller.
+      [{ lines: [], month: '2026-13', amount: '0', on: '2026-12-29' }, 'bad_amount'],
+      [{ ...good, on: '2026-02-31', amount: '0' }, 'invalid_input'],
+      [{ ...good, amount: undefined as unknown as string, month: '2026-13' }, 'invalid_input'],
+    ] as const)
+      await assert.rejects(
+        entry(person, { ...input, lines: [...input.lines] }),
+        refusal(code),
+        JSON.stringify(input),
+      )
 })
 
 test('a gesture that fails after a write keeps nothing, whatever it failed on', async () => {

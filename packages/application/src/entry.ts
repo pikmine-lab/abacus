@@ -5,7 +5,9 @@ import {
   type Executor,
   inTransaction,
   logEvent,
+  REFUSAL_CODES,
   Refusal,
+  type RefusalCode,
   type TimeZone,
 } from '@abacus/platform'
 import * as z from 'zod'
@@ -41,6 +43,20 @@ export interface Entry<I = never, O = unknown> {
   readonly output: z.ZodType
 }
 
+/**
+ * How the check of a field says its own refusal: given to `refine` or
+ * `addIssue`, the entry refuses with that code rather than `invalid_input`.
+ */
+export function refusedWith(code: RefusalCode, message: string) {
+  return { message, params: { refusal: code } }
+}
+
+/** The code an input is refused with: that of its first fault, in the order of the fields. */
+export function refusalOf({ issues: [first] }: z.ZodError): RefusalCode {
+  const own: unknown = first?.code === 'custom' ? first.params?.refusal : undefined
+  return REFUSAL_CODES.find((code) => code === own) ?? 'invalid_input'
+}
+
 /** What every entry declares, whatever runs it. */
 interface Declaration<A extends Access, I extends z.ZodType, O extends z.ZodType> {
   name: string
@@ -68,7 +84,7 @@ function entryOf<A extends Access, I extends z.ZodType, O extends z.ZodType>(
   async function call(context: Context | null, raw: z.input<I>): Promise<z.output<O>> {
     if (access === 'owner' && !context) throw new Refusal('unauthenticated', `${entryName} needs a person`)
     const parsed = input.safeParse(raw)
-    if (!parsed.success) throw new Refusal('invalid_input', z.prettifyError(parsed.error))
+    if (!parsed.success) throw new Refusal(refusalOf(parsed.error), z.prettifyError(parsed.error))
 
     try {
       return await work(

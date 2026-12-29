@@ -10,6 +10,11 @@ export const REFUSAL_CODES = [
   'bad_currency',
   'no_exchange_rate',
   'rate_not_read',
+  'bad_amount',
+  'bad_month',
+  'note_too_long',
+  'advance_needs_amount',
+  'advance_amount_invalid',
 ] as const
 
 export type RefusalCode = (typeof REFUSAL_CODES)[number]
