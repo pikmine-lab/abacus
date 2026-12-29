@@ -15,6 +15,7 @@ import { preferences } from './queries/preferences.ts'
 export type { Preferences } from '@abacus/identity'
 export {
   type CalendarDate,
+  decimalText,
   logEvent,
   REFUSAL_CODES,
   Refusal,
@@ -22,7 +23,15 @@ export {
   type TimeZone,
 } from '@abacus/platform'
 export { contextFor } from './context.ts'
-export { type Access, type Context, defineEntry, type Entry, type Scope } from './entry.ts'
+export {
+  type Access,
+  type Context,
+  defineEntry,
+  defineGestureAtRates,
+  type Entry,
+  type Scope,
+} from './entry.ts'
+export type { Amount } from './fields.ts'
 export type { InstrumentVenue } from './queries/instrument.venues.ts'
 export type { InstrumentHit } from './queries/instruments.search.ts'
 export {

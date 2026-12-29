@@ -1,3 +1,7 @@
+// By its own path: components of the web app load this file, and the platform's
+// main entry would bring them the database driver.
+import { Refusal } from '@abacus/platform/refusals'
+
 /**
  * Business rule violation, meant to cross the service boundary. The API and
  * MCP layers map `code` to a message that tells the caller what to do instead;
@@ -10,6 +14,19 @@ export class DomainError extends Error {
     super(message)
     this.name = 'DomainError'
     this.code = code
+  }
+}
+
+/**
+ * Runs what calls a module. Its refusal comes out as the services raise theirs,
+ * same code and same message: whoever calls a service only knows DomainError,
+ * and a batch that catches it line by line would stop halfway on anything else.
+ */
+export async function throughModule<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work()
+  } catch (e) {
+    throw e instanceof Refusal ? new DomainError(e.code, e.message) : e
   }
 }
 

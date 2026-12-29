@@ -22,6 +22,7 @@ export {
   convert,
   currency,
   currencyOf,
+  decimalText,
   type Money,
   money,
   type Rate,

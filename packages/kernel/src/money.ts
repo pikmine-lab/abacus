@@ -86,6 +86,14 @@ export function currency(code: string): Currency {
   return code.toUpperCase() as Currency
 }
 
+/**
+ * A number as the text an amount is read from, without the exponent JavaScript
+ * writes below 0.000001. Exact: a number that already lost its cents shows it.
+ */
+export function decimalText(value: number): string {
+  return new Exact(value).toFixed()
+}
+
 /** An amount from its text, as the database gives it: `-12.34`. */
 export function money(amount: string, currency: Currency): Money {
   return seal(parseDecimal(amount), currency)

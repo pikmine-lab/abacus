@@ -6,7 +6,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./clock": "./src/clock.ts",
-    "./migrate": "./src/migrate.ts"
+    "./migrate": "./src/migrate.ts",
+    "./refusals": "./src/refusals.ts",
+    "./sort": "./src/sort.ts"
   },
   "dependencies": {
     "@abacus/kernel": "workspace:*",

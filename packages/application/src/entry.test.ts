@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { after, before, beforeEach, mock, test } from 'node:test'
+import { after, before, beforeEach, mock, type TestContext, test } from 'node:test'
+import { DomainError } from '@abacus/core/domain/errors'
 import { closeDb, currentDay, db, defaultTimeZone, Refusal, type RefusalCode } from '@abacus/platform'
 import * as z from 'zod'
-import { type Context, defineEntry, type Entry } from './entry.ts'
+import { type Context, defineEntry, defineGestureAtRates, type Entry } from './entry.ts'
+import { throughLegacy } from './legacy.ts'
 
 const timeZone = defaultTimeZone()
 const person: Context = { userId: 'user-1', timeZone, today: currentDay(timeZone) }
@@ -122,6 +124,136 @@ test('a refusal is an expected answer: it is not logged', async () => {
     throw new Refusal('invalid_time_zone', 'no such place')
   })
   assert.deepEqual(await logged(() => assert.rejects(entry(person, { note: 'x' }))), [])
+})
+
+type AtRates = Parameters<typeof defineGestureAtRates<typeof converted.input, typeof converted.output>>[0]
+
+const converted = {
+  input: z.object({ note: z.string().max(20), currency: z.string().max(10) }),
+  output: z.object({ rate: z.string() }),
+}
+
+/** A gesture that writes its note, then converts at the rate of today. */
+const writeAtRate = (parts: Partial<AtRates> = {}) =>
+  defineGestureAtRates({
+    name: 'write-at-rate',
+    access: 'owner',
+    ...converted,
+    needs: async ({ context }, { currency }) => [{ currency, on: context.today }],
+    async run({ sql, context, rates }, { note, currency }) {
+      await sql`insert into entry_probe values (${note})`
+      return { rate: rates(currency, context.today).value }
+    },
+    ...parts,
+  })
+
+/** Drops the stored rates, so that the next gesture asks the source, and counts the transactions open then. */
+async function watchSource(t: TestContext): Promise<number[]> {
+  await db()`delete from market.instrument where kind = 'currency'`
+  const open: number[] = []
+  const { fetch } = globalThis
+  t.mock.method(globalThis, 'fetch', async (...args: Parameters<typeof fetch>) => {
+    const [row] = await db()<{ open: number }[]>`
+      select count(*)::int as open from pg_stat_activity
+      where datname = current_database() and state like 'idle in transaction%'
+    `
+    open.push(row?.open ?? -1)
+    return fetch(...args)
+  })
+  return open
+}
+
+test('a gesture at rates reads them with no transaction open, then writes and converts in one', async (t) => {
+  const open = await watchSource(t)
+  const gesture = writeAtRate({
+    async run({ sql, context, rates }, { currency }) {
+      // now() is the start of the transaction: two statements only share it inside one.
+      for (let i = 0; i < 2; i++) await sql`insert into entry_probe values (now()::text)`
+      return { rate: rates(currency, context.today).value }
+    },
+  })
+  const { rate } = await gesture(person, { note: '', currency: 'USD' })
+  assert.equal(Number(rate), 0.86)
+  assert.deepEqual(open, [0])
+  const [first, second] = await notes()
+  assert.ok(first)
+  assert.equal(first, second)
+})
+
+test('a gesture at rates checks the person, then the input, before it reads any rate', async () => {
+  const read: string[] = []
+  const gesture = writeAtRate({
+    needs: async () => {
+      read.push('needs')
+      return []
+    },
+  })
+  const tooLong = { note: 'far too long for this entry', currency: 'USD' }
+  await assert.rejects(gesture(null, tooLong), refusal('unauthenticated'))
+  await assert.rejects(gesture(person, tooLong), refusal('invalid_input'))
+  assert.deepEqual(read, [])
+})
+
+test('a gesture starts again when it asks for a rate nobody read, and keeps one write', async (t) => {
+  // The second one calls the old code through its translation, which must not hide why it stopped.
+  for (const through of [<T>(work: () => Promise<T>) => work(), throughLegacy]) {
+    await db()`truncate entry_probe`
+    const open = await watchSource(t)
+    let runs = 0
+    const gesture = writeAtRate({
+      needs: async () => [],
+      async run({ sql, context, rates }, { note, currency }) {
+        runs += 1
+        await sql`insert into entry_probe values (${note})`
+        return through(async () => ({ rate: rates(currency, context.today).value }))
+      },
+    })
+    assert.equal(Number((await gesture(person, { note: 'once', currency: 'USD' })).rate), 0.86)
+    assert.equal(runs, 2)
+    assert.deepEqual(open, [0])
+    assert.deepEqual(await notes(), ['once'])
+    t.mock.restoreAll()
+  }
+})
+
+test('a refusal of the old code at the end of a gesture cancels what was written before it', async () => {
+  const lines = await logged(() =>
+    // Core refuses this currency, once the note is written.
+    assert.rejects(writeAtRate()(person, { note: 'lost', currency: 'dollars' }), refusal('bad_currency')),
+  )
+  assert.deepEqual(await notes(), [])
+  // It is an expected answer.
+  assert.deepEqual(lines, [])
+})
+
+test('a gesture at rates that fails keeps nothing, and logs what is not a refusal', async () => {
+  const input = { note: 'lost', currency: 'USD' }
+  const failing = (error: Error) =>
+    writeAtRate({
+      async run({ sql }, { note }) {
+        await sql`insert into entry_probe values (${note})`
+        throw error
+      },
+    })
+  const event = { event: 'entry_failed', userId: 'user-1', entry: 'write-at-rate' }
+  // A code the register does not have reaches no interface: it is a bug of the entry.
+  for (const error of [new Error('crash'), new DomainError('not_registered', 'its own message')])
+    assert.deepEqual(
+      await logged(() => assert.rejects(failing(error)(person, input), (thrown) => thrown === error)),
+      [event],
+    )
+
+  const malformed = writeAtRate({ run: async () => ({ rate: 1 }) as unknown as { rate: string } })
+  assert.deepEqual(await logged(() => assert.rejects(malformed(person, input), z.ZodError)), [event])
+  assert.deepEqual(await notes(), [])
+})
+
+test('a gesture at rates carries what describes it', () => {
+  const { entryName, kind, access } = writeAtRate()
+  assert.deepEqual(
+    { entryName, kind, access },
+    { entryName: 'write-at-rate', kind: 'gesture', access: 'owner' },
+  )
 })
 
 test('an entry carries what describes it, and entries of any shape stand in one list', () => {

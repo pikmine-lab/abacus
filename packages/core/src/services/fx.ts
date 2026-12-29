@@ -120,12 +120,23 @@ export async function writeAtRates<T>(
   const known: Known = new Map()
   let missing: RateNeed[] = []
   for (let replays = 0; ; replays++) {
-    const rates = await readRates([...missing, ...(await needs(db()))], history, known)
+    const read = await readRates([...missing, ...(await needs(db()))], history, known)
+    // Noted when the rate is asked for, not read on the error that comes out:
+    // the application layer translates the errors of this package on their way.
+    const unread: RateNeed[] = []
+    const rates: Rates = (currency, on) => {
+      try {
+        return read(currency, on)
+      } catch (e) {
+        if (e instanceof RateNotRead) unread.push(e.need)
+        throw e
+      }
+    }
     try {
       return await inTransaction((tx) => write(tx, rates))
     } catch (e) {
-      if (!(e instanceof RateNotRead) || replays === REPLAYS) throw e
-      missing = [e.need]
+      if (unread.length === 0 || replays === REPLAYS) throw e
+      missing = unread
     }
   }
 }
