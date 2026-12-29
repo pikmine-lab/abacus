@@ -1,11 +1,13 @@
 # MCP server image. Build context is the repository root:
 #   docker build -f apps/mcp/Dockerfile .
-# Node 24 runs the TypeScript sources directly (type stripping): no build step,
+# Node 26 runs the TypeScript sources directly (type stripping): no build step,
 # what runs in the container is exactly what the tests exercised.
-FROM node:24-slim
+FROM node:26-slim
 WORKDIR /app
 
-RUN corepack enable
+# Corepack, which the Node image does not carry, runs the pnpm version that
+# package.json names in packageManager.
+RUN npm install -g corepack@0.37.0 && corepack enable
 
 # Install with only the manifests first so the layer caches across code changes.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
