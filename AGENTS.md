@@ -105,8 +105,8 @@ nr db:down -v    # détruit le volume et toutes les bases, worktrees compris
 ```
 
 **Le compte de démo remplit chaque écran** : `demo@abacus.local`, mot de passe
-`demo-abacus`. `packages/data-seed` le réécrit en entier, par les services de
-`packages/core`, à chaque `nr setup` et à chaque `nr data:seed` ; ce qui y est
+`demo-abacus`. `packages/data-seed` le réécrit en entier, par la couche application et les
+services de `packages/core`, à chaque `nr setup` et à chaque `nr data:seed` ; ce qui y est
 saisi à la main disparaît, une base non locale est refusée. Une fonctionnalité qui ajoute de
 quoi déclarer enrichit ce jeu dans la même PR, avec des noms inventés.
 

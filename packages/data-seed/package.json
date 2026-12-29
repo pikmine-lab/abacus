@@ -5,7 +5,8 @@
   "dependencies": {
     "@abacus/application": "workspace:*",
     "@abacus/auth": "workspace:*",
-    "@abacus/core": "workspace:*"
+    "@abacus/core": "workspace:*",
+    "@abacus/platform": "workspace:*"
   },
   "scripts": {
     "test": "mkdir -p coverage && node --env-file-if-exists=../../.env.test --import @abacus/test-harness/preload --test-global-setup=./node_modules/@abacus/test-harness/src/setup.ts --experimental-test-coverage --test-coverage-include-all --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info --test --test-concurrency=1"

@@ -408,6 +408,9 @@ importers:
       '@abacus/core':
         specifier: workspace:*
         version: link:../core
+      '@abacus/platform':
+        specifier: workspace:*
+        version: link:../platform
     devDependencies:
       '@abacus/test-harness':
         specifier: workspace:*
