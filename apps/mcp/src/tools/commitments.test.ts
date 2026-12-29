@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { contextFor } from '@abacus/application'
+import { contextFor, Refusal } from '@abacus/application'
+import { db } from '@abacus/core/db'
 import { createAccount } from '@abacus/core/services/accounts'
 import { createActor } from '@abacus/core/services/actors'
 import { createActivity, createCategory } from '@abacus/core/services/catalog'
@@ -10,6 +11,7 @@ import type { AuthInfo } from '@modelcontextprotocol/server'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { seedUser, setupDb, teardownDb, truncateAll } from '../../../../packages/core/test/helpers.ts'
 import { userIdOf } from '../auth.ts'
+import { REFUSALS } from '../refusals.ts'
 import { buildServer } from '../server.ts'
 
 before(setupDb)
@@ -153,4 +155,44 @@ test('a judgment note is counted in characters: 500 emojis are kept, 501 refused
   const kept = await judge(note)
   assert.equal(kept.isError, false, kept.text)
   assert.equal((await judge(`${note}🙂`)).isError, true)
+})
+
+test('confirm_due_movements settles the lines around one the application layer refuses', async (t) => {
+  const userId = await seedUser()
+  const account = await createAccount({
+    userId,
+    name: 'Courant',
+    behavior: 'payment',
+    openedOn: '2026-01-01',
+  })
+  const provider = await createActor(userId, { name: 'Streamflix' })
+  for (const label of ['Before', 'Refused', 'After'])
+    await createSubscription(userId, {
+      label,
+      actorId: provider.id,
+      accountId: account.id,
+      amount: 12,
+      periodUnit: 'month',
+      firstDueOn: '2026-03-05',
+    })
+  // One transaction a line: the second is refused the way a migrated gesture refuses.
+  const { mock } = t.mock.method(db(), 'begin')
+  mock.mockImplementationOnce(() => Promise.reject(new Refusal('bad_currency', 'for developers')), 1)
+
+  const reply = await call(userId, 'confirm_due_movements', {
+    items: ['Before', 'Refused', 'After'].map((commitment) => ({ commitment, action: 'confirm' })),
+  })
+
+  assert.equal(reply.isError, false, reply.text)
+  // A settled line carries no `ok`: only a refused one says false.
+  const { results } = reply.json() as { results: { commitment: string; ok?: false; error?: string }[] }
+  assert.deepEqual(
+    results.map(({ commitment, ok }) => [commitment, ok ?? true]),
+    [
+      ['Before', true],
+      ['Refused', false],
+      ['After', true],
+    ],
+  )
+  assert.deepEqual(results[1], { commitment: 'Refused', ok: false, error: REFUSALS.bad_currency })
 })
