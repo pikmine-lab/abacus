@@ -31,11 +31,13 @@ test('each check runs, and what it finds fails the command with its code, its pl
     'packages/ledger/src/balance.ts': "import '@abacus/identity'\n",
     'packages/identity/src/read.ts': 'export const x = (tx) => tx`select * from user_preference`\n',
     'packages/core/src/services/accounts.ts': 'export const x = (tx) => tx`select * from user_preference`\n',
+    'packages/kernel/src/index.ts': "fetch('https://example.com')\n",
   })
   assert.equal(status, 1)
   assert.match(stderr, /^dependency_not_in_graph: packages\/ledger\/src\/balance\.ts: .+/m)
   assert.match(stderr, /^unqualified_table: packages\/identity\/src\/read\.ts:1: .+/m)
   assert.match(stderr, /^legacy_access_not_listed: packages\/core\/src\/services\/accounts\.ts:1: .+/m)
+  assert.match(stderr, /^outbound_call_outside_market: packages\/kernel\/src\/index\.ts:1: .+/m)
 })
 
 test('an architecture file that cannot be read stops everything, naming it', () => {

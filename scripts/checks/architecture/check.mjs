@@ -14,7 +14,8 @@
 // - module-sql.mjs: cross_module_table_access, unqualified_table,
 //   unparameterized_sql, logic_in_application;
 // - legacy.mjs: legacy_access_not_listed, legacy_list_grew, against the base of
-//   the pull request, or main outside of one.
+//   the pull request, or main outside of one;
+// - outbound.mjs: outbound_call_outside_market.
 //
 // Usage: node scripts/checks/architecture/check.mjs [root]
 
@@ -23,6 +24,7 @@ import { readJson } from './files.mjs'
 import { checkGraph } from './graph.mjs'
 import { checkLegacy } from './legacy.mjs'
 import { checkModuleSql } from './module-sql.mjs'
+import { checkOutbound } from './outbound.mjs'
 
 const root = process.argv[2] ?? fileURLToPath(new URL('../../..', import.meta.url))
 
@@ -40,6 +42,7 @@ if (!findings.length)
     ...(await checkGraph(root)),
     ...checkModuleSql(root),
     ...checkLegacy(root, `origin/${process.env.GITHUB_BASE_REF || 'main'}`),
+    ...checkOutbound(root),
   )
 
 for (const { code, file, line, message } of findings)
