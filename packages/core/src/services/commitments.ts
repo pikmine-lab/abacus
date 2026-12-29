@@ -1,3 +1,4 @@
+import type { HistoryFetcher, Rate } from '@abacus/market'
 import { db, type Executor } from '../db/client.ts'
 import { getAccount } from '../db/datasources/accounts.ts'
 import { getActor } from '../db/datasources/actors.ts'
@@ -47,7 +48,6 @@ import type {
   PeriodUnit,
   ShareState,
 } from '../domain/types.ts'
-import { fetchHistory, type HistoryFetcher } from '../prices/sources.ts'
 import {
   type CommitmentShareInput,
   occurrenceShares,
@@ -55,9 +55,9 @@ import {
   setMovementSharesIn,
 } from './advances.ts'
 import { currentDayOf } from './day.ts'
-import { eurRateLatest, eurRateOn, toEur } from './fx.ts'
+import { eurRateLatest, type RateNeed, type Rates, toEur, writeAtRates } from './fx.ts'
 import { recordOperationIn } from './investments.ts'
-import { correctMovementIn, declareMovementIn, deleteMovementIn } from './movements.ts'
+import { correctMovementIn, declareMovementIn, deleteMovementIn, rateNeedsOf } from './movements.ts'
 
 /**
  * The currency a commitment bills in, resolved at declaration. A foreign one
@@ -65,15 +65,16 @@ import { correctMovementIn, declareMovementIn, deleteMovementIn } from './moveme
  * pair, so the forecasts (committed monthly cost) can convert without waiting
  * for a first occurrence.
  */
-async function resolveCurrency(
-  tx: Executor,
-  currency: string | undefined,
-  today: string,
-  history: HistoryFetcher,
-): Promise<string> {
+function resolveCurrency(currency: string | undefined, today: string, rates: Rates): string {
   const code = (currency ?? 'EUR').toUpperCase()
-  if (code !== 'EUR') await eurRateOn(tx, code, today, history)
+  if (code !== 'EUR') rates(code, today)
   return code
+}
+
+/** The rate resolveCurrency asks for, to read before the transaction opens. */
+function currencyNeeds(currency: string | undefined, today: string): RateNeed[] {
+  const code = (currency ?? 'EUR').toUpperCase()
+  return code === 'EUR' ? [] : [{ currency: code, on: today }]
 }
 
 async function requireActor(tx: Executor, userId: string, actorId: string): Promise<void> {
@@ -181,11 +182,11 @@ export interface SubscriptionInput {
 export async function createSubscription(
   userId: string,
   input: SubscriptionInput,
-  history: HistoryFetcher = fetchHistory,
+  history?: HistoryFetcher,
 ): Promise<Commitment> {
-  const sql = db()
-  return await sql.begin(async (tx) => {
-    const today = await currentDayOf(userId, tx)
+  const today = await currentDayOf(userId)
+  const needs = () => currencyNeeds(input.currency, today)
+  return await writeAtRates(needs, history, async (tx, rates) => {
     await requireRefs(tx, userId, input.actorId, input.accountId)
     if (input.cardId)
       await requireCardFor(tx, userId, input.cardId, {
@@ -193,7 +194,7 @@ export async function createSubscription(
         direction: input.direction ?? 'outgoing',
         accountId: input.accountId,
       })
-    const currency = await resolveCurrency(tx, input.currency, today, history)
+    const currency = resolveCurrency(input.currency, today, rates)
     const commitment = await insertCommitment(tx, {
       userId,
       kind: 'subscription',
@@ -304,11 +305,11 @@ export function defaultSchedule(input: {
 export async function createFinancing(
   userId: string,
   input: FinancingInput,
-  history: HistoryFetcher = fetchHistory,
+  history?: HistoryFetcher,
 ): Promise<Commitment> {
-  const sql = db()
-  return await sql.begin(async (tx) => {
-    const today = await currentDayOf(userId, tx)
+  const today = await currentDayOf(userId)
+  const needs = () => currencyNeeds(input.currency, today)
+  return await writeAtRates(needs, history, async (tx, rates) => {
     await requireRefs(tx, userId, input.actorId, input.accountId)
     if (input.cardId)
       await requireCardFor(tx, userId, input.cardId, {
@@ -316,7 +317,7 @@ export async function createFinancing(
         direction: 'outgoing',
         accountId: input.accountId,
       })
-    const currency = await resolveCurrency(tx, input.currency, today, history)
+    const currency = resolveCurrency(input.currency, today, rates)
     if (input.totalAmount === undefined && input.installments === undefined)
       throw new DomainError('financing_needs_amount', 'A financing needs a total amount or a schedule')
 
@@ -458,16 +459,16 @@ export type CommitmentWithEur = Commitment & {
 async function latestRates(
   tx: Executor,
   commitments: Commitment[],
-  history: HistoryFetcher,
-): Promise<Map<string, string | null>> {
+  history: HistoryFetcher | undefined,
+): Promise<Map<string, Rate | null>> {
   const codes = [...new Set(commitments.map((c) => c.currency).filter((c) => c !== 'EUR'))]
-  const rates = new Map<string, string | null>()
+  const rates = new Map<string, Rate | null>()
   for (const code of codes) rates.set(code, await eurRateLatest(tx, code, history))
   return rates
 }
 
 /** A stated amount re-said in euros at the latest rate; null when none is known. */
-function eurOf(amount: string, currency: string, rates: Map<string, string | null>): string | null {
+function eurOf(amount: string, currency: string, rates: Map<string, Rate | null>): string | null {
   if (currency === 'EUR') return amount
   const rate = rates.get(currency)
   return rate ? toEur(Number(amount), rate).toFixed(2) : null
@@ -476,7 +477,7 @@ function eurOf(amount: string, currency: string, rates: Map<string, string | nul
 async function withEurAmounts<T extends Commitment>(
   tx: Executor,
   commitments: T[],
-  history: HistoryFetcher,
+  history: HistoryFetcher | undefined,
 ): Promise<(T & { amountEur: string | null; refundEur: string | null; shares: ShareState[] })[]> {
   const rates = await latestRates(tx, commitments, history)
   const shares = await sharesOfCommitments(
@@ -486,7 +487,7 @@ async function withEurAmounts<T extends Commitment>(
   return commitments.map((c) => ({ ...c, ...eurAmounts(c, rates, shares) }))
 }
 
-function eurAmounts(c: Commitment, rates: Map<string, string | null>, shares: ShareState[]) {
+function eurAmounts(c: Commitment, rates: Map<string, Rate | null>, shares: ShareState[]) {
   const own = shares.filter((s) => s.commitmentId === c.id)
   const perOccurrence = own.filter((s) => s.perOccurrence)
   const refund = perOccurrence.reduce((sum, s) => sum + Math.round(Number(s.amount) * 100), 0) / 100
@@ -500,7 +501,7 @@ function eurAmounts(c: Commitment, rates: Map<string, string | null>, shares: Sh
 export async function listCommitments(
   userId: string,
   activeOnly = true,
-  history: HistoryFetcher = fetchHistory,
+  history?: HistoryFetcher,
 ): Promise<CommitmentWithEur[]> {
   const sql = db()
   const on = await currentDayOf(userId, sql)
@@ -537,7 +538,7 @@ export interface MoneyCoverage {
 export async function listCommitmentsWithProgress(
   userId: string,
   activeOnly = true,
-  history: HistoryFetcher = fetchHistory,
+  history?: HistoryFetcher,
 ): Promise<
   (CommitmentWithEur & { progress: FinancingProgress | null; reserve: CommitmentReserve | null })[]
 > {
@@ -602,21 +603,25 @@ export async function changeAmount(
   effectiveOn?: string,
   opts: { currency?: string; history?: HistoryFetcher } = {},
 ): Promise<Commitment> {
-  const sql = db()
-  return await sql.begin(async (tx) => {
-    const today = await currentDayOf(userId, tx)
+  const today = await currentDayOf(userId)
+  // Read only when the currency changes: a plain price change must not depend
+  // on the network.
+  const needs = async (sql: Executor) => {
+    if (opts.currency === undefined) return []
+    const billed = await getCommitment(sql, userId, id, today)
+    return !billed || opts.currency.toUpperCase() === billed.currency
+      ? []
+      : currencyNeeds(opts.currency, today)
+  }
+  return await writeAtRates(needs, opts.history, async (tx, rates) => {
     const commitment = await getCommitmentForUpdate(tx, userId, id, today)
     if (!commitment) throw new DomainError('commitment_not_found', `No commitment ${id} for this user`)
     // The billing currency moves with the price and nothing else: it is what
     // the new amount is stated in, and past events keep the currency of their
     // own day. A financing's plan is written in its currency, so it stays.
-    // Unchanged, it is already validated and backfilled: a plain price change
-    // must not depend on the network.
+    // Unchanged, it is already validated and backfilled.
     const requested = (opts.currency ?? commitment.currency).toUpperCase()
-    const currency =
-      requested === commitment.currency
-        ? requested
-        : await resolveCurrency(tx, requested, today, opts.history ?? fetchHistory)
+    const currency = requested === commitment.currency ? requested : resolveCurrency(requested, today, rates)
     if (currency !== commitment.currency && commitment.kind === 'financing')
       throw new DomainError(
         'financing_keeps_currency',
@@ -1193,11 +1198,11 @@ export async function confirmNextOccurrence(
      */
     investedAmount?: number
   } = {},
-  history: HistoryFetcher = fetchHistory,
+  history?: HistoryFetcher,
 ): Promise<ConfirmedOccurrence> {
-  const sql = db()
-  return await sql.begin(async (tx) => {
-    const today = await currentDayOf(userId, tx)
+  const today = await currentDayOf(userId)
+  const needs = (sql: Executor) => occurrenceRateNeeds(sql, userId, id, today, overrides)
+  return await writeAtRates(needs, history, async (tx, rates) => {
     const commitment = await getCommitmentForUpdate(tx, userId, id, today)
     if (!commitment) throw new DomainError('commitment_not_found', `No commitment ${id} for this user`)
     if (commitment.cancelledOn) throw new DomainError('cancelled', 'This commitment is cancelled')
@@ -1262,7 +1267,7 @@ export async function confirmNextOccurrence(
         accrualMonth,
         cardId,
       },
-      history,
+      rates,
     )
     // Partly paid back per occurrence: every occurrence is an ordinary advance
     // on those shares, refunded and closed like any other.
@@ -1319,6 +1324,32 @@ export async function confirmNextOccurrence(
         commitment.currency,
       )
     return { movement, operation }
+  })
+}
+
+/**
+ * The rate the next occurrence converts at. Confirmed by someone else before the
+ * transaction locks the commitment, that occurrence is no longer the next one,
+ * and writeAtRates reads the rate of the one that is.
+ */
+async function occurrenceRateNeeds(
+  sql: Executor,
+  userId: string,
+  id: string,
+  today: string,
+  overrides: { happenedOn?: string; eurAmount?: number },
+): Promise<RateNeed[]> {
+  const commitment = await getCommitment(sql, userId, id, today)
+  // A placement moves euros between two accounts: it converts nothing.
+  if (!commitment || commitment.currency === 'EUR' || commitment.kind === 'investment_plan') return []
+  const due =
+    commitment.kind === 'financing'
+      ? (await listInstallments(sql, id)).find((installment) => installment.movementId === null)
+      : undefined
+  return rateNeedsOf({
+    happenedOn: overrides.happenedOn ?? due?.dueOn ?? commitment.nextDueOn,
+    currency: commitment.currency,
+    eurAmount: overrides.eurAmount,
   })
 }
 
@@ -1385,11 +1416,11 @@ export async function reviseSchedule(
   userId: string,
   id: string,
   lines: ScheduleRevisionLine[],
-  history: HistoryFetcher = fetchHistory,
+  history?: HistoryFetcher,
 ): Promise<Commitment> {
-  const sql = db()
-  return await sql.begin(async (tx) => {
-    const today = await currentDayOf(userId, tx)
+  const today = await currentDayOf(userId)
+  const needs = (sql: Executor) => revisionRateNeeds(sql, userId, id, today, lines)
+  return await writeAtRates(needs, history, async (tx, rates) => {
     const commitment = await getCommitmentForUpdate(tx, userId, id, today)
     if (!commitment) throw new DomainError('commitment_not_found', `No commitment ${id} for this user`)
     if (commitment.kind !== 'financing')
@@ -1460,7 +1491,7 @@ export async function reviseSchedule(
               : {}),
             happenedOn: line.dueOn,
           },
-          history,
+          rates,
         )
     }
     await insertInstallments(tx, id, added)
@@ -1471,5 +1502,23 @@ export async function reviseSchedule(
     // than was paid: the shares are checked against the new total.
     await setCommitmentSharesIn(tx, userId, revised, undefined)
     return revised
+  })
+}
+
+/** The rates a revision converts at: one per paid line whose amount changes, on the day it now states. */
+async function revisionRateNeeds(
+  sql: Executor,
+  userId: string,
+  id: string,
+  today: string,
+  lines: ScheduleRevisionLine[],
+): Promise<RateNeed[]> {
+  const commitment = await getCommitment(sql, userId, id, today)
+  if (!commitment || commitment.currency === 'EUR') return []
+  const known = new Map((await listInstallments(sql, id)).map((installment) => [installment.id, installment]))
+  return lines.flatMap((line) => {
+    const existing = line.id === undefined ? undefined : known.get(line.id)
+    if (!existing?.movementId || Number(existing.amount) === line.amount) return []
+    return [{ currency: commitment.currency, on: line.dueOn }]
   })
 }

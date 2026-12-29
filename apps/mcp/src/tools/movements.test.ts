@@ -244,3 +244,41 @@ test('list_movements reads the same number of queries for ten times the linked r
   await listed(few)
   assert.equal(await listed(many), await listed(few))
 })
+
+test('declare_movements records the lines around one whose currency nobody quotes', async () => {
+  const userId = await seedUser()
+  await createAccount({ userId, name: 'Courant', behavior: 'payment', openedOn: '2026-01-01' })
+  await createActor(userId, { name: 'Quincaillerie' })
+  const today = new Date().toISOString().slice(0, 10)
+  const spent = (note: string, currency?: string) => ({
+    type: 'expense',
+    date: today,
+    amount: 10,
+    account: 'Courant',
+    actor: 'Quincaillerie',
+    note,
+    ...(currency ? { currency } : {}),
+  })
+
+  const reply = await call(userId, 'declare_movements', {
+    movements: [spent('before'), spent('unknown', 'XXX'), spent('after', 'USD')],
+  })
+
+  assert.equal(reply.isError, false, reply.text)
+  const { results, declared, failed } = reply.json() as {
+    results: { ok: boolean; error?: string; eurAmount?: number }[]
+    declared: number
+    failed: number
+  }
+  assert.deepEqual([declared, failed], [2, 1])
+  assert.deepEqual(
+    results.map((r) => r.ok),
+    [true, false, true],
+  )
+  assert.equal(
+    results[1]?.error,
+    'No rate is known for that currency on that date. Check the ISO code (USD, GBP…); if it is right, ask the user for the euros the bank moved and pass them as eurAmount.',
+  )
+  assert.equal(results[2]?.eurAmount, 8.6)
+  assert.equal((await movements(userId)).length, 2)
+})

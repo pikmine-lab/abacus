@@ -16,6 +16,7 @@ COPY packages/auth/package.json packages/auth/
 COPY packages/core/package.json packages/core/
 COPY packages/identity/package.json packages/identity/
 COPY packages/kernel/package.json packages/kernel/
+COPY packages/market/package.json packages/market/
 COPY packages/platform/package.json packages/platform/
 COPY apps/mcp/package.json apps/mcp/
 RUN pnpm install --frozen-lockfile --prod
@@ -26,6 +27,7 @@ COPY packages/auth packages/auth
 COPY packages/core packages/core
 COPY packages/identity packages/identity
 COPY packages/kernel packages/kernel
+COPY packages/market packages/market
 COPY packages/platform packages/platform
 COPY apps/mcp apps/mcp
 

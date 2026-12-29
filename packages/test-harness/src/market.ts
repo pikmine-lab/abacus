@@ -1,7 +1,7 @@
 // A local market for the tests, in place of Yahoo Finance and CoinGecko.
 //
 // The app reads both sources at the addresses ABACUS_MARKET_YAHOO_URL and
-// ABACUS_MARKET_COINGECKO_URL (packages/core/src/prices/endpoints.ts). Started
+// ABACUS_MARKET_COINGECKO_URL (packages/market/src/endpoints.ts). Started
 // once per test run by `--test-global-setup`, this server answers on the paths
 // the app calls, in the shapes the real sources use, with fixed data: one
 // share quoted in dollars, one fund in euros on two venues, one coin, and the USD/EUR and

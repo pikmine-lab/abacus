@@ -78,6 +78,7 @@
   "bad_month": "This month is invalid.",
   "needless_eur_amount": "The amount is already in euros: no euro equivalent applies.",
   "no_exchange_rate": "No exchange rate is known for this currency on that date. Check the code, or enter the euros debited.",
+  "rate_not_read": "This data just changed and nothing was saved. Check it again before retrying.",
   "bad_currency": "A currency is a three-letter ISO code other than EUR.",
   "financing_keeps_currency": "A financing’s schedule is written in its currency: close it and declare the new plan.",
   "not_an_investment_account": "Only an investment account holds operations. Funding this account is a transfer.",

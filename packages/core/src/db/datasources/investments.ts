@@ -1,54 +1,12 @@
 import { natureOf } from '../../domain/nature.ts'
 import type { SortChoice } from '../../domain/sort.ts'
-import type {
-  Asset,
-  AssetNature,
-  Instrument,
-  InstrumentKind,
-  InvestmentOperation,
-  Position,
-} from '../../domain/types.ts'
+import type { Asset, AssetNature, InstrumentKind, InvestmentOperation, Position } from '../../domain/types.ts'
 import { compact, type Executor } from '../client.ts'
 
 /** The two columns a position's nature is resolved from, before it is. */
 interface PositionNature {
   instrumentKind: InstrumentKind | null
   declaredNature: AssetNature | null
-}
-
-export interface NewInstrument {
-  kind: Instrument['kind']
-  priceSource: Instrument['priceSource']
-  priceSourceRef: string
-  name: string
-  symbol?: string | null
-  isin?: string | null
-  currency?: string
-}
-
-/**
- * Finds the shared instrument by its identity, or creates it. Two users holding
- * the same ETF must land on the same row: that is the whole point of the table,
- * and what makes a price read once serve everyone.
- */
-export async function upsertInstrument(tx: Executor, row: NewInstrument): Promise<Instrument> {
-  const [instrument] = await tx<Instrument[]>`
-    insert into instrument ${tx(compact(row))}
-    on conflict (price_source, price_source_ref) do update
-      -- Touch nothing: the first declaration wins, so a second user holding it
-      -- cannot rename or reclassify what others already read.
-      set price_source_ref = instrument.price_source_ref
-    returning id, kind, price_source, price_source_ref, name, symbol, isin, currency
-  `
-  return instrument!
-}
-
-export async function listInstruments(tx: Executor, ids: string[]): Promise<Instrument[]> {
-  if (ids.length === 0) return []
-  return await tx<Instrument[]>`
-    select id, kind, price_source, price_source_ref, name, symbol, isin, currency
-    from instrument where id in ${tx(ids)}
-  `
 }
 
 export async function insertAsset(
@@ -336,27 +294,6 @@ export async function positions(
   }))
 }
 
-export interface QuoteRow {
-  price: string
-  currency: string
-  quotedAt: Date
-  marketOpen: boolean
-}
-
-/** One row per instrument, overwritten: only the latest known price is kept. */
-export async function upsertQuote(tx: Executor, instrumentId: string, quote: QuoteRow): Promise<void> {
-  await tx`
-    insert into instrument_quote (instrument_id, price, currency, quoted_at, fetched_at, market_open)
-    values (${instrumentId}, ${quote.price}, ${quote.currency}, ${quote.quotedAt}, now(), ${quote.marketOpen})
-    on conflict (instrument_id) do update
-      set price = excluded.price,
-          currency = excluded.currency,
-          quoted_at = excluded.quoted_at,
-          fetched_at = excluded.fetched_at,
-          market_open = excluded.market_open
-  `
-}
-
 /**
  * What was put into an investment account, net of what was taken out: the cash
  * it already held when it was taken over, plus what movements brought since.
@@ -392,35 +329,15 @@ export async function assetPrices(tx: Executor, userId: string): Promise<Map<str
   return new Map(rows.map((r) => [r.assetId, r.price]))
 }
 
-export interface RefreshCandidate {
-  instrumentId: string
-  priceSource: Instrument['priceSource']
-  priceSourceRef: string
-  /** What it is taken for today, so a re-read only writes what it corrects. */
-  instrumentKind: InstrumentKind
-  /** The currency the venue quotes in, as last learnt from a quote. */
-  instrumentCurrency: string
-  /** When we last asked, which is what the freshness bound reads. */
-  fetchedAt: Date | null
-  /** Null when never fetched; false buys the longer closed-market bound. */
-  marketOpen: boolean | null
-}
-
 /**
- * The instruments worth a network call: those this user actually holds. An
- * instrument nobody holds any more is left alone, and the shared table is never
- * refreshed wholesale on someone's behalf.
+ * The instruments worth a network call: those this user holds or follows. One
+ * nobody holds any more is left alone.
  */
-export async function instrumentsToRefresh(tx: Executor, userId: string): Promise<RefreshCandidate[]> {
-  return await tx<RefreshCandidate[]>`
-    select distinct i.id as instrument_id, i.price_source, i.price_source_ref,
-           i.kind as instrument_kind, i.currency as instrument_currency,
-           q.fetched_at, q.market_open
-    from asset a
-    join instrument i on i.id = a.instrument_id
-    left join instrument_quote q on q.instrument_id = i.id
-    where a.user_id = ${userId}
+export async function heldInstrumentIds(tx: Executor, userId: string): Promise<string[]> {
+  const rows = await tx<{ instrumentId: string }[]>`
+    select instrument_id from asset where user_id = ${userId} and instrument_id is not null
   `
+  return rows.map((r) => r.instrumentId)
 }
 
 /** How much of an asset an account still holds, to refuse selling more than that. */
@@ -544,103 +461,6 @@ export async function valuationSeries(
     join flows f on f.day = d.day
     join inside i on i.day = d.day
     order by d.day
-  `
-}
-
-/**
- * Whether the shared history behind that instrument goes back far enough to be
- * one. Existence is the wrong question: every refresh writes the close of the
- * day it read, so a single row would pass for a year of history and the
- * backfill would never run.
- */
-export async function hasPriceHistory(tx: Executor, instrumentId: string): Promise<boolean> {
-  const [row] = await tx<{ deep: boolean }[]>`
-    select exists (
-      select 1 from instrument_price
-      where instrument_id = ${instrumentId} and quoted_on < current_date - 30
-    ) as deep
-  `
-  return row!.deep
-}
-
-/** A whole series at once: one statement per instrument, not one per day. */
-export async function insertPriceHistory(
-  tx: Executor,
-  instrumentId: string,
-  history: { quotedOn: string; price: string }[],
-): Promise<void> {
-  if (history.length === 0) return
-  const rows = history.map((h) => ({ instrumentId, quotedOn: h.quotedOn, price: h.price }))
-  await tx`
-    insert into instrument_price ${tx(rows, 'instrumentId', 'quotedOn', 'price')}
-    on conflict (instrument_id, quoted_on) do update set price = excluded.price
-  `
-}
-
-/** Every stored close of one instrument, oldest first. */
-export async function listCloses(
-  tx: Executor,
-  instrumentId: string,
-): Promise<{ quotedOn: string; price: string }[]> {
-  return await tx<{ quotedOn: string; price: string }[]>`
-    select quoted_on, price from instrument_price
-    where instrument_id = ${instrumentId}
-    order by quoted_on
-  `
-}
-
-/**
- * Records the currency a venue actually quotes in, learnt from the quote
- * itself: declarations never state it from memory, and the stored prices stay
- * EUR counter-values regardless.
- */
-/**
- * What the price source says this instrument is. Written on every read that
- * learns it, not once at declaration: the source is the authority on its own
- * types, and this is how an instrument stored before anyone asked ends up
- * typed without a hand touching it.
- */
-export async function setInstrumentKind(
-  tx: Executor,
-  instrumentId: string,
-  kind: InstrumentKind,
-): Promise<void> {
-  await tx`update instrument set kind = ${kind} where id = ${instrumentId}`
-}
-
-export async function setInstrumentCurrency(
-  tx: Executor,
-  instrumentId: string,
-  currency: string,
-): Promise<void> {
-  await tx`update instrument set currency = ${currency} where id = ${instrumentId}`
-}
-
-/** The last close at or before a day: what "that day's rate" means on a weekend. */
-export async function closeOnOrBefore(
-  tx: Executor,
-  instrumentId: string,
-  day: string,
-): Promise<{ quotedOn: string; price: string } | undefined> {
-  const [row] = await tx<{ quotedOn: string; price: string }[]>`
-    select quoted_on, price from instrument_price
-    where instrument_id = ${instrumentId} and quoted_on <= ${day}
-    order by quoted_on desc limit 1
-  `
-  return row
-}
-
-/** The close of one day, written as the spot price is read. */
-export async function upsertClose(
-  tx: Executor,
-  instrumentId: string,
-  quotedOn: string,
-  price: string,
-): Promise<void> {
-  await tx`
-    insert into instrument_price (instrument_id, quoted_on, price)
-    values (${instrumentId}, ${quotedOn}, ${price})
-    on conflict (instrument_id, quoted_on) do update set price = excluded.price
   `
 }
 

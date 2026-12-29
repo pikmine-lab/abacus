@@ -6,11 +6,11 @@
     "./db": "./src/db/client.ts",
     "./domain": "./src/domain/types.ts",
     "./domain/*": "./src/domain/*.ts",
-    "./prices/*": "./src/prices/*.ts",
     "./services/*": "./src/services/*.ts"
   },
   "dependencies": {
     "@abacus/identity": "workspace:*",
+    "@abacus/market": "workspace:*",
     "@abacus/platform": "workspace:*",
     "zod": "^4.6.7"
   },

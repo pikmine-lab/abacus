@@ -1,5 +1,9 @@
 {
-  "tables": {},
+  "tables": {
+    "market.instrument": ["packages/core/src/db/datasources/investments.ts"],
+    "market.instrument_price": ["packages/core/src/db/datasources/investments.ts"],
+    "market.instrument_quote": ["packages/core/src/db/datasources/investments.ts"]
+  },
   "columns": [],
   "entries": [
     "movement.declare",
@@ -101,9 +105,7 @@
     "asset.price-history",
     "portfolio",
     "portfolio.history",
-    "operations",
-    "instruments.search",
-    "instrument.venues"
+    "operations"
   ],
   "looseTsconfigs": ["tsconfig.json", "apps/web/tsconfig.json", "packages/use-cases/tsconfig.json"],
   "withoutTsconfig": ["apps/mcp", "packages/core", "packages/data-seed"]

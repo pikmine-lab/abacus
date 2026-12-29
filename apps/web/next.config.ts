@@ -9,6 +9,7 @@ const nextConfig: NextConfig = {
     '@abacus/core',
     '@abacus/identity',
     '@abacus/kernel',
+    '@abacus/market',
     '@abacus/platform',
   ],
   // Self-contained server bundle for the Docker image.

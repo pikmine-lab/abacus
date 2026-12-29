@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import type { DomainError } from '../src/domain/errors.ts'
-import { parseCoinGeckoHistory, parseYahooHistory } from '../src/prices/sources.ts'
 import { createAccount } from '../src/services/accounts.ts'
 import { recordBalanceCheck } from '../src/services/balanceChecks.ts'
 import {
@@ -175,35 +174,6 @@ test('the valuation curve walks quantities and the closes known on each day', as
   assert.equal(on('2026-01-15').holdings, '900.00')
   assert.equal(on('2026-01-20').holdings, '900.00')
   assert.equal(on('2026-01-20').contributions, '1000.00')
-})
-
-test('a year of closes parses, and the running day is skipped', () => {
-  const yahoo = parseYahooHistory({
-    chart: {
-      result: [
-        {
-          timestamp: [1787001600, 1787088000, 1787174400],
-          // The day still trading has no adjusted close: writing a zero there
-          // would draw a cliff at the right edge of every curve.
-          indicators: { adjclose: [{ adjclose: [688.01, 690.5, null] }] },
-        },
-      ],
-    },
-  })
-  assert.equal(yahoo.length, 2)
-  assert.equal(yahoo[0]!.price, '688.01')
-  assert.match(yahoo[0]!.quotedOn, /^\d{4}-\d{2}-\d{2}$/)
-
-  const gecko = parseCoinGeckoHistory({
-    prices: [
-      [1787001600000, 66000],
-      [1787088000000, 66500],
-      // Two points on one day: the later one wins, one row per day.
-      [1787088000000 + 3600_000, 66900],
-    ],
-  })
-  assert.equal(gecko.length, 2)
-  assert.equal(gecko[1]!.price, '66900')
 })
 
 test('a balance check on an investment account sees its operations', async () => {

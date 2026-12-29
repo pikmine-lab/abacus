@@ -1,6 +1,6 @@
-import type { InstrumentKind, PriceSource } from '../domain/types.ts'
 import { coinGeckoUrl, yahooUrl } from './endpoints.ts'
 import { fetchYahoo, kindOfYahooType } from './sources.ts'
+import type { InstrumentKind, PriceSource } from './vocabulary.ts'
 
 /**
  * A candidate to hold, as its source describes it. One entry is one **fund or
@@ -257,7 +257,7 @@ async function groupIntoFunds(listings: YahooQuote[], isin: string | null): Prom
   const withoutEuro = entries.filter(([, group]) => !group.some((e) => e.currency === 'EUR'))
   // In parallel: four of these in a row was the whole second and a half a wide
   // search took, for calls that have nothing to do with each other.
-  const rescued = new Map<string, { euro?: PricedListing; venues: number }>()
+  const rescued = new Map<string, { euro?: PricedListing | undefined; venues: number }>()
   await Promise.all(
     withoutEuro.slice(0, RESCUED).map(async ([name]) => {
       rescued.set(name, await findEuroListing(name))
@@ -328,7 +328,7 @@ export interface InstrumentVenue {
  * euros. Measured on Amundi Core MSCI Japan: the ISIN gives London in pounds,
  * while XETRA and Milan quote it in euros and Amsterdam in yen.
  */
-async function findEuroListing(name: string): Promise<{ euro?: PricedListing; venues: number }> {
+async function findEuroListing(name: string): Promise<{ euro?: PricedListing | undefined; venues: number }> {
   const priced = await priceSiblings(name)
   return { euro: priced.find((e) => e.currency === 'EUR'), venues: priced.length }
 }

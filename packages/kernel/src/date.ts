@@ -40,6 +40,11 @@ export function instantOf(epochMs: number): Instant {
   return Temporal.Instant.fromEpochMilliseconds(epochMs) as unknown as Instant
 }
 
+/** The milliseconds since 1970 of that instant: the way back from `instantOf`. */
+export function epochMsOf(at: Instant): number {
+  return (at as unknown as Temporal.Instant).epochMilliseconds
+}
+
 /** The day it is at that instant, in that time zone. */
 export function dateIn(at: Instant, timeZone: TimeZone): CalendarDate {
   const instant = at as unknown as Temporal.Instant

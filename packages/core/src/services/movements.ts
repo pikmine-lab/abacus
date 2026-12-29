@@ -1,3 +1,4 @@
+import type { HistoryFetcher } from '@abacus/market'
 import { db, type Executor } from '../db/client.ts'
 import { getAccount } from '../db/datasources/accounts.ts'
 import { getActor } from '../db/datasources/actors.ts'
@@ -27,10 +28,9 @@ import { cycleOf, isValidOn } from '../domain/card.ts'
 import { DomainError } from '../domain/errors.ts'
 import type { SortChoice, SortFields } from '../domain/sort.ts'
 import type { Account, Activity, Actor, Invoice, Movement, ShareState } from '../domain/types.ts'
-import { fetchHistory, type HistoryFetcher } from '../prices/sources.ts'
 import { refundShareFor, setMovementSharesIn } from './advances.ts'
 import { currentDayOf } from './day.ts'
-import { eurRateOn, toEur } from './fx.ts'
+import { NO_RATES, type RateNeed, type Rates, toEur, writeAtRates } from './fx.ts'
 
 export interface DeclareMovementInput {
   happenedOn: string
@@ -165,11 +165,10 @@ async function requireActor(tx: Executor, userId: string, id: string, role: stri
  * expense does not move with today's rate); the bank's own figure wins when
  * the statement gives it. The declared amount stays alongside as the original.
  */
-async function inAccountCurrency(
-  tx: Executor,
+function inAccountCurrency(
   input: Dated,
-  history: HistoryFetcher,
-): Promise<Dated & { originalAmount?: number; originalCurrency?: string }> {
+  rates: Rates,
+): Dated & { originalAmount?: number; originalCurrency?: string } {
   const code = (input.currency ?? 'EUR').toUpperCase()
   if (code === 'EUR') {
     if (input.eurAmount !== undefined)
@@ -188,8 +187,7 @@ async function inAccountCurrency(
     throw new DomainError('bad_amount', 'An amount is always positive')
   // The bank converts on the day of the purchase, not on the day a deferred
   // card debits it.
-  const rateOn = input.purchasedOn ?? input.happenedOn
-  const eur = input.eurAmount ?? toEur(input.amount, await eurRateOn(tx, code, rateOn, history))
+  const eur = input.eurAmount ?? toEur(input.amount, rates(code, input.purchasedOn ?? input.happenedOn))
   if (!(eur > 0)) throw new DomainError('bad_amount', `${input.amount} ${code} converts to less than a cent`)
   return {
     ...input,
@@ -202,17 +200,37 @@ async function inAccountCurrency(
 }
 
 /**
+ * The rate a movement converts at, to read before the transaction that writes
+ * it; none when it is in euros, when the bank's own euros are given, or when it
+ * is a transfer, which is refused in a foreign currency. The day is the one the
+ * person gives: with a deferred card it is the purchase day, which is the day
+ * inAccountCurrency converts on.
+ */
+export function rateNeedsOf(
+  input: Pick<
+    DeclareMovementInput,
+    'happenedOn' | 'currency' | 'eurAmount' | 'sourceAccountId' | 'targetAccountId'
+  >,
+): RateNeed[] {
+  const currency = (input.currency ?? 'EUR').toUpperCase()
+  if (currency === 'EUR' || input.eurAmount !== undefined) return []
+  if (input.sourceAccountId && input.targetAccountId) return []
+  return [{ currency, on: input.happenedOn }]
+}
+
+/**
  * Transaction-aware variant, so other services (commitment confirmation,
  * balance adjustments) can declare a movement inside their own transaction.
+ * What it converts at was read before that transaction opened (see writeAtRates).
  */
 export async function declareMovementIn(
   tx: Executor,
   userId: string,
   input: DeclareMovementInput,
-  history: HistoryFetcher = fetchHistory,
+  rates: Rates = NO_RATES,
 ): Promise<Movement> {
   const declared = { ...input, accrualMonth: monthOrNothing(input.accrualMonth) }
-  const resolved = await inAccountCurrency(tx, await datedByCard(tx, userId, declared), history)
+  const resolved = inAccountCurrency(await datedByCard(tx, userId, declared), rates)
   const { activityId, refundsShareId } = await checkMovement(tx, userId, resolved)
   const {
     refundedNow,
@@ -226,7 +244,7 @@ export async function declareMovementIn(
   const movement = await insertMovement(tx, { ...row, userId, activityId, refundsShareId })
   await setMovementSharesIn(tx, userId, movement, refundShares)
   for (const income of refundedBy ?? [])
-    await correctMovementIn(tx, userId, income, { refundsMovementId: movement.id }, history)
+    await correctMovementIn(tx, userId, income, { refundsMovementId: movement.id }, rates)
   if (refundedNow) {
     if (!refundShares?.length)
       throw new DomainError(
@@ -560,10 +578,13 @@ async function checkInvoiceLink(
 export async function declareMovement(
   userId: string,
   input: DeclareMovementInput,
-  history: HistoryFetcher = fetchHistory,
+  history?: HistoryFetcher,
 ): Promise<Movement> {
-  const sql = db()
-  return await sql.begin(async (tx) => declareMovementIn(tx, userId, input, history))
+  return await writeAtRates(
+    () => rateNeedsOf(input),
+    history,
+    (tx, rates) => declareMovementIn(tx, userId, input, rates),
+  )
 }
 
 export type { MovementFilters, MovementSelection }
@@ -669,22 +690,44 @@ export async function correctMovement(
   userId: string,
   id: string,
   input: CorrectMovementInput,
-  history: HistoryFetcher = fetchHistory,
+  history?: HistoryFetcher,
 ): Promise<Movement> {
-  const sql = db()
-  return await sql.begin(async (tx) => await correctMovementIn(tx, userId, id, input, history))
+  return await writeAtRates(
+    (sql) => correctionRateNeeds(sql, userId, id, input),
+    history,
+    (tx, rates) => correctMovementIn(tx, userId, id, input, rates),
+  )
+}
+
+/** The rate a correction converts at: only one that restates a foreign amount without its euros. */
+async function correctionRateNeeds(
+  sql: Executor,
+  userId: string,
+  id: string,
+  input: CorrectMovementInput,
+): Promise<RateNeed[]> {
+  if (input.currency === undefined || input.eurAmount !== undefined) return []
+  const current = await getMovement(sql, userId, id)
+  if (!current) return []
+  return rateNeedsOf({
+    happenedOn: input.happenedOn ?? current.purchasedOn ?? current.happenedOn,
+    currency: input.currency,
+    sourceAccountId: pick(input, current, 'sourceAccountId'),
+    targetAccountId: pick(input, current, 'targetAccountId'),
+  })
 }
 
 /**
  * Transaction-aware variant, so a schedule revision can correct the movements
- * of the installments it touches inside its own transaction.
+ * of the installments it touches inside its own transaction. What it converts
+ * at was read before that transaction opened (see writeAtRates).
  */
 export async function correctMovementIn(
   tx: Executor,
   userId: string,
   id: string,
   input: CorrectMovementInput,
-  history: HistoryFetcher = fetchHistory,
+  rates: Rates = NO_RATES,
 ): Promise<Movement> {
   const current = await getMovement(tx, userId, id)
   if (!current) throw new DomainError('movement_not_found', `No movement ${id} for this user`)
@@ -770,7 +813,7 @@ export async function correctMovementIn(
     sameDay && sameCard && merged.cardId ? current : undefined,
   )
   const resolved = moneyTouched
-    ? await inAccountCurrency(tx, dated, history)
+    ? inAccountCurrency(dated, rates)
     : {
         ...dated,
         originalAmount:
@@ -804,7 +847,7 @@ export async function correctMovementIn(
     input.refundShares === null ? [] : (input.refundShares ?? undefined),
   )
   for (const income of input.refundedBy ?? [])
-    await correctMovementIn(tx, userId, income, { refundsMovementId: id }, history)
+    await correctMovementIn(tx, userId, income, { refundsMovementId: id }, rates)
   // Moved off a statement (another day, another card, no card): the one it
   // left may be empty now.
   if (current.cardId) await dropEmptyStatements(tx, current.cardId)

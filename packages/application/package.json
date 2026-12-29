@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@abacus/identity": "workspace:*",
+    "@abacus/market": "workspace:*",
     "@abacus/platform": "workspace:*",
     "zod": "^4.6.7"
   },

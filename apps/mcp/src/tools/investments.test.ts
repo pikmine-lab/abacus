@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import { after, before, beforeEach, test } from 'node:test'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { after, before, beforeEach, type TestContext, test } from 'node:test'
 import { contextFor } from '@abacus/application'
 import { declareAsset, setManualPrice } from '@abacus/core/services/investments'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
@@ -122,4 +124,161 @@ test('manage_assets history answers a window of exactly 366 days', async () => {
     to: '2026-01-01',
   })
   assert.equal(reply.isError, false, reply.text)
+})
+
+/**
+ * Points both price sources at `answers`, by path, for one test: what the
+ * local market of the test run never does, such as a listing without a price.
+ */
+async function marketAnswering(t: TestContext, answers: Record<string, unknown>) {
+  const server = createServer((request, response) => {
+    const { pathname } = new URL(request.url ?? '/', 'http://127.0.0.1')
+    response.writeHead(pathname in answers ? 200 : 404, { 'content-type': 'application/json' })
+    response.end(JSON.stringify(answers[pathname] ?? {}))
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const { ABACUS_MARKET_YAHOO_URL: yahoo, ABACUS_MARKET_COINGECKO_URL: coinGecko } = process.env
+  Object.assign(process.env, { ABACUS_MARKET_YAHOO_URL: url, ABACUS_MARKET_COINGECKO_URL: url })
+  t.after(() => {
+    Object.assign(process.env, { ABACUS_MARKET_YAHOO_URL: yahoo, ABACUS_MARKET_COINGECKO_URL: coinGecko })
+    server.closeAllConnections()
+    server.close()
+  })
+}
+
+test('search_instruments describes a share, a fund and a coin, each with what its source says', async () => {
+  const userId = await seedUser()
+  const search = async (query: string) => {
+    const reply = await call(userId, 'search_instruments', { query })
+    assert.equal(reply.isError, false, reply.text)
+    return reply.json()
+  }
+  assert.deepEqual(await search('acme'), [
+    {
+      source: 'yahoo',
+      reference: 'ACME',
+      name: 'Acme Corporation',
+      kind: 'equity',
+      venue: 'NASDAQ',
+      price: 180,
+      currency: 'USD',
+    },
+  ])
+  assert.deepEqual(await search('msci world'), [
+    {
+      source: 'yahoo',
+      reference: 'WRLD.PA',
+      name: 'Amundi MSCI World UCITS ETF Acc',
+      kind: 'fund',
+      issuer: 'Amundi',
+      payout: 'accumulating',
+      venue: 'Paris',
+      otherVenues: 1,
+      price: 520,
+      currency: 'EUR',
+    },
+  ])
+  assert.deepEqual(await search('bitcoin'), [
+    {
+      source: 'coingecko',
+      reference: 'bitcoin',
+      name: 'Bitcoin',
+      kind: 'crypto',
+      price: 60000,
+      currency: 'EUR',
+    },
+  ])
+})
+
+test('search_instruments keeps what has no price, its currency when known, and the ISIN searched for', async (t) => {
+  await marketAnswering(t, {
+    '/v1/finance/search': {
+      quotes: [{ symbol: 'RVG.PA', quoteType: 'ETF', longname: 'Rivage Monde Dist', exchDisp: 'Paris' }],
+    },
+    '/api/v3/search': { coins: [{ id: 'rivage', symbol: 'rvg', name: 'Rivage', market_cap_rank: 9 }] },
+  })
+  const reply = await call(await seedUser(), 'search_instruments', { query: 'FR0000000001' })
+  assert.equal(reply.isError, false, reply.text)
+  assert.deepEqual(reply.json(), [
+    {
+      source: 'yahoo',
+      reference: 'RVG.PA',
+      name: 'Rivage Monde Dist',
+      kind: 'fund',
+      isin: 'FR0000000001',
+      issuer: 'Rivage',
+      payout: 'distributing',
+      venue: 'Paris',
+      unavailable: 'priced in null, not holdable yet',
+    },
+    { source: 'coingecko', reference: 'rivage', name: 'Rivage', kind: 'crypto', currency: 'EUR' },
+  ])
+})
+
+test('search_instruments that finds nothing says what to try instead', async () => {
+  const reply = await call(await seedUser(), 'search_instruments', { query: 'zzz' })
+  assert.deepEqual(
+    [reply.isError, reply.text],
+    [
+      true,
+      'Nothing found for "zzz". Try the provider and the index ("amundi msci world"), the ISIN, or the exact ticker.',
+    ],
+  )
+})
+
+test('list_instrument_venues gives every venue of the fund search_instruments named', async () => {
+  const reply = await call(await seedUser(), 'list_instrument_venues', {
+    fund: 'Amundi MSCI World UCITS ETF Acc',
+  })
+  assert.equal(reply.isError, false, reply.text)
+  assert.deepEqual(reply.json(), [
+    { reference: 'WRLD.PA', venue: 'Paris', price: 520, currency: 'EUR' },
+    { reference: 'WRLD.DE', venue: 'XETRA', price: 520.5, currency: 'EUR' },
+  ])
+})
+
+test('list_instrument_venues keeps a venue without a price, and a price of the smallest size', async (t) => {
+  await marketAnswering(t, {
+    '/v1/finance/search': {
+      quotes: [
+        { symbol: 'RVG.PA', quoteType: 'ETF', longname: 'Rivage Monde', exchDisp: 'Paris' },
+        { symbol: 'RVG.L', quoteType: 'ETF', longname: 'Rivage Monde' },
+      ],
+    },
+    '/v8/finance/chart/RVG.L': {
+      chart: {
+        result: [
+          { meta: { currency: 'GBp', regularMarketPrice: 0.0000001, regularMarketTime: 1_700_000_000 } },
+        ],
+      },
+    },
+  })
+  const reply = await call(await seedUser(), 'list_instrument_venues', { fund: 'Rivage Monde' })
+  assert.equal(reply.isError, false, reply.text)
+  assert.deepEqual(reply.json(), [
+    { reference: 'RVG.PA', venue: 'Paris', unavailable: 'priced in null, not holdable yet' },
+    { reference: 'RVG.L', price: 1e-7, currency: 'GBP' },
+  ])
+})
+
+test('list_instrument_venues says the name has to be exact when no venue carries it', async () => {
+  const userId = await seedUser()
+  for (const fund of ['Amundi MSCI World', ''])
+    assert.deepEqual(
+      await call(userId, 'list_instrument_venues', { fund }).then(({ isError, text }) => [isError, text]),
+      [
+        true,
+        `No venue found for "${fund}". The name has to be the exact one search_instruments returned, not a shortened version.`,
+      ],
+    )
+})
+
+test('a search or a fund name of more than 200 characters is refused, and one of 200 is answered', async () => {
+  const userId = await seedUser()
+  const answers = async (tool: string, args: Record<string, unknown>) => (await call(userId, tool, args)).text
+  assert.match(await answers('search_instruments', { query: 'x'.repeat(200) }), /^Nothing found/)
+  assert.match(await answers('list_instrument_venues', { fund: 'x'.repeat(200) }), /^No venue found/)
+  assert.match(await answers('search_instruments', { query: 'x'.repeat(201) }), /query: Too big.*<=200/)
+  assert.match(await answers('list_instrument_venues', { fund: 'x'.repeat(201) }), /fund: Too big.*<=200/)
 })

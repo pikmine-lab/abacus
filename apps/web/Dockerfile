@@ -14,6 +14,7 @@ COPY packages/auth/package.json packages/auth/
 COPY packages/core/package.json packages/core/
 COPY packages/identity/package.json packages/identity/
 COPY packages/kernel/package.json packages/kernel/
+COPY packages/market/package.json packages/market/
 COPY packages/platform/package.json packages/platform/
 COPY apps/web/package.json apps/web/
 COPY apps/mcp/package.json apps/mcp/

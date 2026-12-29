@@ -1,5 +1,5 @@
+import { type Context, instrumentVenues, searchInstruments } from '@abacus/application'
 import { resolveSort } from '@abacus/core/domain/sort'
-import { listVenues, searchInstruments } from '@abacus/core/prices/search'
 import {
   assetHistory,
   assetPrices,
@@ -46,7 +46,8 @@ function priceText(stored: string): string {
   return `${whole}.${fraction.replace(/0+$/, '').padEnd(2, '0')}`
 }
 
-export function registerInvestmentTools(server: McpServer, userId: string): void {
+export function registerInvestmentTools(server: McpServer, context: Context): void {
+  const { userId } = context
   server.registerTool(
     'manage_assets',
     {
@@ -270,12 +271,12 @@ export function registerInvestmentTools(server: McpServer, userId: string): void
       description:
         'Finds a listed instrument by anything the user knows it as: a name ("msci world"), a provider ("amundi", "ishares"), a ticker ("CW8.PA"), an ISIN ("FR0010315770"), or a coin name. Always search before declaring a holding with manage_assets: the reference has to be the source\'s exact one, and guessing a ticker creates an asset whose price will never update. Several listings of the same fund exist across venues, so use the venue and the price to pick the one the user actually holds, and ask them when it is not obvious. Each result is one fund rather than one quotation line, with a venue quoting it in euros when there is one: the issuer and the payout policy (accumulating or distributing) are what tell two trackers of the same index apart, and the ISIN is what the user can check against their bank. A venue quoting in another currency is fine: its price converts to euros at the day\'s rate, like a foreign movement. Only a result whose price could not be read at all is marked unavailable. When the retained venue has to be checked or changed, list_instrument_venues gives every venue of one fund.',
       inputSchema: z.object({
-        query: z.string().min(2).describe('Name, provider, ticker, ISIN or coin name'),
+        query: z.string().min(2).max(200).describe('Name, provider, ticker, ISIN or coin name'),
       }),
     },
     async (a) =>
       run(async () => {
-        const hits = await searchInstruments(a.query)
+        const hits = await searchInstruments(context, { query: a.query })
         if (hits.length === 0)
           return fail(
             `Nothing found for "${a.query}". Try the provider and the index ("amundi msci world"), the ISIN, or the exact ticker.`,
@@ -294,7 +295,7 @@ export function registerInvestmentTools(server: McpServer, userId: string): void
             payout: hit.payout ?? undefined,
             venue: hit.venue ?? undefined,
             otherVenues: hit.otherVenues > 0 ? hit.otherVenues : undefined,
-            price: hit.price ? Number(hit.price) : undefined,
+            price: hit.price ? Number(hit.price.amount) : undefined,
             currency: hit.currency ?? undefined,
             unavailable: hit.available ? undefined : `priced in ${hit.currency}, not holdable yet`,
           })),
@@ -478,12 +479,12 @@ export function registerInvestmentTools(server: McpServer, userId: string): void
       description:
         "Every venue quoting one fund, with its ticker, its place, its currency and its price. search_instruments returns one entry per fund and picks a euro line itself, which is right almost always: the same ETF quoted in Amsterdam, Milan and Frankfurt differs by about 0,01 %. Use this when that choice has to be checked or changed: the user reads a price that does not match, names a ticker that is not the one retained, or holds the line of a venue quoting in another currency. Pass the fund's exact name as search_instruments returned it. A foreign venue is holdable (its price converts to euros); only a venue whose price could not be read is marked unavailable.",
       inputSchema: z.object({
-        fund: z.string().describe("The fund's exact name, as search_instruments returned it"),
+        fund: z.string().max(200).describe("The fund's exact name, as search_instruments returned it"),
       }),
     },
     async (a) =>
       run(async () => {
-        const venues = await listVenues(a.fund)
+        const venues = await instrumentVenues(context, { fund: a.fund })
         if (venues.length === 0)
           return fail(
             `No venue found for "${a.fund}". The name has to be the exact one search_instruments returned, not a shortened version.`,
@@ -492,7 +493,7 @@ export function registerInvestmentTools(server: McpServer, userId: string): void
           venues.map((venue) => ({
             reference: venue.reference,
             venue: venue.venue ?? undefined,
-            price: venue.price ? Number(venue.price) : undefined,
+            price: venue.price ? Number(venue.price.amount) : undefined,
             currency: venue.currency ?? undefined,
             unavailable: venue.available ? undefined : `priced in ${venue.currency}, not holdable yet`,
           })),

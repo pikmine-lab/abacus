@@ -12,8 +12,8 @@ durable : ce projet est fait pour tenir, pas pour démontrer.
   vérification. La lire avant de concevoir ou de juger un changement.
 - **Le modèle de domaine se lit dans le code** : les migrations (`migrations/*.sql`) pour
   ce que le schéma garantit, le module qui porte le geste pour ce qu'il fait et refuse
-  (`packages/identity`, ou `packages/core/src/services/` pour ce qui n'est pas encore
-  migré). Avant de toucher un geste, lire l'en-tête du module ou du service.
+  (`packages/identity`, `packages/market`, ou `packages/core/src/services/` pour ce qui n'est
+  pas encore migré). Avant de toucher un geste, lire l'en-tête du module ou du service.
 - **L'interface** : `DESIGN.md` pour l'apparence, `PRODUCT.md` pour la direction,
   `apps/web/AGENTS.md` pour le code du front. Un écran se compose avec la skill
   Impeccable, depuis son brief dans `apps/web/.impeccable/surfaces/`.
@@ -89,8 +89,8 @@ Spec Kit est versionné : un clone n'a rien à installer. Ce qu'abacus y ajoute
   advisory, une transaction). Une migration présente sur `main` ne se modifie plus.
 - **Monorepo pnpm** : `apps/web` et `apps/mcp` (`apps/mcp/AGENTS.md`) appellent
   `packages/application`, une entrée par geste ou lecture, qui appelle les modules
-  (`packages/identity`). `packages/core` garde ce qui n'est pas encore migré et ne reçoit
-  aucun nouveau geste. Qui peut importer quoi : `architecture/graph.json`.
+  (`packages/identity`, `packages/market`). `packages/core` garde ce qui n'est pas encore
+  migré et ne reçoit aucun nouveau geste. Qui peut importer quoi : `architecture/graph.json`.
 
 ## Développement local
 

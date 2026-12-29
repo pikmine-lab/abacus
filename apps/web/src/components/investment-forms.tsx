@@ -1,5 +1,6 @@
 'use client'
 
+import type { InstrumentHit, InstrumentVenue } from '@abacus/application'
 import type { AssetNature } from '@abacus/core/domain'
 import type { OperationSortField } from '@abacus/core/services/investments'
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, PencilIcon, Trash2Icon } from 'lucide-react'
@@ -64,30 +65,6 @@ export interface AssetEntry {
   followed: boolean
   /** The mass it belongs to, resolved by the service. */
   nature: AssetNature
-}
-
-export interface InstrumentVenue {
-  reference: string
-  venue: string | null
-  price: string | null
-  currency: string | null
-  available: boolean
-}
-
-export interface InstrumentHit {
-  source: 'yahoo' | 'coingecko'
-  reference: string
-  name: string
-  issuer: string | null
-  payout: 'accumulating' | 'distributing' | null
-  kind: 'security' | 'equity' | 'fund' | 'crypto'
-  typeLabel: string | null
-  venue: string | null
-  isin: string | null
-  price: string | null
-  currency: string | null
-  available: boolean
-  otherVenues: number
 }
 
 /** The operation types, in the order the panel's tabs offer them. */
@@ -233,7 +210,7 @@ function InstrumentSearch({
                 </span>
                 <span className="flex shrink-0 flex-col items-end gap-0.5">
                   <span className="tabular text-[11.5px] text-muted-foreground">
-                    {hit.price ? amount(format, hit.price, hit.currency) : (hit.currency ?? '')}
+                    {hit.price ? amount(format, hit.price.amount, hit.price.currency) : (hit.currency ?? '')}
                   </span>
                   <span className="text-[11px] text-faint">
                     {hit.venue ?? hit.typeLabel ?? t('securityType')}
@@ -287,7 +264,7 @@ function InstrumentSearch({
                         </span>
                         <span className="tabular shrink-0 text-[11.5px] text-muted-foreground">
                           {venue.price
-                            ? amount(format, venue.price, venue.currency)
+                            ? amount(format, venue.price.amount, venue.price.currency)
                             : (venue.currency ?? '?')}
                         </span>
                       </CommandItem>
@@ -381,7 +358,7 @@ function Picked({ hit, onChange }: { hit: InstrumentHit; onChange: () => void })
             hit.issuer,
             hit.payout ? t(`payout.${hit.payout}`) : null,
             hit.venue,
-            hit.price ? amount(format, hit.price, hit.currency) : null,
+            hit.price ? amount(format, hit.price.amount, hit.price.currency) : null,
           ]
             .filter(Boolean)
             .join(' · ')}

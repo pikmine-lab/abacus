@@ -3,6 +3,8 @@ import { setLanguage } from './gestures/preferences.language.ts'
 import { setRankingView } from './gestures/preferences.ranking-view.ts'
 import { setReading } from './gestures/preferences.reading.ts'
 import { setTimeZone } from './gestures/preferences.time-zone.ts'
+import { instrumentVenues } from './queries/instrument.venues.ts'
+import { searchInstruments } from './queries/instruments.search.ts'
 import { preferences } from './queries/preferences.ts'
 
 /**
@@ -21,7 +23,25 @@ export {
 } from '@abacus/platform'
 export { contextFor } from './context.ts'
 export { type Access, type Context, defineEntry, type Entry, type Scope } from './entry.ts'
-export { preferences, setLanguage, setRankingView, setReading, setTimeZone }
+export type { InstrumentVenue } from './queries/instrument.venues.ts'
+export type { InstrumentHit } from './queries/instruments.search.ts'
+export {
+  instrumentVenues,
+  preferences,
+  searchInstruments,
+  setLanguage,
+  setRankingView,
+  setReading,
+  setTimeZone,
+}
 
 /** Every entry, for the checks that go through all of them: one missing here escapes them. */
-export const entries: readonly Entry[] = [preferences, setReading, setRankingView, setLanguage, setTimeZone]
+export const entries: readonly Entry[] = [
+  preferences,
+  setReading,
+  setRankingView,
+  setLanguage,
+  setTimeZone,
+  searchInstruments,
+  instrumentVenues,
+]

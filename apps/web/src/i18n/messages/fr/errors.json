@@ -78,6 +78,7 @@
   "bad_month": "Ce mois est invalide.",
   "needless_eur_amount": "Le montant est déjà en euros : la contre-valeur ne s’applique pas.",
   "no_exchange_rate": "Aucun cours connu pour cette devise à cette date. Vérifie le code, ou saisis les euros débités.",
+  "rate_not_read": "Ces données viennent de changer et rien n’a été enregistré. Relis-les avant de recommencer.",
   "bad_currency": "Une devise est un code ISO à trois lettres, autre que EUR.",
   "financing_keeps_currency": "L’échéancier d’un financement est écrit dans sa devise : clos-le et déclare le nouveau plan.",
   "not_an_investment_account": "Seul un compte d’investissement porte des opérations. Alimenter ce compte est un virement.",

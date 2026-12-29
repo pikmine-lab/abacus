@@ -1,90 +1,133 @@
-import type { Executor } from '../db/client.ts'
-import {
-  closeOnOrBefore,
-  hasPriceHistory,
-  insertPriceHistory,
-  listCloses,
-  upsertInstrument,
-} from '../db/datasources/investments.ts'
+import { type HistoryFetcher, latestRate, type Rate, rateOn } from '@abacus/market'
+import { inTransaction, Refusal } from '@abacus/platform'
+import { db, type Executor } from '../db/client.ts'
 import { DomainError } from '../domain/errors.ts'
 import { today } from '../domain/period.ts'
-import { fetchHistory, type HistoricalPrice, type HistoryFetcher } from '../prices/sources.ts'
 
-/**
- * FX pairs quote Monday to Friday, so a close up to three days old still is
- * "the rate of that day" (a Sunday reads Friday's close) without asking the
- * source again.
- */
-const WEEKEND_GAP_DAYS = 3
+export { toEur } from '@abacus/market'
 
-/**
- * Past that, the stored history simply does not cover the asked day. One
- * refetch is attempted; a close still further away than this is not that
- * day's rate, and writing a movement with it would be a silent lie.
- */
-const MAX_GAP_DAYS = 7
-
-function daysBetween(from: string, to: string): number {
-  return Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000)
+/** A rate a gesture will convert at: a foreign currency, on a day. */
+export interface RateNeed {
+  currency: string
+  on: string
 }
 
 /**
- * The EUR rate of one foreign currency on one day, from the same machinery
- * that prices securities: a pair is one more quoted thing nobody owns
- * ('yahoo', 'USDEUR=X'), backfilled with a year of daily closes on first use
- * and looked up locally after that. The rate of a non-trading day is the last
- * close before it.
- *
- * Unlike a portfolio read, this feeds a declaration: a movement written with a
- * rate from another month would be a silent lie, so no rate is an error here,
- * with the way out (declare the euro amount directly) in the message.
+ * The rates a gesture read before its transaction, asked for where it converts.
+ * A rate that could not be read is refused there and not before, so what the
+ * gesture checks first still answers first.
  */
-/** The shared instrument behind one pair: one more quoted thing nobody owns. */
-async function pairInstrument(tx: Executor, currency: string) {
-  const code = currency.toUpperCase()
-  if (!/^[A-Z]{3}$/.test(code) || code === 'EUR')
-    throw new DomainError(
-      'bad_currency',
-      `"${currency}" is not a foreign currency code (three letters, not EUR)`,
+export type Rates = (currency: string, on: string) => Rate
+
+/**
+ * A transaction asked for a rate nobody read before it opened: what the gesture
+ * works on changed in between. It says nothing about the rate itself, which may
+ * well exist, so it is not `no_exchange_rate`. writeAtRates reads that rate and
+ * starts the gesture again; whoever opened a transaction of their own gets it.
+ */
+class RateNotRead extends DomainError {
+  readonly need: RateNeed
+
+  constructor(need: RateNeed) {
+    super(
+      'rate_not_read',
+      `The ${need.currency}/EUR rate of ${need.on} was not read before writing: read the data again, it just changed`,
     )
-  return await upsertInstrument(tx, {
-    kind: 'currency',
-    priceSource: 'yahoo',
-    priceSourceRef: `${code}EUR=X`,
-    name: `${code}/EUR`,
-    symbol: code,
-    currency: 'EUR',
-  })
-}
-
-export async function eurRateOn(
-  tx: Executor,
-  currency: string,
-  on: string,
-  history: HistoryFetcher = fetchHistory,
-): Promise<string> {
-  const code = currency.toUpperCase()
-  const instrument = await pairInstrument(tx, code)
-  let close = await closeOnOrBefore(tx, instrument.id, on)
-  if (!close || daysBetween(close.quotedOn, on) > WEEKEND_GAP_DAYS) {
-    try {
-      await insertPriceHistory(tx, instrument.id, await history('yahoo', instrument.priceSourceRef))
-    } catch {
-      // The stored history gets its say below; only a gap too wide fails.
-    }
-    close = await closeOnOrBefore(tx, instrument.id, on)
+    this.need = need
   }
-  if (!close || daysBetween(close.quotedOn, on) > MAX_GAP_DAYS)
-    throw new DomainError(
-      'no_exchange_rate',
-      `No ${code}/EUR rate is known for ${on}: check the currency code, or give the euro amount directly`,
-    )
-  return close.price
 }
 
-/** Euros of a foreign amount at a given rate, rounded to the cent like any movement. */
-export function toEur(amount: number, rate: string): number {
-  return Math.round(amount * Number(rate) * 100) / 100
+/** For a gesture that only writes euros; and the answer to any rate nobody read. */
+export const NO_RATES: Rates = (currency, on) => {
+  throw new RateNotRead({ currency, on })
+}
+
+/** What was read so far, a refusal being kept for whoever asks for that rate. */
+type Known = Map<string, Rate | DomainError>
+
+const keyOf = (currency: string, on: string) => `${currency.toUpperCase()} ${on}`
+
+/** Has no close to give, which leaves the stored ones to answer. */
+const NO_SOURCE: HistoryFetcher = async () => []
+
+/**
+ * Reads what a gesture will convert at, before it opens its transaction: a
+ * source can take seconds to answer, and a transaction waiting for it would
+ * keep its locks and its connection all that time. The closes read stay stored
+ * whatever becomes of the gesture: they are public data.
+ *
+ * It never refuses: a refusal is kept for whoever asks for that rate. It is
+ * kept as the old services expect it, because a batch declaration catches a
+ * DomainError line by line, and any other error would stop it halfway, its
+ * first lines already recorded.
+ *
+ * One need at a time: two needs of one pair would otherwise both ask the
+ * source for the same closes. Once a rate is refused, the source is not asked
+ * again: the gesture will be refused, and a source that is down would make the
+ * person wait for each of the others. Those are read from what is stored, and
+ * the ones it does not hold stay unread: nobody asked whether they exist.
+ */
+export async function readRates(
+  needs: readonly RateNeed[],
+  history?: HistoryFetcher,
+  known: Known = new Map(),
+): Promise<Rates> {
+  let source = history
+  for (const { currency, on } of needs) {
+    const key = keyOf(currency, on)
+    if (known.has(key)) continue
+    try {
+      known.set(key, await rateOn(db(), currency, on, source))
+    } catch (e) {
+      if (!(e instanceof Refusal)) throw e
+      if (source === NO_SOURCE && e.code === 'no_exchange_rate') continue
+      known.set(key, new DomainError(e.code, e.message))
+      source = NO_SOURCE
+    }
+  }
+  return (currency, on) => {
+    const rate = known.get(keyOf(currency, on))
+    if (rate instanceof DomainError) throw rate
+    return rate ?? NO_RATES(currency, on)
+  }
+}
+
+/**
+ * How many times a gesture may start again. Of several confirmations of one
+ * commitment sent at once, the last one starts again once per confirmation
+ * before it: this leaves room for a year of late months, and more. Its rates
+ * being stored by then, starting again costs a few queries.
+ */
+const REPLAYS = 20
+
+/**
+ * Runs a gesture that converts, in one transaction, at rates read before it.
+ *
+ * `needs` says what the gesture will convert at, read without a lock. When what
+ * it read changed before the transaction, the transaction asks for a rate
+ * nobody read: it is cancelled whole, the rate is read, and the gesture starts
+ * again in a new transaction, from the data as it is now. Only that starts it
+ * again: a refusal, the one of a currency nobody quotes included, is final.
+ *
+ * `write` may therefore run several times: everything it does goes through its
+ * transaction, and it leaves what it was given as it is.
+ */
+export async function writeAtRates<T>(
+  needs: (sql: Executor) => readonly RateNeed[] | Promise<readonly RateNeed[]>,
+  history: HistoryFetcher | undefined,
+  write: (tx: Executor, rates: Rates) => Promise<T>,
+): Promise<T> {
+  const known: Known = new Map()
+  let missing: RateNeed[] = []
+  for (let replays = 0; ; replays++) {
+    const rates = await readRates([...missing, ...(await needs(db()))], history, known)
+    try {
+      return await inTransaction((tx) => write(tx, rates))
+    } catch (e) {
+      if (!(e instanceof RateNotRead) || replays === REPLAYS) throw e
+      missing = [e.need]
+    }
+  }
 }
 
 /**
@@ -94,53 +137,16 @@ export function toEur(amount: number, rate: string): number {
  * beats a broken page: this falls back to whatever close is stored, and only
  * answers null when nothing was ever fetched for the pair.
  */
-/**
- * Every stored close of one pair, backfilled on first use: what a whole price
- * history converts against, one lookup instead of one query per day.
- */
-export async function eurRatesFor(
-  tx: Executor,
-  currency: string,
-  history: HistoryFetcher = fetchHistory,
-): Promise<HistoricalPrice[]> {
-  const instrument = await pairInstrument(tx, currency)
-  if (!(await hasPriceHistory(tx, instrument.id)))
-    await insertPriceHistory(tx, instrument.id, await history('yahoo', instrument.priceSourceRef))
-  return await listCloses(tx, instrument.id)
-}
-
-/**
- * A foreign price series converted close by close: each day at its own rate
- * (the last pair close at or before it, weekend bound included), because a
- * year of USD closes at today's rate would draw the dollar's curve, not the
- * holding's. A day without a rate is skipped: a missing point beats a wrong
- * one.
- */
-export function toEurSeries(closes: HistoricalPrice[], rates: HistoricalPrice[]): HistoricalPrice[] {
-  const byDay = [...rates].sort((a, b) => (a.quotedOn < b.quotedOn ? -1 : 1))
-  const series: HistoricalPrice[] = []
-  let at = -1
-  for (const close of [...closes].sort((a, b) => (a.quotedOn < b.quotedOn ? -1 : 1))) {
-    while (at + 1 < byDay.length && byDay[at + 1]!.quotedOn <= close.quotedOn) at++
-    if (at < 0) continue
-    const rate = byDay[at]!
-    if (daysBetween(rate.quotedOn, close.quotedOn) > WEEKEND_GAP_DAYS) continue
-    series.push({ quotedOn: close.quotedOn, price: String(Number(close.price) * Number(rate.price)) })
-  }
-  return series
-}
-
 export async function eurRateLatest(
   tx: Executor,
   currency: string,
-  history: HistoryFetcher = fetchHistory,
-): Promise<string | null> {
+  history?: HistoryFetcher,
+): Promise<Rate | null> {
   const now = today()
   try {
-    return await eurRateOn(tx, currency, now, history)
+    return await rateOn(tx, currency, now, history)
   } catch (e) {
-    if (!(e instanceof DomainError)) throw e
-    const instrument = await pairInstrument(tx, currency)
-    return (await closeOnOrBefore(tx, instrument.id, now))?.price ?? null
+    if (!(e instanceof Refusal)) throw e
+    return await latestRate(tx, currency, now)
   }
 }

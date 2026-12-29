@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
+import type { HistoricalPrice } from '@abacus/market'
 import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
-import type { HistoricalPrice } from '../src/prices/sources.ts'
 import { createAccount, listAccounts } from '../src/services/accounts.ts'
 import { createActor } from '../src/services/actors.ts'
+import { createCard } from '../src/services/cards.ts'
 import { correctMovement, declareMovement } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 
@@ -259,4 +260,64 @@ test('declares an income in a foreign currency too', async () => {
   assert.equal(income.kind, 'income')
   assert.equal(income.amount, '850.00')
   assert.equal(income.originalCurrency, 'USD')
+})
+
+/**
+ * A purchase of 10 March in dollars, debited at the end of its month, its euros
+ * given by the bank: no rate was read for it.
+ */
+async function deferredPurchase() {
+  const { user, checking, shop } = await seedLedger()
+  const card = await createCard(user, {
+    name: 'Gold',
+    accountId: checking.id,
+    expiryMonth: '2029-09',
+    debitMode: 'deferred',
+    statementDay: 25,
+    statementShift: 'none',
+    debitDay: 31,
+    debitShift: 'previous',
+  })
+  const purchase = {
+    happenedOn: '2026-03-10',
+    amount: 100,
+    currency: 'USD',
+    sourceAccountId: checking.id,
+    targetActorId: shop.id,
+  }
+  const paid = await declareMovement(user, { ...purchase, eurAmount: 91, cardId: card.id })
+  assert.equal(paid.happenedOn, '2026-03-31')
+  /** Stores the rate of one day, so that reading any other one asks the source. */
+  const storeRateOf = async (day: string) => {
+    const { history } = stubHistory([{ quotedOn: day, price: '0.9' }])
+    await declareMovement(user, { ...purchase, happenedOn: day }, history)
+  }
+  return { user, paid, storeRateOf }
+}
+
+test('the foreign amount of a deferred purchase is corrected at the rate of the day it was bought', async () => {
+  const { user, paid, storeRateOf } = await deferredPurchase()
+  await storeRateOf('2026-03-10')
+  const { history, calls } = stubHistory([])
+
+  const corrected = await correctMovement(user, paid.id, { amount: 80, currency: 'USD' }, history)
+  assert.equal(corrected.amount, '72.00')
+  assert.equal(corrected.happenedOn, '2026-03-31')
+  assert.deepEqual(calls, [])
+})
+
+test('a foreign amount corrected with its day converts at the rate of the new day', async () => {
+  const { user, paid, storeRateOf } = await deferredPurchase()
+  await storeRateOf('2026-05-12')
+  const { history, calls } = stubHistory([])
+
+  const corrected = await correctMovement(
+    user,
+    paid.id,
+    { amount: 80, currency: 'USD', happenedOn: '2026-05-12' },
+    history,
+  )
+  assert.equal(corrected.amount, '72.00')
+  assert.equal(corrected.purchasedOn, '2026-05-12')
+  assert.deepEqual(calls, [])
 })

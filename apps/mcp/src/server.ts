@@ -44,7 +44,7 @@ export function buildServer(context: Context): McpServer {
   registerCommitmentTools(server, userId)
   registerCatalogTools(server, userId)
   registerCardTools(server, context)
-  registerInvestmentTools(server, userId)
+  registerInvestmentTools(server, context)
   registerInvoiceTools(server, userId)
   registerLevyTools(server, context)
   registerPreferenceTools(server, context)
