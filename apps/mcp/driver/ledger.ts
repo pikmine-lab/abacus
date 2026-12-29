@@ -99,6 +99,21 @@ export function ledgerSteps(ctx: McpContext): Partial<Steps> {
       })
       return eur((rows[0]?.net ?? 0).toFixed(2))
     },
+    async readMovements({ category, activity, sort, ...stated }) {
+      const { movements } = await call<{
+        movements: { date: string; counterparty: string; amount: number }[]
+      }>('list_movements', {
+        ...stated,
+        ...(category === undefined ? {} : { category: category ?? 'none' }),
+        ...(activity === undefined ? {} : { activity: activity ?? 'none' }),
+        ...(sort ? { sortBy: sort } : {}),
+      })
+      return movements.map((m) => ({
+        on: m.date,
+        counterparty: m.counterparty,
+        amount: eur(m.amount.toFixed(2)),
+      }))
+    },
     async readMovementLinks(movement) {
       const { activity, commitment, invoice, origin } = await movementOf(ctx, movement)
       if (invoice && !invoice.reference)
