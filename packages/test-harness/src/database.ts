@@ -12,9 +12,10 @@
 // the dev database of a branch whose name starts with "test" (abacus_test_foo)
 // has a test database's name, and would be accepted.
 //
-// Usage, for the worktree hooks:
-//   node packages/test-harness/src/database.ts env    write .env.test for the current branch
-//   node packages/test-harness/src/database.ts drop   drop the base and its package databases
+// A database created from a worktree carries that worktree's git directory as a
+// comment: `nr setup` drops it once the worktree is gone (scripts/setup.sh).
+//
+// Usage: node packages/test-harness/src/database.ts env    write .env.test for the current branch
 
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -89,6 +90,9 @@ export async function prepareTestDatabase(url: string): Promise<void> {
     await sql.unsafe(`create database "${name}"`).catch((error: { code?: string }) => {
       if (error.code !== '42P04') throw error
     })
+    const gitDir = git('rev-parse', '--absolute-git-dir')
+    if (gitDir !== git('rev-parse', '--path-format=absolute', '--git-common-dir'))
+      await sql.unsafe(`comment on database "${name}" is 'worktree ${gitDir.replaceAll("'", "''")}'`)
   })
   const sql = postgres(url, { onnotice: () => {} })
   try {
@@ -138,25 +142,22 @@ export async function dropTestDatabases(base: string): Promise<void> {
   })
 }
 
+function git(...args: string[]): string {
+  return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+}
+
 function branchBase(): string {
-  const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
-    cwd: root,
-    encoding: 'utf8',
-  }).trim()
+  const branch = git('rev-parse', '--abbrev-ref', 'HEAD')
   return `postgresql://abacus:abacus@127.0.0.1:5544/abacus_test_${sanitize(branch)}`
 }
 
 const envFile = new URL('.env.test', root)
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const command = process.argv[2]
-  if (command === 'env') {
+  if (process.argv[2] === 'env') {
     writeFileSync(envFile, `TEST_DATABASE_URL=${branchBase()}\n`)
-  } else if (command === 'drop') {
-    const line = readFileSync(envFile, 'utf8').match(/^TEST_DATABASE_URL=(.+)$/m)
-    await dropTestDatabases(line ? line[1] : branchBase())
   } else {
-    console.error('usage: database.ts env | drop')
+    console.error('usage: database.ts env')
     process.exitCode = 2
   }
 }

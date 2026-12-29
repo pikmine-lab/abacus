@@ -23,6 +23,6 @@ se branche pas.
 Le serveur de production (`abacus-mcp.payangar.dev`) porte des données réelles : un
 changement se vérifie contre le serveur local et le compte de démo, jamais contre lui.
 
-Un worktree lance son serveur sur son `MCP_URL` à sa création (`.config/wt.toml`). Une
-session Claude Code ouverte dans le worktree le voit sous le nom `abacus` (`.mcp.json`),
+`nr dev` lance le serveur du dossier courant sur son `MCP_URL`. Une session Claude Code ouverte
+dans ce dossier le voit sous le nom `abacus` (`.mcp.json`),
 qui masque le serveur de production de même nom.
