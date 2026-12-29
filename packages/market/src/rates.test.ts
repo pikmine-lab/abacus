@@ -104,6 +104,8 @@ test('a code nobody quotes leaves nothing behind', async () => {
 test('what is not a day has no rate', async () => {
   const { history } = pairHistory([{ quotedOn: '2026-01-02', price: '0.9' }])
   await assert.rejects(rateOn(db(), 'USD', '2026-02-30', history), refused('invalid_input'))
+  // Well written, it is the calendar it is missing from.
+  await assert.rejects(rateOn(db(), 'USD', '2026-02-30', history), /2026-02-30.* calendar/)
 })
 
 test('the latest rate is the last stored close, however old, and never asks a source', async () => {
