@@ -10,7 +10,7 @@ const script = fileURLToPath(new URL('./tsconfig.mjs', import.meta.url))
 const base = fileURLToPath(new URL('../../tsconfig.base.json', import.meta.url))
 
 /** Runs the check on a repository holding the real base configuration and these projects. */
-function check(projects, { loose = [], withBase = true } = {}) {
+function check(projects, { loose = [], without = [], withBase = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'tsconfig-'))
   const write = (path, content) => {
     mkdirSync(dirname(join(root, path)), { recursive: true })
@@ -19,7 +19,7 @@ function check(projects, { loose = [], withBase = true } = {}) {
   execFileSync('git', ['init', '--quiet'], { cwd: root })
   if (withBase) cpSync(base, join(root, 'tsconfig.base.json'))
   write('index.ts', 'export {}')
-  write('architecture/legacy.json', { looseTsconfigs: loose })
+  write('architecture/legacy.json', { looseTsconfigs: loose, withoutTsconfig: without })
   for (const [path, content] of Object.entries(projects)) {
     write(path, content)
     write(join(dirname(path), 'src/index.ts'), 'export {}')
@@ -111,6 +111,24 @@ test('a project listed as loose may turn off the four recent options, not `stric
   ])
   assert.deepEqual(check({ [LEDGER]: { compilerOptions: { strict: true } } }, { loose: [LEDGER] }).errors, [
     `tsconfig_weakened: ${LEDGER}: it does not extend tsconfig.base.json`,
+  ])
+})
+
+test('a package or an application without a tsconfig of its own is refused, unless it is listed', () => {
+  const projects = {
+    [LEDGER]: extending(),
+    'packages/ledger/package.json': {},
+    'packages/former/package.json': {},
+    'apps/phone/package.json': {},
+  }
+  const { status, errors } = check(projects)
+  assert.equal(status, 1)
+  assert.deepEqual(errors, [
+    'tsconfig_weakened: apps/phone: it has no tsconfig.json of its own',
+    'tsconfig_weakened: packages/former: it has no tsconfig.json of its own',
+  ])
+  assert.deepEqual(check(projects, { without: ['packages/former'] }).errors, [
+    'tsconfig_weakened: apps/phone: it has no tsconfig.json of its own',
   ])
 })
 

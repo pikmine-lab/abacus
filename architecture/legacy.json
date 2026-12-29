@@ -105,5 +105,6 @@
     "instruments.search",
     "instrument.venues"
   ],
-  "looseTsconfigs": ["tsconfig.json", "apps/web/tsconfig.json", "packages/use-cases/tsconfig.json"]
+  "looseTsconfigs": ["tsconfig.json", "apps/web/tsconfig.json", "packages/use-cases/tsconfig.json"],
+  "withoutTsconfig": ["apps/mcp", "packages/core", "packages/data-seed"]
 }

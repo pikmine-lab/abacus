@@ -2,9 +2,10 @@
 // that does is listed under `tables` in architecture/legacy.json, by the pull
 // request that moves the table, and from then on the list only shrinks.
 //
-// `entries` and `looseTsconfigs` only shrink too, from the first pull request
-// whose base holds the file. `columns` is not compared: each step adds the
-// columns of the module it migrates, written twice until their last reader goes.
+// `entries`, `looseTsconfigs` and `withoutTsconfig` only shrink too, from the
+// first pull request whose base holds the file. `columns` is not compared: each
+// step adds the columns of the module it migrates, written twice until their
+// last reader goes.
 //
 // A table belongs to a module once a migration moves it to the module's schema,
 // or creates it there.
@@ -57,11 +58,13 @@ const REMEDIES = {
     'packages/core takes no new gesture or query. Remove the line, write the entry in packages/application with defineEntry, and what it does in the module that owns it.',
   looseTsconfigs:
     'no TypeScript project turns a strict option off any more. Remove the line, extend tsconfig.base.json without redefining its options, and fix the errors where they appear.',
+  withoutTsconfig:
+    'every package and every application has a tsconfig.json of its own. Remove the line, and write one that extends tsconfig.base.json.',
 }
 
 /**
  * The lines added since `base`: to `tables` for a module that `base` had
- * already migrated, to `entries` and `looseTsconfigs` whatever they are.
+ * already migrated, to the lists of REMEDIES whatever they are.
  */
 function growth(root, base, legacy, migrations) {
   let before

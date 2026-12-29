@@ -82,8 +82,8 @@ test('a line added for a module the base has already migrated is refused, for a 
   ])
 })
 
-test('an entry left to packages/core, or a loose tsconfig, added since the base is refused, naming it', () => {
-  for (const list of ['entries', 'looseTsconfigs']) {
+test('an entry left to packages/core, a loose tsconfig or a missing one, added since the base is refused, naming it', () => {
+  for (const list of ['entries', 'looseTsconfigs', 'withoutTsconfig']) {
     const before = { 'architecture/legacy.json': { ...LEGACY, [list]: ['known', 'gone'] } }
     const after = (lines) => ({ 'architecture/legacy.json': { ...LEGACY, [list]: lines } })
     assert.deepEqual(found({ before, after: after(['known']) }), [], list)

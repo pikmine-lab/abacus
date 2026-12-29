@@ -29,6 +29,7 @@ export const LEGACY = {
   columns: [],
   entries: [],
   looseTsconfigs: [],
+  withoutTsconfig: [],
 }
 
 const CLEAN = {

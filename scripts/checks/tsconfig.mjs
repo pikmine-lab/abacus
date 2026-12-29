@@ -6,6 +6,10 @@
 // hold the code written before the four recent options, and may turn those off:
 // nothing else.
 //
+// Every package and every application has a project of its own, but those of
+// `withoutTsconfig`: without one, only the root project compiles it, and that
+// one is loose.
+//
 // Refused: tsconfig_weakened.
 //
 // Usage: node scripts/checks/tsconfig.mjs   (checks the files git tracks)
@@ -67,22 +71,29 @@ function weaknesses(file, loose) {
   ]
 }
 
-const { looseTsconfigs } = JSON.parse(readFileSync('architecture/legacy.json', 'utf8'))
-const files = execFileSync(
-  'git',
-  ['ls-files', '--cached', '--others', '--exclude-standard', '--', 'tsconfig*.json', '**/tsconfig*.json'],
-  { encoding: 'utf8' },
-)
-  .split('\n')
-  .filter(Boolean)
+const tracked = (...patterns) =>
+  execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '--', ...patterns], {
+    encoding: 'utf8',
+  })
+    .split('\n')
+    .filter(Boolean)
+
+const { looseTsconfigs, withoutTsconfig } = JSON.parse(readFileSync('architecture/legacy.json', 'utf8'))
+const files = tracked('tsconfig*.json', '**/tsconfig*.json')
+const uncovered = tracked(':(glob)packages/*/package.json', ':(glob)apps/*/package.json')
+  .map((manifest) => posix.dirname(manifest))
+  .filter((folder) => !files.includes(`${folder}/tsconfig.json`) && !withoutTsconfig.includes(folder))
 
 if (!files.includes(BASE) || files.length < 2) {
   console.error(`tsconfig: ${BASE} or the projects that extend it are missing: nothing was checked.`)
   process.exitCode = 2
 } else {
-  const errors = files.flatMap((file) =>
-    weaknesses(file, looseTsconfigs.includes(file)).map((weakness) => `${file}: ${weakness}`),
-  )
+  const errors = [
+    ...uncovered.map((folder) => `${folder}: it has no tsconfig.json of its own`),
+    ...files.flatMap((file) =>
+      weaknesses(file, looseTsconfigs.includes(file)).map((weakness) => `${file}: ${weakness}`),
+    ),
+  ]
   for (const error of errors) console.error(`tsconfig_weakened: ${error}`)
   if (errors.length) {
     console.error(`A project extends ${BASE} and leaves its strict options on: correct the code instead.`)
