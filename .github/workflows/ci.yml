@@ -145,6 +145,11 @@ jobs:
           fi
       - if: github.event_name == 'pull_request' && steps.scope.outputs.run == 'affected'
         run: pnpm pipeline --base "origin/${{ github.base_ref }}"
+      # Reads the coverage reports the package tests just left, or that the
+      # cache brought back. Only on a pull request: elsewhere there is no
+      # change to measure.
+      - if: github.event_name == 'pull_request' && steps.scope.outputs.run == 'affected'
+        run: node scripts/checks/changed-lines-coverage.mjs --base "origin/${{ github.base_ref }}"
       - if: github.event_name != 'pull_request'
         run: pnpm pipeline --full --no-cache
       # `pnpm typecheck` already covers the web app, the route types Next
