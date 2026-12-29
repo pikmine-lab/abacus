@@ -1,7 +1,7 @@
 'use server'
 
-import { auth } from '@abacus/core/auth'
-import { revokeAuthorization } from '@abacus/core/authorizations'
+import { auth } from '@abacus/auth'
+import { revokeAuthorization } from '@abacus/auth/authorizations'
 import type {
   AccountBehavior,
   ActivityKind,

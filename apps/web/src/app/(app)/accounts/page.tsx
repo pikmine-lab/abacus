@@ -1,4 +1,4 @@
-import { auth } from '@abacus/core/auth'
+import { auth } from '@abacus/auth'
 import type { AccountBehavior } from '@abacus/core/domain'
 import { isValidOn } from '@abacus/core/domain/card'
 import { addPeriod, endOfMonth, today } from '@abacus/core/domain/period'

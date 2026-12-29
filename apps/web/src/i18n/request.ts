@@ -1,4 +1,4 @@
-import { auth } from '@abacus/core/auth'
+import { auth } from '@abacus/auth'
 import { languagePreference } from '@abacus/core/services/preferences'
 import { headers } from 'next/headers'
 import { getRequestConfig } from 'next-intl/server'

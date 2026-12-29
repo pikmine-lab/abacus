@@ -1,4 +1,4 @@
-import { auth } from '@abacus/core/auth'
+import { auth } from '@abacus/auth'
 import { headers } from 'next/headers'
 import { movementDetail } from '@/lib/movement-detail'
 import { idParam } from '@/lib/utils'

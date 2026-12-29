@@ -1,4 +1,4 @@
-import { auth } from '@abacus/core/auth'
+import { auth } from '@abacus/auth'
 import { db } from '@abacus/core/db'
 
 /**

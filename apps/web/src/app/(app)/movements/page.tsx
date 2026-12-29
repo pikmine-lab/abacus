@@ -1,4 +1,4 @@
-import { auth } from '@abacus/core/auth'
+import { auth } from '@abacus/auth'
 import type { MovementKind } from '@abacus/core/domain'
 import { ADVANCE_FILTERS, shareState } from '@abacus/core/domain/advance'
 import { today } from '@abacus/core/domain/period'

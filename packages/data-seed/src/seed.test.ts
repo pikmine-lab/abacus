@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import { auth } from '@abacus/core/auth'
+import { auth } from '@abacus/auth'
 import { db } from '@abacus/core/db'
 import { setupDb, teardownDb, truncateAll } from '../../core/test/helpers.ts'
 import { seedDemo } from './seed.ts'

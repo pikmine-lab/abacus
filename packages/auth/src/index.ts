@@ -1,2 +1,2 @@
 /** Accounts, sessions, and the OAuth server that signs the MCP clients in. */
-export {}
+export { auth } from './auth.ts'

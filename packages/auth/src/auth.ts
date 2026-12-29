@@ -16,6 +16,23 @@ import { PREREGISTERED_CLIENTS, preregisteredClientDiscovery } from './oauth-cli
 const mcpResource = process.env.MCP_URL
 if (!mcpResource) throw new Error('MCP_URL is not set: every MCP access token is bound to it.')
 
+type McpPlugin = ReturnType<typeof mcp>
+
+/**
+ * The plugin `mcp()` returns, minus one endpoint in its type only: Better Auth
+ * types the OpenAPI description of `oauth2Authorize` in a way its own plugin
+ * type refuses under `exactOptionalPropertyTypes`. The endpoint is served as
+ * usual; it is only missing from `auth.api`, where nothing calls it, since a
+ * client reaches it by its URL.
+ */
+type OAuthServerPlugin = Omit<McpPlugin, 'endpoints'> & {
+  endpoints: Omit<McpPlugin['endpoints'], 'oauth2Authorize'>
+}
+
+function oauthServer(options: Parameters<typeof mcp>[0]): OAuthServerPlugin {
+  return mcp(options)
+}
+
 /**
  * Better Auth owns authentication end to end: users and sessions for the web
  * app, and the OAuth authorization server the MCP server trusts.
@@ -55,7 +72,7 @@ export const auth = betterAuth({
     // verifies access tokens without calling back here. Nothing reads a session
     // JWT, so get-session does not sign one (and read the keys) on every page.
     jwt({ disableSettingJwtHeader: true, schema: { jwks: { modelName: 'auth_jwks' } } }),
-    mcp({
+    oauthServer({
       resource: mcpResource,
       loginPage: '/login',
       consentPage: '/consent',

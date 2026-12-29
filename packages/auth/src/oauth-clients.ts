@@ -1,10 +1,4 @@
-import type {
-  ClientDiscovery,
-  OAuthClient,
-  OAuthOptions,
-  SchemaClient,
-  Scope,
-} from '@better-auth/oauth-provider'
+import type { ClientDiscovery, OAuthClient, OAuthOptions, Scope } from '@better-auth/oauth-provider'
 import { registerClientMetadataDocument } from '@better-auth/oauth-provider/internal'
 import { PREREGISTERED_CLIENT_IDS } from './oauth.ts'
 
@@ -94,7 +88,7 @@ export function preregisteredClientDiscovery(clients: readonly PreregisteredClie
         clientId,
         clientDiscoveryId: DISCOVERY_ID,
         metadata: { ...client.metadata, client_id: clientId },
-        existingClient: (existing ?? undefined) as SchemaClient<Scope[]> | undefined,
+        ...(existing && { existingClient: existing }),
       })
       synced.add(clientId)
       return result.client

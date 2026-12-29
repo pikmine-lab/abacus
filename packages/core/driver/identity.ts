@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
+import { authIssuer, PREREGISTERED_CLIENT_IDS } from '@abacus/auth/oauth'
 import { directsToSignIn, eur, type Steps } from '@abacus/use-case-language'
 import { DomainError } from '../src/domain/errors.ts'
-import { authIssuer, PREREGISTERED_CLIENT_IDS } from '../src/oauth.ts'
 import { createAccount, listAccounts } from '../src/services/accounts.ts'
 import { createActor, listActors } from '../src/services/actors.ts'
 import { createSubscription, editCommitment, listCommitments } from '../src/services/commitments.ts'
@@ -27,7 +27,7 @@ export function identitySteps({ user, mcpUrl, webUrl }: PreparationContext): Par
   return {
     async someoneElseDeclares({ account, amount, payee, on, subscription }) {
       // Loaded when used: the auth module needs the suite's addresses to load.
-      const { auth } = await import('../src/auth.ts')
+      const { auth } = await import('@abacus/auth')
       const { user: other } = await auth.api.signUpEmail({
         body: {
           name: 'Dominique',
@@ -78,7 +78,7 @@ export function identitySteps({ user, mcpUrl, webUrl }: PreparationContext): Par
       return refusedOr(() => editCommitment(user.id, commitmentId, { label }))
     },
     async readConnectedApps() {
-      const { listAuthorizations } = await import('../src/authorizations.ts')
+      const { listAuthorizations } = await import('@abacus/auth/authorizations')
       const authorizations = await listAuthorizations(user.id, new Headers({ cookie: user.cookie }))
       return authorizations.map(({ name, domain }) => ({ name, domain }))
     },

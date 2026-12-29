@@ -1,4 +1,4 @@
-import { auth } from '@abacus/core/auth'
+import { auth } from '@abacus/auth'
 import type { RevenueBasis } from '@abacus/core/domain'
 import { fiscalYearOf, periodsOf } from '@abacus/core/domain/levy-engine'
 import { endOfMonth, today } from '@abacus/core/domain/period'

@@ -1,5 +1,5 @@
-import { auth } from '@abacus/core/auth'
-import { clientDomain } from '@abacus/core/authorizations'
+import { auth } from '@abacus/auth'
+import { clientDomain } from '@abacus/auth/authorizations'
 import { TriangleAlertIcon } from 'lucide-react'
 import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'

@@ -1,4 +1,4 @@
-import { auth } from '@abacus/core/auth'
+import { auth } from '@abacus/auth'
 import { today } from '@abacus/core/domain/period'
 import { listActivities, listCategories } from '@abacus/core/services/catalog'
 import { listInputs, listLevies, listThresholds } from '@abacus/core/services/levies'

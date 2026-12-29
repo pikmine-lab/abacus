@@ -1,4 +1,4 @@
-import { auth } from '@abacus/core/auth'
+import { auth } from '@abacus/auth'
 import { listVenues } from '@abacus/core/prices/search'
 import { headers } from 'next/headers'
 

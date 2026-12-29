@@ -1,5 +1,5 @@
-import { auth } from '@abacus/core/auth'
-import { listAuthorizations } from '@abacus/core/authorizations'
+import { auth } from '@abacus/auth'
+import { listAuthorizations } from '@abacus/auth/authorizations'
 import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'

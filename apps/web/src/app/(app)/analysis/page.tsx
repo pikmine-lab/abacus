@@ -1,4 +1,4 @@
-import { auth } from '@abacus/core/auth'
+import { auth } from '@abacus/auth'
 import { today } from '@abacus/core/domain/period'
 import { rankingViewPreference } from '@abacus/core/services/preferences'
 import type { BreakdownMass, BreakdownRow, FlowKind } from '@abacus/core/services/reports'
