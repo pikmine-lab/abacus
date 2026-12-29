@@ -340,8 +340,14 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
       }
       const judgment = row.getByRole('combobox', { name: 'Jugement' })
       if ((await judgment.count()) > 0) {
-        const said = (await judgment.innerText()).trim() as keyof typeof JUDGMENTS
-        if (JUDGMENTS[said]) view.judgment = JUDGMENTS[said]
+        // The page arrives with an empty trigger when a judgment is posed: its
+        // name is written there once the control has mounted. Nothing posed, the
+        // trigger says so.
+        const written = judgment.filter({ hasText: /\S/ })
+        await written.waitFor()
+        const said = (await written.innerText()).trim()
+        if (said in JUDGMENTS) view.judgment = JUDGMENTS[said as keyof typeof JUDGMENTS]
+        else if (said !== 'à juger') throw new Error(`not a judgment on the row of "${label}": "${said}"`)
       }
       // The person's own words about the judgment, quoted on the row.
       const judgmentNote = text.match(/« (.+?) »/)?.[1]
