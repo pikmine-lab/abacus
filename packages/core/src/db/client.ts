@@ -23,6 +23,26 @@ export function compact<T extends object>(row: T): T {
   return Object.fromEntries(Object.entries(row).filter(([, v]) => v !== undefined)) as T
 }
 
+/**
+ * Where an unqualified table name is looked up. The schema of a module is
+ * listed before it exists, so that moving a table into it breaks neither the
+ * queries that name the table alone nor the image deployed before the move.
+ * `public` comes first: it is where a table created without a schema goes.
+ *
+ * Set on the connection rather than on the database: a dump restored elsewhere
+ * would lose a database setting.
+ */
+export const SCHEMAS: readonly string[] = [
+  'public',
+  'ledger',
+  'market',
+  'identity',
+  'commitments',
+  'recoveries',
+  'investments',
+  'business',
+]
+
 let pool: postgres.Sql | undefined
 
 /**
@@ -35,6 +55,7 @@ export function db(): postgres.Sql {
     const url = process.env.DATABASE_URL
     if (!url) throw new Error('DATABASE_URL is not set')
     pool = postgres(url, {
+      connection: { search_path: SCHEMAS.join(',') },
       transform: postgres.camel,
       types: {
         // Keep `date` columns as plain 'YYYY-MM-DD' strings: the domain
