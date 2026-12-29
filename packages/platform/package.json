@@ -2,8 +2,10 @@
   "name": "@abacus/platform",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./clock": "./src/clock.ts",
     "./migrate": "./src/migrate.ts"
   },
   "dependencies": {
