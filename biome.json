@@ -31,10 +31,7 @@
         "!**/test/**",
         "!**/*.test.*",
         "!**/packages/core/src/**",
-        "!**/apps/web/src/lib/presentation-clock.ts",
-        "!**/apps/web/src/components/forms.tsx",
-        "!**/apps/web/src/app/consent/page.tsx",
-        "!**/apps/mcp/src/tools/activity.ts"
+        "!**/apps/web/src/lib/presentation-clock.ts"
       ]
     }
   ],

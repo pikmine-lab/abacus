@@ -65,8 +65,11 @@ test('a date built from a value is not a reading of the clock', () => {
 test('every package and both interfaces are held to it, the platform included', () => {
   const reading = 'export const x = Date.now()'
   const paths = [
+    'apps/mcp/src/tools/activity.ts',
     'apps/mcp/src/tools/cards.ts',
+    'apps/web/src/app/consent/page.tsx',
     'apps/web/src/app/page.tsx',
+    'apps/web/src/components/forms.tsx',
     'packages/application/src/context.ts',
     'packages/platform/src/log.ts',
     'provision/src/provision.ts',
