@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 import { type Market, startMarket } from '@abacus/test-harness/market'
-import { issuerOf, parseGeckoSearch, parseYahooSearch, payoutOf } from './search.ts'
+import { issuerOf, parseGeckoSearch, parseYahooSearch, payoutOf, searchInstruments } from './search.ts'
 
 let market: Market
 before(async () => {
@@ -77,4 +79,71 @@ test('what tells two trackers of the same index apart is read off their names', 
   // policy turned Apple Inc. into a distributing fund.
   assert.equal(payoutOf('Apple Inc.'), null)
   assert.equal(payoutOf('Apple Hospitality REIT, Inc.'), null)
+})
+
+const FUND = 'Acme World UCITS ETF'
+const VENUES: Record<string, { currency: string; exchDisp: string }> = {
+  'WLD.L': { currency: 'USD', exchDisp: 'London' },
+  'WLD.DE': { currency: 'EUR', exchDisp: 'XETRA' },
+}
+
+/** Runs a search against a source that finds these venues of one fund, for the words typed then for its exact name. */
+async function searchAmong(found: { typed: string[]; named: string[] }) {
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+    const symbol = decodeURIComponent(url.pathname.split('/').at(-1)!)
+    const listed = url.searchParams.get('q') === FUND ? found.named : found.typed
+    const body =
+      symbol === 'search'
+        ? {
+            quotes: listed.map((venue) => ({
+              symbol: venue,
+              longname: FUND,
+              quoteType: 'ETF',
+              exchDisp: VENUES[venue]!.exchDisp,
+            })),
+          }
+        : {
+            chart: {
+              result: [
+                {
+                  meta: {
+                    regularMarketPrice: 100,
+                    regularMarketTime: 1_780_000_000,
+                    currency: VENUES[symbol]!.currency,
+                  },
+                },
+              ],
+            },
+          }
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify(body))
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = process.env.ABACUS_MARKET_YAHOO_URL
+  process.env.ABACUS_MARKET_YAHOO_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  try {
+    return (await searchInstruments('acme world')).map(({ reference, currency, venue, otherVenues }) => ({
+      reference,
+      currency,
+      venue,
+      otherVenues,
+    }))
+  } finally {
+    process.env.ABACUS_MARKET_YAHOO_URL = address
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  }
+}
+
+test('a fund quoted in several currencies is offered in euros, wherever that line was found', async () => {
+  const inEuros = [{ reference: 'WLD.DE', currency: 'EUR', venue: 'XETRA', otherVenues: 1 }]
+  // Among the first results, behind the line in dollars.
+  assert.deepEqual(await searchAmong({ typed: ['WLD.L', 'WLD.DE'], named: [] }), inEuros)
+  // Missing from them, and found by asking for the exact name.
+  assert.deepEqual(await searchAmong({ typed: ['WLD.L'], named: ['WLD.L', 'WLD.DE'] }), inEuros)
+  // Quoted in dollars only, it stays offered in dollars.
+  assert.deepEqual(await searchAmong({ typed: ['WLD.L'], named: ['WLD.L'] }), [
+    { reference: 'WLD.L', currency: 'USD', venue: 'London', otherVenues: 0 },
+  ])
 })

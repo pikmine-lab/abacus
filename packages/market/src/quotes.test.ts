@@ -175,6 +175,29 @@ test('a foreign price converts at the rate of its day, its history close by clos
   assert.deepEqual(asked.histories.sort(), ['ACME', 'USDEUR=X'])
 })
 
+test('a history that comes after the price converts in the currency learnt from it', async () => {
+  const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10)
+  const rates = {
+    'USDEUR=X': [
+      { quotedOn: day(60), price: '0.8' },
+      { quotedOn: day(0), price: '0.9' },
+    ],
+  }
+  const acme = await upsertInstrument(db(), ACME)
+  const priced = source({ currency: 'USD', price: '300', quotedAt: new Date() }, rates)
+  await refreshQuotes(db(), [acme.id], priced)
+  assert.deepEqual(await closesOf(acme), [[day(0), 270]])
+
+  // The price is still fresh, so nothing says the currency again.
+  const later = source({}, { ...rates, ACME: [{ quotedOn: day(60), price: '100' }] })
+  await refreshQuotes(db(), [acme.id], later)
+  assert.deepEqual(later.asked.quotes, [])
+  assert.deepEqual(await closesOf(acme), [
+    [day(60), 80],
+    [day(0), 270],
+  ])
+})
+
 test('a foreign price without a rate is not stored', async () => {
   const { quote, history } = source({ currency: 'USD' }, { ACME: [{ quotedOn: '2026-08-19', price: '200' }] })
   const acme = await upsertInstrument(db(), ACME)
