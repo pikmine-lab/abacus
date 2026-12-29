@@ -2,12 +2,19 @@
 #   docker build -f apps/web/Dockerfile .
 # Next.js standalone output: the runtime image carries only the traced server
 # bundle and static assets, no pnpm and no workspace.
-FROM node:24-slim AS build
+FROM node:26-slim AS build
 WORKDIR /app
-RUN corepack enable
+# Corepack, which the Node image does not carry, runs the pnpm version that
+# package.json names in packageManager.
+RUN npm install -g corepack@0.37.0 && corepack enable
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/application/package.json packages/application/
+COPY packages/auth/package.json packages/auth/
 COPY packages/core/package.json packages/core/
+COPY packages/identity/package.json packages/identity/
+COPY packages/kernel/package.json packages/kernel/
+COPY packages/platform/package.json packages/platform/
 COPY apps/web/package.json apps/web/
 COPY apps/mcp/package.json apps/mcp/
 RUN pnpm install --frozen-lockfile
@@ -26,7 +33,7 @@ RUN pnpm --filter @abacus/web build
 RUN cp -r node_modules/.pnpm/@swc+helpers@*/node_modules/@swc/helpers/esm \
       apps/web/.next/standalone/node_modules/.pnpm/@swc+helpers@*/node_modules/@swc/helpers/
 
-FROM node:24-slim
+FROM node:26-slim
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app/apps/web/.next/standalone ./

@@ -19,9 +19,9 @@ import {
   updateCategoryRow,
 } from '../db/datasources/catalog.ts'
 import { DomainError, rethrowUnique } from '../domain/errors.ts'
-import { today } from '../domain/period.ts'
 import { type SortChoice, type SortFields, sortBy } from '../domain/sort.ts'
 import type { Activity, ActivityKind, Category, DeductibleExpenses, RevenueBasis } from '../domain/types.ts'
+import { currentDayOf } from './day.ts'
 
 /**
  * What an activity is declared with. Everything but the name is optional and
@@ -206,7 +206,7 @@ export async function closeActivity(userId: string, id: string, closedOn?: strin
   const sql = db()
   return await sql.begin(async (tx) => {
     const activity = await requireActivity(tx, userId, id)
-    const day = closedOn ?? today()
+    const day = closedOn ?? (await currentDayOf(userId, tx))
     checkSpan(activity.startedOn, day)
     return (await updateActivityRow(tx, userId, id, { closedOn: day }))!
   })

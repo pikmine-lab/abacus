@@ -1,11 +1,11 @@
 'use client'
 
-import type { RankingView } from '@abacus/core/domain'
+import type { RankingView } from '@abacus/application/vocabulary'
 import { useTranslations } from 'next-intl'
 import { useOptimistic, useState, useTransition } from 'react'
-import { PreferenceRow } from '@/components/preference-row'
+import { PreferenceRefusal, PreferenceRow } from '@/components/preference-row'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { setRankingViewPreferenceAction } from '@/lib/actions'
+import { type Refused, setRankingViewPreferenceAction } from '@/lib/actions'
 
 /** Shares of an illustrative ranking, largest first, as the Analyse draws one. */
 const SHARES = [36, 22, 15, 10, 7]
@@ -48,7 +48,7 @@ function Miniature({ view }: { view: RankingView }) {
 export function RankingViewPreference({ value }: { value: RankingView }) {
   const t = useTranslations('common.preferences.rankingView')
   const [pending, startTransition] = useTransition()
-  const [failed, setFailed] = useState<string | null>(null)
+  const [failed, setFailed] = useState<Refused | null>(null)
   const [view, showView] = useOptimistic(value)
 
   return (
@@ -62,7 +62,7 @@ export function RankingViewPreference({ value }: { value: RankingView }) {
             onValueChange={(chosen) =>
               startTransition(async () => {
                 showView(chosen as RankingView)
-                setFailed(await setRankingViewPreferenceAction(chosen))
+                setFailed(await setRankingViewPreferenceAction(chosen as RankingView))
               })
             }
           >
@@ -74,7 +74,7 @@ export function RankingViewPreference({ value }: { value: RankingView }) {
               ))}
             </TabsList>
           </Tabs>
-          {failed && <span className="text-[11px] text-destructive">{failed}</span>}
+          <PreferenceRefusal refused={failed} />
         </div>
       }
     />

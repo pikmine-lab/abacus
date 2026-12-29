@@ -1,0 +1,27 @@
+import type { Entry } from './entry.ts'
+import { setLanguage } from './gestures/preferences.language.ts'
+import { setRankingView } from './gestures/preferences.ranking-view.ts'
+import { setReading } from './gestures/preferences.reading.ts'
+import { setTimeZone } from './gestures/preferences.time-zone.ts'
+import { preferences } from './queries/preferences.ts'
+
+/**
+ * What a person can do and read, one entry per gesture and per query: the only
+ * way in for the web app and the MCP server. The log comes with it, for what
+ * an interface does around an entry.
+ */
+export type { Preferences } from '@abacus/identity'
+export {
+  type CalendarDate,
+  logEvent,
+  REFUSAL_CODES,
+  Refusal,
+  type RefusalCode,
+  type TimeZone,
+} from '@abacus/platform'
+export { contextFor } from './context.ts'
+export { type Access, type Context, defineEntry, type Entry, type Scope } from './entry.ts'
+export { preferences, setLanguage, setRankingView, setReading, setTimeZone }
+
+/** Every entry, for the checks that go through all of them: one missing here escapes them. */
+export const entries: readonly Entry[] = [preferences, setReading, setRankingView, setLanguage, setTimeZone]

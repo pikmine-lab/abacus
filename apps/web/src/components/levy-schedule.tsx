@@ -283,7 +283,7 @@ function DueRow({
             />
             {dateOpen && (
               <div className="w-40">
-                <DateField name="date" defaultValue={today} />
+                <DateField name="date" today={today} defaultValue={today} />
               </div>
             )}
             <Button size="sm" type="submit" className="h-7" disabled={actor.trim() === ''}>

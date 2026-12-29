@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { authIssuer, MCP_SCOPE, PREREGISTERED_CLIENT_IDS } from '@abacus/core/oauth'
+import { authIssuer, MCP_SCOPE, PREREGISTERED_CLIENT_IDS } from '@abacus/auth/oauth'
 import type { CaseUser } from '@abacus/use-case-language'
 import { environment } from './index.ts'
 

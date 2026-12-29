@@ -25,11 +25,11 @@ import {
 import type { ShareInput } from '../domain/advance.ts'
 import { cycleOf, isValidOn } from '../domain/card.ts'
 import { DomainError } from '../domain/errors.ts'
-import { today } from '../domain/period.ts'
 import type { SortChoice, SortFields } from '../domain/sort.ts'
 import type { Account, Activity, Actor, Invoice, Movement, ShareState } from '../domain/types.ts'
 import { fetchHistory, type HistoryFetcher } from '../prices/sources.ts'
 import { refundShareFor, setMovementSharesIn } from './advances.ts'
+import { currentDayOf } from './day.ts'
 import { eurRateOn, toEur } from './fx.ts'
 
 export interface DeclareMovementInput {
@@ -233,7 +233,9 @@ export async function declareMovementIn(
         'not_an_advance',
         'Only an advance can be refunded on the spot: state who owes what',
       )
-    for (const share of await sharesOfMovement(tx, movement.id)) await writeRefundIn(tx, userId, share.id, {})
+    const today = await currentDayOf(userId, tx)
+    for (const share of await sharesOfMovement(tx, movement.id))
+      await writeRefundIn(tx, userId, share.id, today, {})
   }
   return awaitingDebit === undefined ? movement : { ...movement, awaitingDebit }
 }
@@ -248,6 +250,7 @@ async function writeRefundIn(
   tx: Executor,
   userId: string,
   shareId: string,
+  today: string,
   { amount, on }: { amount?: number; on?: string },
 ): Promise<Movement> {
   const share = await getShareForUpdate(tx, userId, shareId)
@@ -257,12 +260,14 @@ async function writeRefundIn(
   if (!(received > 0))
     throw new DomainError('advance_settled', 'This share has already been refunded in full')
   const advance = share.movementId ? await getMovement(tx, userId, share.movementId) : undefined
-  const financing = share.commitmentId ? await getCommitment(tx, userId, share.commitmentId) : undefined
+  const financing = share.commitmentId
+    ? await getCommitment(tx, userId, share.commitmentId, today)
+    : undefined
   return await declareMovementIn(tx, userId, {
     // Paid with a deferred card, the advance is dated on its debit: the
     // person who owed it paid back on the day of the purchase, straight to the
     // account, never to the card.
-    happenedOn: on ?? advance?.purchasedOn ?? advance?.happenedOn ?? today(),
+    happenedOn: on ?? advance?.purchasedOn ?? advance?.happenedOn ?? today,
     amount: received,
     sourceActorId: share.debtorActorId,
     targetAccountId: advance?.sourceAccountId ?? financing!.accountId,
@@ -466,7 +471,8 @@ async function checkReserve(
       'reserve_has_no_invoice',
       'An income paying an invoice is earned: it does not feed a commitment’s reserve',
     )
-  const commitment = await getCommitment(tx, userId, input.reservesCommitmentId)
+  // The account it hits is not read here, so any day gives the same answer.
+  const commitment = await getCommitment(tx, userId, input.reservesCommitmentId, input.happenedOn)
   if (!commitment)
     throw new DomainError('commitment_not_found', `No commitment ${input.reservesCommitmentId} for this user`)
   const drawable =
@@ -933,7 +939,8 @@ export async function refundShare(
   { amount, on }: { amount?: number; on?: string } = {},
 ): Promise<Movement> {
   const sql = db()
-  return await sql.begin(
-    async (tx) => await writeRefundIn(tx, userId, shareId, { amount, on: on ?? today() }),
-  )
+  return await sql.begin(async (tx) => {
+    const today = await currentDayOf(userId, tx)
+    return await writeRefundIn(tx, userId, shareId, today, { amount, on: on ?? today })
+  })
 }

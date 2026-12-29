@@ -179,10 +179,13 @@ function fromIsoDay(iso: string): Date {
 
 export function DateField({
   name,
+  today,
   defaultValue,
   onValueChange,
 }: {
   name: string
+  /** The current day of the person, "YYYY-MM-DD": the calendar marks it, and an empty field opens on it. */
+  today: string
   defaultValue?: string
   /** Receives the day as "YYYY-MM-DD", for callers that derive from it. */
   onValueChange?: (day: string) => void
@@ -210,6 +213,7 @@ export function DateField({
           <Calendar
             mode="single"
             locale={CALENDAR_LOCALE[language]}
+            today={fromIsoDay(today)}
             selected={date}
             defaultMonth={date}
             onSelect={(d) => {
@@ -240,15 +244,18 @@ export function DateField({
  * `anchor` is the day the month is stated against: its own month is marked,
  * and choosing it means "no month of its own" rather than writing a default.
  * Without one, the field holds a month of its own and nothing else, such as
- * the expiry printed on a card.
+ * the expiry printed on a card, and opens on the year of `today`.
  */
 export function MonthField({
   name,
+  today,
   anchor,
   value,
   onValueChange,
 }: {
   name: string
+  /** The current day of the person, "YYYY-MM-DD". */
+  today: string
   /** The movement's day, "YYYY-MM-DD". */
   anchor?: string
   /** "YYYY-MM", or null when the month follows the day above (or is not chosen yet). */
@@ -262,7 +269,7 @@ export function MonthField({
     format.dateAs(`2000-${String(i + 1).padStart(2, '0')}-01`, { month: 'short' }),
   )
   const own = anchor?.slice(0, 7)
-  const shown = value ?? own ?? toIsoDay(new Date()).slice(0, 7)
+  const shown = value ?? own ?? today.slice(0, 7)
   const [open, setOpen] = useState(false)
   const [year, setYear] = useState(Number(shown.slice(0, 4)))
   const pick = (month: string | null) => {

@@ -155,5 +155,8 @@
   "bad_count": "Un échéancier compte un nombre entier de versements.",
   "schedule_sum_mismatch": "L’échéancier ne fait pas le montant dû.",
   "unknown_currency": "Cette devise n'existe pas.",
-  "note_too_long": "Une note tient en 500 caractères au plus."
+  "note_too_long": "Une note tient en 500 caractères au plus.",
+  "unauthenticated": "Ta session est terminée : reconnecte-toi.",
+  "invalid_input": "Cette valeur n’est pas acceptée.",
+  "invalid_time_zone": "Aucun fuseau horaire ne porte ce nom. Il s’écrit comme Europe/Paris."
 }

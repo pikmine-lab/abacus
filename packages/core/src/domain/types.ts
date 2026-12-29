@@ -74,30 +74,7 @@ export type MovementKind = 'transfer' | 'expense' | 'income'
  * is what a balance is made of and the only reading a balance ever has.
  * `accrual` is the month the movement is about, declared when the two differ.
  */
-export type Reading = 'cash' | 'accrual'
-
-/**
- * How the Analyse screen draws its ranking: one bar cut into shares with the
- * list underneath, or one bar per line. A display only, it moves no figure.
- */
-export type RankingView = 'strip' | 'bars'
-
-/**
- * The languages the web interface ships catalogs for, the first being the one
- * it falls back to when neither the person nor their browser names another.
- * Mirrors the check of migration 0028.
- */
-export const LANGUAGES = ['fr', 'en'] as const
-export type Language = (typeof LANGUAGES)[number]
-
-/** What a person settled once, and every session then opens in. */
-export interface UserPreference {
-  userId: string
-  reading: Reading
-  rankingView: RankingView
-  /** Null until the person chooses: the interface then follows their browser. */
-  language: Language | null
-}
+export type { Reading } from '@abacus/identity/vocabulary'
 
 export interface Movement {
   id: string

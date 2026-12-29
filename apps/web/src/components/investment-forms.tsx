@@ -549,7 +549,7 @@ export function OperationForm({
 
       <div className="grid grid-cols-2 gap-3">
         <Field label={t('words.date')} name="operatedOn">
-          <DateField name="operatedOn" defaultValue={today} />
+          <DateField name="operatedOn" today={today} defaultValue={today} />
         </Field>
         {trade && (
           <Field label={t('words.quantity')} name="quantity">
@@ -693,7 +693,7 @@ export function HandPriceEntry({ assetId, name, today }: { assetId: string; name
             <AmountInput name="price" />
           </Field>
           <Field label={t('on')} name="pricedOn">
-            <DateField name="pricedOn" defaultValue={today} />
+            <DateField name="pricedOn" today={today} defaultValue={today} />
           </Field>
         </div>
         <SubmitButton className="self-start">{t('submit')}</SubmitButton>
@@ -845,11 +845,13 @@ const OPERATION_SPLIT = '@4xl:grid-cols-[4.5rem_5.5rem_calc(50%_-_12.25rem)_6.5r
 function OperationRow({
   operation,
   accounts,
+  today,
   showAsset,
   grid,
 }: {
   operation: OperationEntry
   accounts: Option[]
+  today: string
   showAsset: boolean
   grid: string
 }) {
@@ -936,7 +938,7 @@ function OperationRow({
               </Field>
               <div className="grid grid-cols-2 gap-3">
                 <Field label={t('words.date')} name="operatedOn">
-                  <DateField name="operatedOn" defaultValue={operation.operatedOn} />
+                  <DateField name="operatedOn" today={today} defaultValue={operation.operatedOn} />
                 </Field>
                 {trade && (
                   <Field label={t('words.quantity')} name="quantity">
@@ -1000,12 +1002,14 @@ const OPERATION_COLUMNS: {
 export function OperationRows({
   operations,
   accounts,
+  today,
   sorter,
   showAsset = true,
   split = false,
 }: {
   operations: OperationEntry[]
   accounts: Option[]
+  today: string
   sorter: Sorter<OperationSortField>
   /** Off on an asset's own page, where every line would repeat its name. */
   showAsset?: boolean
@@ -1043,6 +1047,7 @@ export function OperationRows({
             key={operation.id}
             operation={operation}
             accounts={accounts}
+            today={today}
             showAsset={showAsset}
             grid={grid}
           />

@@ -94,7 +94,7 @@ settings.env = { ...settings.env, MCP_URL: process.env.MCP_URL }
 fs.writeFileSync(path, JSON.stringify(settings, null, 2) + "\n")
 '
 
-node --env-file="$env_file" packages/core/src/db/migrate.ts
+node --env-file="$env_file" packages/platform/src/migrate.ts
 node packages/test-harness/src/database.ts env
 node --env-file="$env_file" packages/data-seed/src/main.ts
 

@@ -1,6 +1,6 @@
 'use client'
 
-import { PREREGISTERED_CLIENT_IDS } from '@abacus/core/oauth'
+import { PREREGISTERED_CLIENT_IDS } from '@abacus/auth/oauth'
 import { CheckIcon, CopyIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'

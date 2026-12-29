@@ -330,7 +330,7 @@ export function LevyFiche({
           <input type="hidden" name="activityId" value={activityId} />
           <input type="hidden" name="levyId" value={levy.id} />
           <Field label={t('close.lastDay')} name="validTo" className="w-52">
-            <DateField name="validTo" defaultValue={levy.validTo ?? today} />
+            <DateField name="validTo" today={today} defaultValue={levy.validTo ?? today} />
           </Field>
           <SubmitButton variant="outline">
             <CalendarClockIcon />
@@ -463,7 +463,7 @@ function ModifierForm({ activityId, levyId, today }: { activityId: string; levyI
       </div>
       <div className="grid grid-cols-2 gap-3">
         <Field label={t('startsOn')}>
-          <DateField name="startsOn" />
+          <DateField name="startsOn" today={today} />
         </Field>
         <Field label={t('duration')}>
           <FormSelect
@@ -487,14 +487,14 @@ function ModifierForm({ activityId, levyId, today }: { activityId: string; levyI
       )}
       {durationKind === 'endsOn' && (
         <Field label={t('endsOn')} name="endsOn">
-          <DateField name="endsOn" defaultValue={today} />
+          <DateField name="endsOn" today={today} defaultValue={today} />
         </Field>
       )}
       <TextField name="condition" label={t('condition')} placeholder={t('conditionPlaceholder')} />
       <div className="grid grid-cols-2 gap-3">
         <TextField name="modifierSourceUrl" label={ts('sourceUrl')} placeholder="https://…" />
         <Field label={ts('verifiedOn')}>
-          <DateField name="modifierVerifiedOn" defaultValue={today} />
+          <DateField name="modifierVerifiedOn" today={today} defaultValue={today} />
         </Field>
       </div>
       <Field label={ts('status')}>
@@ -619,7 +619,7 @@ export function NewInputFiche({
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label={ts('from')} name="validFrom">
-            <DateField name="validFrom" defaultValue={today} />
+            <DateField name="validFrom" today={today} defaultValue={today} />
           </Field>
           <Field label={ts('value')} name="value">
             <AmountInput name="value" />
@@ -703,10 +703,10 @@ function ThresholdFields({ threshold, today }: { threshold?: ThresholdEntry; tod
       />
       <div className="grid grid-cols-2 gap-3">
         <Field label={t('verifiedOn')}>
-          <DateField name="verifiedOn" defaultValue={threshold?.verifiedOn ?? today} />
+          <DateField name="verifiedOn" today={today} defaultValue={threshold?.verifiedOn ?? today} />
         </Field>
         <Field label={ts('reviewOn')}>
-          <DateField name="reviewOn" defaultValue={threshold?.reviewOn ?? undefined} />
+          <DateField name="reviewOn" today={today} defaultValue={threshold?.reviewOn ?? undefined} />
         </Field>
       </div>
     </>

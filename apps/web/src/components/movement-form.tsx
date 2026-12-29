@@ -213,7 +213,12 @@ export function MovementForm({
 
       <div className="grid grid-cols-2 gap-3">
         <Field label={debitOn ? t('form.purchaseDate') : t('fields.date')} name="date">
-          <DateField name="date" defaultValue={draft?.happenedOn ?? today} onValueChange={setDay} />
+          <DateField
+            name="date"
+            today={today}
+            defaultValue={draft?.happenedOn ?? today}
+            onValueChange={setDay}
+          />
           {/* The day the balance moves, which is not the day of the purchase. */}
           {debitOn && (
             <span className="text-[11px] text-muted-foreground">
@@ -285,7 +290,13 @@ export function MovementForm({
               open state is the attachment, exactly as it is for an advance. */}
           {monthOpen && (
             <Field className="mt-2" label={t('form.accrualMonth')} name="accrualMonth">
-              <MonthField name="accrualMonth" anchor={day} value={month} onValueChange={setMonth} />
+              <MonthField
+                name="accrualMonth"
+                today={today}
+                anchor={day}
+                value={month}
+                onValueChange={setMonth}
+              />
             </Field>
           )}
         </div>

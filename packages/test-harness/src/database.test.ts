@@ -103,8 +103,8 @@ test('a test database is created on first use, with its extensions, and migrated
   await prepareTestDatabase(urlOf(name))
   const migrations = readdirSync(new URL('migrations/', root)).filter((file) => file.endsWith('.sql'))
   await query(name, async (sql) => {
-    const [{ count }] = await sql`select count(*)::int as count from schema_migrations`
-    assert.equal(count, migrations.length)
+    const [row] = await sql`select count(*)::int as count from schema_migrations`
+    assert.equal(row?.count, migrations.length)
     const extensions = (await sql`select extname from pg_extension`).map((row) => row.extname as string)
     for (const extension of ['vector', 'pg_trgm', 'unaccent'])
       assert.ok(extensions.includes(extension), extension)
@@ -119,9 +119,9 @@ test('a test database created from a worktree is marked with it, elsewhere it is
     execFileSync('git', ['rev-parse', '--path-format=absolute', flag], { cwd: root, encoding: 'utf8' }).trim()
   const expected = git('--git-dir') === git('--git-common-dir') ? null : `worktree ${git('--git-dir')}`
   await query('postgres', async (sql) => {
-    const [{ mark }] =
+    const [row] =
       await sql`select shobj_description(oid, 'pg_database') as mark from pg_database where datname = ${name}`
-    assert.equal(mark, expected)
+    assert.equal(row?.mark, expected)
   })
 })
 

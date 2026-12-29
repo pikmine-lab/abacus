@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, beforeEach, test } from 'node:test'
-import { auth } from '@abacus/core/auth'
-import { listAuthorizations, revokeAuthorization } from '@abacus/core/authorizations'
-import { authIssuer, MCP_SCOPE, PREREGISTERED_CLIENT_IDS } from '@abacus/core/oauth'
+import { after, before, beforeEach, mock, test } from 'node:test'
+import { auth } from '@abacus/auth'
+import { listAuthorizations, revokeAuthorization } from '@abacus/auth/authorizations'
+import { authIssuer, MCP_SCOPE, PREREGISTERED_CLIENT_IDS } from '@abacus/auth/oauth'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { toNodeHandler } from '@modelcontextprotocol/node'
 import { setupDb, teardownDb, truncateAll } from '../../../packages/core/test/helpers.ts'
@@ -236,6 +236,41 @@ test('a revoked client keeps the access token it holds until it expires, the aut
   await revokeAuthorization(userId, authorization!.consentId, headers)
 
   assert.equal((await whoAmI(mcpRequest(tokens.access_token))).status, 200)
+})
+
+test('each call answers for the person of its token, on the day it is in their time zone', async () => {
+  // Noon in UTC on October 31st: November has started in Auckland, not in Europe.
+  mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-31T12:00:00Z') })
+  const server = createApp().listen(0, '127.0.0.1')
+  const client = new Client({ name: 'test-client', version: '0.0.0' })
+  try {
+    const { cookie } = await signUp()
+    const tokens = await connect(cookie)
+    if (!server.listening) await new Promise((resolve) => server.once('listening', resolve))
+    const { port } = server.address() as AddressInfo
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
+        requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } },
+      }),
+    )
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const { content } = (await client.callTool({ name, arguments: args })) as {
+        content: { text: string }[]
+      }
+      return JSON.parse(content[0]!.text)
+    }
+    const lastDayOfTheirMonth = async (timeZone: string) => {
+      await call('manage_preferences', { action: 'update', timeZone })
+      return (await call('get_balance_history', { account: 'Courant' })).days.at(-1).day
+    }
+    await call('manage_accounts', { action: 'create', name: 'Courant', behavior: 'payment' })
+    assert.equal(await lastDayOfTheirMonth('Europe/Madrid'), '2026-10-31')
+    assert.equal(await lastDayOfTheirMonth('Pacific/Auckland'), '2026-11-30')
+  } finally {
+    mock.timers.reset()
+    await client.close()
+    server.close()
+  }
 })
 
 /** Serves the app on a free port for the time of `use`, given its MCP endpoint. */

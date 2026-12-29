@@ -20,7 +20,7 @@ import { installmentByMovement, listInstallments } from '../db/datasources/insta
 import { getMovement, listMovements } from '../db/datasources/movements.ts'
 import { checkShares, type ShareInput, type ShareProgress, shareProgress } from '../domain/advance.ts'
 import { DomainError } from '../domain/errors.ts'
-import { addPeriod, today } from '../domain/period.ts'
+import { addPeriod } from '../domain/period.ts'
 import type {
   AdvanceShare,
   Commitment,
@@ -29,6 +29,7 @@ import type {
   ShareInstallment,
   ShareState,
 } from '../domain/types.ts'
+import { currentDayOf } from './day.ts'
 
 /**
  * Advances: money paid for someone else, and what they owe back of it.
@@ -133,12 +134,13 @@ function requireExpense(m: Pick<Movement, 'sourceAccountId' | 'targetActorId'>):
 async function claimableOf(
   tx: Executor,
   userId: string,
-  movement: Pick<Movement, 'id' | 'amount'>,
+  movement: Pick<Movement, 'id' | 'amount' | 'happenedOn'>,
 ): Promise<{ cost: number; onTotal: ShareState[] }> {
   const amount = Number(movement.amount)
   const installment = await installmentByMovement(tx, movement.id)
   if (!installment) return { cost: amount, onTotal: [] }
-  const financing = await getCommitment(tx, userId, installment.commitmentId)
+  // The account it hits is not read here, so any day gives the same answer.
+  const financing = await getCommitment(tx, userId, installment.commitmentId, movement.happenedOn)
   const onTotal = (await sharesOfCommitments(tx, [installment.commitmentId])).filter((s) => !s.perOccurrence)
   if (!financing || onTotal.length === 0) return { cost: amount, onTotal }
   const claimed = onTotal.reduce((sum, s) => sum + Number(s.amount), 0)
@@ -494,8 +496,9 @@ export interface OpenClaim extends ShareProgress {
  * expense several people owe on is as many claims, each paid back and late on
  * its own.
  */
-export async function openClaims(userId: string, on = today()): Promise<OpenClaim[]> {
+export async function openClaims(userId: string, on?: string): Promise<OpenClaim[]> {
   const sql = db()
+  const today = await currentDayOf(userId, sql)
   const shares = await listOpenShares(sql, userId)
   const plans = await installmentsOfShares(
     sql,
@@ -505,7 +508,7 @@ export async function openClaims(userId: string, on = today()): Promise<OpenClai
     shares.map(async (share): Promise<OpenClaim> => {
       const movement = share.movementId ? ((await getMovement(sql, userId, share.movementId)) ?? null) : null
       const commitment = share.commitmentId
-        ? ((await getCommitment(sql, userId, share.commitmentId)) ?? null)
+        ? ((await getCommitment(sql, userId, share.commitmentId, today)) ?? null)
         : null
       const plan = plans.filter((line) => line.shareId === share.id)
       return {
@@ -515,7 +518,7 @@ export async function openClaims(userId: string, on = today()): Promise<OpenClai
         movement,
         commitment,
         accountId: movement?.sourceAccountId ?? commitment!.accountId,
-        ...shareProgress(share, plan, on),
+        ...shareProgress(share, plan, on ?? today),
       }
     }),
   )
@@ -564,6 +567,7 @@ export async function describeShares(
   shareIds: string[],
 ): Promise<Map<string, { share: ShareState; movement: Movement | null; commitment: Commitment | null }>> {
   const sql = db()
+  const today = await currentDayOf(userId, sql)
   const described = new Map<
     string,
     { share: ShareState; movement: Movement | null; commitment: Commitment | null }
@@ -574,7 +578,7 @@ export async function describeShares(
       share,
       movement: share.movementId ? ((await getMovement(sql, userId, share.movementId)) ?? null) : null,
       commitment: share.commitmentId
-        ? ((await getCommitment(sql, userId, share.commitmentId)) ?? null)
+        ? ((await getCommitment(sql, userId, share.commitmentId, today)) ?? null)
         : null,
     })
   }

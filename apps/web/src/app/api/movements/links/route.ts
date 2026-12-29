@@ -1,4 +1,4 @@
-import { auth } from '@abacus/core/auth'
+import { auth } from '@abacus/auth'
 import { headers } from 'next/headers'
 import { searchLinkChoices } from '@/lib/advance-data'
 

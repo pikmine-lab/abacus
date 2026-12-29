@@ -98,7 +98,11 @@ export function LoginForm({ client }: { client: WaitingClient | null }) {
     if (Object.keys(found).length > 0) return
     setBusy(true)
     const result = signup
-      ? await authClient.signUp.email({ name: name.trim(), email: email.trim(), password })
+      ? await authClient.signUp.email(
+          { name: name.trim(), email: email.trim(), password },
+          // The days of the account start on the time zone of the browser it is created from.
+          { headers: { 'x-time-zone': new Intl.DateTimeFormat().resolvedOptions().timeZone } },
+        )
       : await authClient.signIn.email({ email: email.trim(), password })
     if (result.error) {
       setBusy(false)

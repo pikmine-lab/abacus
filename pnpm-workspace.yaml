@@ -15,10 +15,16 @@ allowBuilds:
 # nothing it depends on changed. The migrations live outside the packages and
 # still decide a result: they reach the cache key through ABACUS_TESTED_FILES,
 # a fingerprint the CI computes.
+#
+# A result restored from the cache brings its coverage report back, which
+# scripts/checks/changed-lines-coverage.mjs reads. It is named with a wildcard
+# because a project without a coverage folder (the applications, the use cases)
+# would otherwise not be cached at all: pnpm fails to store a folder that is
+# named and absent.
 tasks:
   test:
     dependsOn: ['^test']
-    outputs: []
+    outputs: ['*/lcov.info']
     inputs: ['**/*.ts', '**/*.tsx', '**/*.mjs', '**/*.json', '**/*.css']
     env: ['ABACUS_TESTED_FILES']
 

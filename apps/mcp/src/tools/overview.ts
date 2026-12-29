@@ -1,4 +1,4 @@
-import { today } from '@abacus/core/domain/period'
+import { type Context, preferences } from '@abacus/application'
 import { listAccounts } from '@abacus/core/services/accounts'
 import {
   type ActivityAlert,
@@ -14,7 +14,6 @@ import {
   pendingOccurrences,
 } from '@abacus/core/services/commitments'
 import { holdingsValue } from '@abacus/core/services/investments'
-import { readingPreference } from '@abacus/core/services/preferences'
 import type { BreakdownRow } from '@abacus/core/services/reports'
 import { flowMovements, spendingBreakdown, spendingByCategoryGroup } from '@abacus/core/services/reports'
 import type { McpServer } from '@modelcontextprotocol/server'
@@ -44,7 +43,8 @@ function alertFacts(alert: ActivityAlert) {
   }
 }
 
-export function registerOverviewTools(server: McpServer, userId: string): void {
+export function registerOverviewTools(server: McpServer, context: Context): void {
+  const { userId } = context
   server.registerTool(
     'get_overview',
     {
@@ -68,12 +68,11 @@ export function registerOverviewTools(server: McpServer, userId: string): void {
             }
           }),
         )
-        const pending = await pendingOccurrences(userId)
-        const advances = await advancesView(userId)
-        const now = today()
+        const pending = await pendingOccurrences(userId, context.today)
+        const advances = await advancesView(context)
         const statementsDue = (await listCards(userId)).flatMap((card) =>
           card.pending
-            .filter((s) => s.dueOn <= now)
+            .filter((s) => s.dueOn <= context.today)
             .map((s) => ({
               card: card.name,
               cutOff: s.cutOffOn,
@@ -97,11 +96,11 @@ export function registerOverviewTools(server: McpServer, userId: string): void {
         // once the holdings are counted: what is worth stating is what those
         // add on top, at the last known price.
         const holdings = await holdingsValue(userId)
-        const alerts = await activityAlerts(userId)
+        const alerts = await activityAlerts(userId, context.today)
         return ok({
           // Balances have one reading; this one governs the flows, and it
           // rides along here because it is what every later total is in.
-          reading: await readingPreference(userId),
+          reading: (await preferences(context, {})).reading,
           accounts: accountsView,
           holdings:
             holdings.value > 0
@@ -217,7 +216,7 @@ export function registerOverviewTools(server: McpServer, userId: string): void {
         // Absent, the figures come back in the reading the user counts in:
         // answering in the other one without being asked would put a table in
         // front of them that no screen of theirs shows.
-        const reading = asked ?? (await readingPreference(userId))
+        const reading = asked ?? (await preferences(context, {})).reading
         const activity = clearable(f.activity)
         const category = clearable(f.category)
         const actor = clearable(f.actor)

@@ -28,6 +28,7 @@ import {
 import { listAssets } from '@abacus/core/services/investments'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
+import { GUIDANCE } from '../refusals.ts'
 import {
   requireAccountByName,
   requireActivityByName,
@@ -38,7 +39,7 @@ import {
   requireCommitment,
 } from '../resolve.ts'
 import { expectedRefunds, sharesOf } from './movements.ts'
-import { clearable, fail, freeNote, GUIDANCE, isoDate, ok, orderedBy, run, sortDirection } from './shared.ts'
+import { clearable, fail, freeNote, isoDate, ok, orderedBy, run, sortDirection } from './shared.ts'
 
 /** Who owes what of a commitment: per occurrence, or, on a financing, on its total. */
 const commitmentRefunds = z

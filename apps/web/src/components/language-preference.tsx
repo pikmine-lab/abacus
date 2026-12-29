@@ -2,10 +2,10 @@
 
 import { useTranslations } from 'next-intl'
 import { useOptimistic, useState, useTransition } from 'react'
-import { PreferenceRow } from '@/components/preference-row'
+import { PreferenceRefusal, PreferenceRow } from '@/components/preference-row'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { BROWSER_LANGUAGE, LANGUAGE_NAME, LANGUAGES, type Language } from '@/i18n/config'
-import { setLanguagePreferenceAction } from '@/lib/actions'
+import { type Refused, setLanguagePreferenceAction } from '@/lib/actions'
 import { useFormat } from '@/lib/format'
 
 /**
@@ -19,7 +19,7 @@ export function LanguagePreference({ value, today }: { value: Language | null; t
   const t = useTranslations('settings.language')
   const format = useFormat()
   const [pending, startTransition] = useTransition()
-  const [failed, setFailed] = useState<string | null>(null)
+  const [failed, setFailed] = useState<Refused | null>(null)
   const [chosen, showChosen] = useOptimistic<string>(value ?? BROWSER_LANGUAGE)
 
   return (
@@ -34,7 +34,7 @@ export function LanguagePreference({ value, today }: { value: Language | null; t
             onValueChange={(next) =>
               startTransition(async () => {
                 showChosen(next)
-                setFailed(await setLanguagePreferenceAction(next))
+                setFailed(await setLanguagePreferenceAction(next as Language | typeof BROWSER_LANGUAGE))
               })
             }
           >
@@ -51,7 +51,7 @@ export function LanguagePreference({ value, today }: { value: Language | null; t
               ))}
             </SelectContent>
           </Select>
-          {failed && <span className="text-[11px] text-destructive">{failed}</span>}
+          <PreferenceRefusal refused={failed} />
         </div>
       }
     />

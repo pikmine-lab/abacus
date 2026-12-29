@@ -3,6 +3,15 @@
     "label": "Langue de l’interface",
     "browser": "Navigateur"
   },
+  "timeZone": {
+    "label": "Fuseau horaire",
+    "current": "Fuseau horaire : {timeZone}",
+    "example": "Un café payé maintenant est daté du <strong>{day}</strong>.",
+    "search": "Chercher une ville",
+    "browser": "Ce navigateur",
+    "all": "Tous les fuseaux",
+    "use": "Utiliser « {name} »"
+  },
   "parts": {
     "label": "Parties des réglages",
     "categories": "Catégories",

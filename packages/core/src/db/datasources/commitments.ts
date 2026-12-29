@@ -1,4 +1,3 @@
-import { today } from '../../domain/period.ts'
 import type {
   Commitment,
   CommitmentEvent,
@@ -100,7 +99,7 @@ const READ = (tx: Executor) => tx`
 `
 
 /**
- * What a commitment says today: the account in force now, and the next move
+ * What a commitment says on a day: the account in force then, and the next move
  * already announced. Callers see one account and one announcement; where they
  * come from stays here.
  */
@@ -122,7 +121,7 @@ export async function getCommitment(
   tx: Executor,
   userId: string,
   id: string,
-  on = today(),
+  on: string,
 ): Promise<Commitment | undefined> {
   const [commitment] = await tx<ReadCommitment[]>`
     select ${READ(tx)} from commitment c ${accountOn(tx, on)} ${settled(tx)}
@@ -136,7 +135,7 @@ export async function getCommitmentForUpdate(
   tx: Executor,
   userId: string,
   id: string,
-  on = today(),
+  on: string,
 ): Promise<Commitment | undefined> {
   const [commitment] = await tx<ReadCommitment[]>`
     select ${READ(tx)} from commitment c ${accountOn(tx, on)} ${settled(tx)}
@@ -149,10 +148,10 @@ export async function getCommitmentForUpdate(
 export async function listCommitments(
   tx: Executor,
   userId: string,
-  opts: { activeOnly?: boolean; on?: string } = {},
+  opts: { on: string; activeOnly?: boolean },
 ): Promise<Commitment[]> {
   const rows = await tx<ReadCommitment[]>`
-    select ${READ(tx)} from commitment c ${accountOn(tx, opts.on ?? today())} ${settled(tx)}
+    select ${READ(tx)} from commitment c ${accountOn(tx, opts.on)} ${settled(tx)}
     where c.user_id = ${userId}
     ${opts.activeOnly ? tx`and c.cancelled_on is null and settled.settled_on is null` : tx``}
     order by c.next_due_on
@@ -164,6 +163,7 @@ export async function updateCommitment(
   tx: Executor,
   userId: string,
   id: string,
+  on: string,
   patch: Record<string, unknown>,
 ): Promise<Commitment | undefined> {
   const [updated] = await tx<{ id: string }[]>`
@@ -171,7 +171,7 @@ export async function updateCommitment(
     where user_id = ${userId} and id = ${id}
     returning id
   `
-  return updated && (await getCommitment(tx, userId, id))
+  return updated && (await getCommitment(tx, userId, id, on))
 }
 
 export async function insertCommitmentEvent(

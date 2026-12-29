@@ -16,10 +16,5 @@
   },
   "levy": {
     "payeeMissing": "Enter who was paid."
-  },
-  "preferences": {
-    "unknownReading": "Unknown reading.",
-    "unknownRankingView": "Unknown display.",
-    "unknownLanguage": "Unknown language."
   }
 }

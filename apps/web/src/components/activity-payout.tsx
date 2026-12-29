@@ -76,7 +76,7 @@ export function ActivityPayout({
               <input type="hidden" name="activityId" value={activityId} />
               <div className="grid grid-cols-2 gap-3">
                 <Field label={t('date')} name="date">
-                  <DateField name="date" defaultValue={today} />
+                  <DateField name="date" today={today} defaultValue={today} />
                 </Field>
                 <Field label={t('amount')} name="amount">
                   <AmountInput

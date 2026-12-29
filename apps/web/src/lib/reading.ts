@@ -1,5 +1,5 @@
-import type { Reading } from '@abacus/core/domain'
-import { readingPreference } from '@abacus/core/services/preferences'
+import { type Context, preferences } from '@abacus/application'
+import type { Reading } from '@abacus/application/vocabulary'
 import { cookies } from 'next/headers'
 
 /**
@@ -28,7 +28,7 @@ export function parseReading(value: string | undefined): Reading | undefined {
   return value === 'cash' || value === 'accrual' ? value : undefined
 }
 
-export async function currentReading(params: { reading?: string }, userId: string): Promise<Reading> {
+export async function currentReading(params: { reading?: string }, context: Context): Promise<Reading> {
   const chosen = parseReading(params.reading) ?? parseReading((await cookies()).get(READING_COOKIE)?.value)
-  return chosen ?? (await readingPreference(userId))
+  return chosen ?? (await preferences(context, {})).reading
 }

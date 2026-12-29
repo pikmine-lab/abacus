@@ -14,7 +14,7 @@ attend et liste les applications à révoquer : c'est la source à jour, ne pas 
 commande ici.
 
 Un client s'identifie par l'URL du document de métadonnées qu'il publie (CIMD), ou, sinon,
-par un `client_id` préenregistré dans `packages/core/src/oauth-clients.ts`, un client public
+par un `client_id` préenregistré dans `packages/auth/src/oauth-clients.ts`, un client public
 par assistant. L'enregistrement dynamique reste fermé, et un client qui exige un secret ne
 se branche pas.
 

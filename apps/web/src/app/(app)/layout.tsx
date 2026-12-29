@@ -1,4 +1,4 @@
-import { auth } from '@abacus/core/auth'
+import { auth } from '@abacus/auth'
 import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { AppSidebar } from '@/components/app-sidebar'

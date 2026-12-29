@@ -1,9 +1,9 @@
 import { DomainError } from '../domain/errors.ts'
 import { fiscalYearOf } from '../domain/levy-engine.ts'
-import { today as todayOf } from '../domain/period.ts'
 import type { LevyStatus, PeriodRef, ThresholdMeasure } from '../domain/types.ts'
 import { activityStatement } from './activityStatement.ts'
 import { listActivities } from './catalog.ts'
+import { currentDayOf } from './day.ts'
 
 /**
  * What a business activity should be told about today, across every activity
@@ -124,7 +124,8 @@ function isNear(comparison: 'lte' | 'gte', current: number, value: number): bool
     : current <= value * (2 - NEAR_THRESHOLD_SHARE)
 }
 
-export async function activityAlerts(userId: string, today: string = todayOf()): Promise<ActivityAlert[]> {
+export async function activityAlerts(userId: string, on?: string): Promise<ActivityAlert[]> {
+  const today = on ?? (await currentDayOf(userId))
   const activities = (await listActivities(userId)).filter(
     (a) => a.kind === 'business' && (a.closedOn === null || a.closedOn >= today),
   )

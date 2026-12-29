@@ -1,0 +1,14 @@
+language js(typescript, jsx)
+
+// The time is read in one place, packages/platform/src/clock.ts: tests shift
+// it there, and a day is a person's only once put in their time zone. The files
+// that may read it are the `includes` of this rule in biome.json, each written
+// with a leading `**/`: Biome ignores an exclusion that starts at the root.
+or {
+  `new Date()`,
+  `Date()`,
+  `Date.now`,
+  `Temporal.Now`
+} as $reading where {
+  register_diagnostic(span=$reading, message="clock_outside_platform: read the time through `clock` or `currentDay` of @abacus/platform.", severity="error")
+}

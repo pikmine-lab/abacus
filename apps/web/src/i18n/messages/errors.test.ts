@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { LANGUAGES } from '@abacus/core/domain'
+import { REFUSAL_CODES } from '@abacus/application'
+import { LANGUAGES } from '@abacus/application/vocabulary'
 import { DomainError } from '@abacus/core/domain/errors'
 import { listJurisdictions, previewRegime, questionnaire } from '@abacus/core/services/regimes'
 
@@ -86,6 +87,13 @@ test('a card refuses with a sentence too', () => {
     'statement_debit_ahead',
     'statement_debit_before_cut_off',
   ])
+})
+
+test('every code of the refusal registry has a sentence in every language', () => {
+  const missing = catalogs.flatMap(({ language, messages }) =>
+    REFUSAL_CODES.filter((code) => !messages[code]).map((code) => `refusal_without_text ${language} ${code}`),
+  )
+  assert.deepEqual(missing, [])
 })
 
 test('no message is left as its own code', () => {

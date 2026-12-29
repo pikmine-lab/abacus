@@ -34,7 +34,7 @@ import { getAsset } from '../db/datasources/investments.ts'
 import type { ShareInput } from '../domain/advance.ts'
 import { DomainError } from '../domain/errors.ts'
 import { boundedNote } from '../domain/note.ts'
-import { addPeriod, endOfMonth, today } from '../domain/period.ts'
+import { addPeriod, endOfMonth } from '../domain/period.ts'
 import { type SortChoice, type SortFields, sortBy } from '../domain/sort.ts'
 import type {
   Commitment,
@@ -54,6 +54,7 @@ import {
   setCommitmentSharesIn,
   setMovementSharesIn,
 } from './advances.ts'
+import { currentDayOf } from './day.ts'
 import { eurRateLatest, eurRateOn, toEur } from './fx.ts'
 import { recordOperationIn } from './investments.ts'
 import { correctMovementIn, declareMovementIn, deleteMovementIn } from './movements.ts'
@@ -67,10 +68,11 @@ import { correctMovementIn, declareMovementIn, deleteMovementIn } from './moveme
 async function resolveCurrency(
   tx: Executor,
   currency: string | undefined,
+  today: string,
   history: HistoryFetcher,
 ): Promise<string> {
   const code = (currency ?? 'EUR').toUpperCase()
-  if (code !== 'EUR') await eurRateOn(tx, code, today(), history)
+  if (code !== 'EUR') await eurRateOn(tx, code, today, history)
   return code
 }
 
@@ -183,6 +185,7 @@ export async function createSubscription(
 ): Promise<Commitment> {
   const sql = db()
   return await sql.begin(async (tx) => {
+    const today = await currentDayOf(userId, tx)
     await requireRefs(tx, userId, input.actorId, input.accountId)
     if (input.cardId)
       await requireCardFor(tx, userId, input.cardId, {
@@ -190,7 +193,7 @@ export async function createSubscription(
         direction: input.direction ?? 'outgoing',
         accountId: input.accountId,
       })
-    const currency = await resolveCurrency(tx, input.currency, history)
+    const currency = await resolveCurrency(tx, input.currency, today, history)
     const commitment = await insertCommitment(tx, {
       userId,
       kind: 'subscription',
@@ -217,7 +220,7 @@ export async function createSubscription(
         commitment,
         input.refundShares.map((share) => ({ ...share, perOccurrence: true })),
       )
-    await insertCommitmentEvent(tx, commitment.id, today(), 'created', input.amount, null, null, currency)
+    await insertCommitmentEvent(tx, commitment.id, today, 'created', input.amount, null, null, currency)
     return commitment
   })
 }
@@ -305,6 +308,7 @@ export async function createFinancing(
 ): Promise<Commitment> {
   const sql = db()
   return await sql.begin(async (tx) => {
+    const today = await currentDayOf(userId, tx)
     await requireRefs(tx, userId, input.actorId, input.accountId)
     if (input.cardId)
       await requireCardFor(tx, userId, input.cardId, {
@@ -312,7 +316,7 @@ export async function createFinancing(
         direction: 'outgoing',
         accountId: input.accountId,
       })
-    const currency = await resolveCurrency(tx, input.currency, history)
+    const currency = await resolveCurrency(tx, input.currency, today, history)
     if (input.totalAmount === undefined && input.installments === undefined)
       throw new DomainError('financing_needs_amount', 'A financing needs a total amount or a schedule')
 
@@ -367,16 +371,7 @@ export async function createFinancing(
       schedule.map((line, index) => ({ position: index + 1, dueOn: line.dueOn, amount: line.amount })),
     )
     if (input.refundShares) await setCommitmentSharesIn(tx, userId, commitment, input.refundShares)
-    await insertCommitmentEvent(
-      tx,
-      commitment.id,
-      today(),
-      'created',
-      installmentAmount,
-      null,
-      null,
-      currency,
-    )
+    await insertCommitmentEvent(tx, commitment.id, today, 'created', installmentAmount, null, null, currency)
     return commitment
   })
 }
@@ -413,6 +408,7 @@ export interface InvestmentPlanInput {
 export async function createInvestmentPlan(userId: string, input: InvestmentPlanInput): Promise<Commitment> {
   const sql = db()
   return await sql.begin(async (tx) => {
+    const today = await currentDayOf(userId, tx)
     await requireAccount(tx, userId, input.accountId)
     await requireInvestmentAccount(tx, userId, input.targetAccountId)
     await requireAsset(tx, userId, input.assetId)
@@ -438,7 +434,7 @@ export async function createInvestmentPlan(userId: string, input: InvestmentPlan
       periodCount: input.periodCount ?? 1,
       nextDueOn: input.firstDueOn,
     })
-    await insertCommitmentEvent(tx, commitment.id, today(), 'created', input.amount, null, null, 'EUR')
+    await insertCommitmentEvent(tx, commitment.id, today, 'created', input.amount, null, null, 'EUR')
     return commitment
   })
 }
@@ -507,7 +503,8 @@ export async function listCommitments(
   history: HistoryFetcher = fetchHistory,
 ): Promise<CommitmentWithEur[]> {
   const sql = db()
-  return await withEurAmounts(sql, await listCommitmentsDs(sql, userId, { activeOnly }), history)
+  const on = await currentDayOf(userId, sql)
+  return await withEurAmounts(sql, await listCommitmentsDs(sql, userId, { on, activeOnly }), history)
 }
 
 export interface FinancingProgress {
@@ -545,7 +542,8 @@ export async function listCommitmentsWithProgress(
   (CommitmentWithEur & { progress: FinancingProgress | null; reserve: CommitmentReserve | null })[]
 > {
   const sql = db()
-  const raw = await listCommitmentsDs(sql, userId, { activeOnly })
+  const on = await currentDayOf(userId, sql)
+  const raw = await listCommitmentsDs(sql, userId, { on, activeOnly })
   const rates = await latestRates(sql, raw, history)
   const ids = raw.map((c) => c.id)
   const [shares, reserveRows, coverageRows] = await Promise.all([
@@ -592,7 +590,7 @@ function moneyCoverage(row: FinancingCoverage | undefined): FinancingProgress['c
 
 export async function commitmentEvents(userId: string, id: string): Promise<CommitmentEvent[]> {
   const sql = db()
-  const commitment = await getCommitment(sql, userId, id)
+  const commitment = await getCommitment(sql, userId, id, await currentDayOf(userId, sql))
   if (!commitment) throw new DomainError('commitment_not_found', `No commitment ${id} for this user`)
   return await listCommitmentEvents(sql, id)
 }
@@ -606,7 +604,8 @@ export async function changeAmount(
 ): Promise<Commitment> {
   const sql = db()
   return await sql.begin(async (tx) => {
-    const commitment = await getCommitmentForUpdate(tx, userId, id)
+    const today = await currentDayOf(userId, tx)
+    const commitment = await getCommitmentForUpdate(tx, userId, id, today)
     if (!commitment) throw new DomainError('commitment_not_found', `No commitment ${id} for this user`)
     // The billing currency moves with the price and nothing else: it is what
     // the new amount is stated in, and past events keep the currency of their
@@ -617,7 +616,7 @@ export async function changeAmount(
     const currency =
       requested === commitment.currency
         ? requested
-        : await resolveCurrency(tx, requested, opts.history ?? fetchHistory)
+        : await resolveCurrency(tx, requested, today, opts.history ?? fetchHistory)
     if (currency !== commitment.currency && commitment.kind === 'financing')
       throw new DomainError(
         'financing_keeps_currency',
@@ -640,11 +639,11 @@ export async function changeAmount(
         'refund_share_above_price',
         `The new price (${newAmount}) is below the share refunded on each occurrence (${share}): lower that share first`,
       )
-    const updated = await updateCommitment(tx, userId, id, { amount: newAmount, currency })
+    const updated = await updateCommitment(tx, userId, id, today, { amount: newAmount, currency })
     await insertCommitmentEvent(
       tx,
       id,
-      effectiveOn ?? today(),
+      effectiveOn ?? today,
       'price_changed',
       newAmount,
       null,
@@ -676,7 +675,8 @@ export async function moveAccount(
 ): Promise<Commitment> {
   const sql = db()
   return await sql.begin(async (tx) => {
-    const commitment = await getCommitmentForUpdate(tx, userId, id)
+    const today = await currentDayOf(userId, tx)
+    const commitment = await getCommitmentForUpdate(tx, userId, id, today)
     if (!commitment) throw new DomainError('commitment_not_found', `No commitment ${id} for this user`)
     await requireAccount(tx, userId, accountId)
     if (accountId === commitment.targetAccountId)
@@ -684,8 +684,8 @@ export async function moveAccount(
         'same_account',
         'A placement moves money from one account to another: this is the account it feeds',
       )
-    await insertCommitmentEvent(tx, id, effectiveOn ?? today(), 'account_changed', null, null, accountId)
-    return (await getCommitment(tx, userId, id))!
+    await insertCommitmentEvent(tx, id, effectiveOn ?? today, 'account_changed', null, null, accountId)
+    return (await getCommitment(tx, userId, id, today))!
   })
 }
 
@@ -754,7 +754,8 @@ const EDITABLE = [
 export async function editCommitment(userId: string, id: string, input: CommitmentEdit): Promise<Commitment> {
   const sql = db()
   return await sql.begin(async (tx) => {
-    const commitment = await getCommitmentForUpdate(tx, userId, id)
+    const today = await currentDayOf(userId, tx)
+    const commitment = await getCommitmentForUpdate(tx, userId, id, today)
     if (!commitment) throw new DomainError('commitment_not_found', `No commitment ${id} for this user`)
     if (input.actorId !== undefined) await requireActor(tx, userId, input.actorId)
     if (commitment.kind === 'financing' && input.engagedUntil)
@@ -790,8 +791,8 @@ export async function editCommitment(userId: string, id: string, input: Commitme
 
     const patch: Record<string, unknown> = {}
     for (const key of EDITABLE) if (input[key] !== undefined) patch[key] = input[key]
-    if (Object.keys(patch).length === 0) return (await getCommitment(tx, userId, id))!
-    return (await updateCommitment(tx, userId, id, patch))!
+    if (Object.keys(patch).length === 0) return (await getCommitment(tx, userId, id, today))!
+    return (await updateCommitment(tx, userId, id, today, patch))!
   })
 }
 
@@ -803,21 +804,22 @@ export async function setJudgment(
 ): Promise<Commitment> {
   const sql = db()
   return await sql.begin(async (tx) => {
-    const commitment = await getCommitmentForUpdate(tx, userId, id)
+    const today = await currentDayOf(userId, tx)
+    const commitment = await getCommitmentForUpdate(tx, userId, id, today)
     if (!commitment) throw new DomainError('commitment_not_found', `No commitment ${id} for this user`)
     if (commitment.kind !== 'subscription')
       throw new DomainError('not_a_subscription', 'Only subscriptions carry a judgment')
     // A judgment posed without a note keeps the note it had: the web row's
     // selector sends none, and its gesture must not erase what was written.
     // An emptied note is none, whichever interface emptied it.
-    const updated = await updateCommitment(tx, userId, id, {
+    const updated = await updateCommitment(tx, userId, id, today, {
       judgment,
       ...(note !== undefined && { judgmentNote: boundedNote(note.trim()) || null }),
     })
     await insertCommitmentEvent(
       tx,
       id,
-      today(),
+      today,
       'judgment_changed',
       null,
       `${judgment}${note ? `: ${note}` : ''}`,
@@ -829,7 +831,8 @@ export async function setJudgment(
 export async function cancelCommitment(userId: string, id: string, on?: string): Promise<Commitment> {
   const sql = db()
   return await sql.begin(async (tx) => {
-    const commitment = await getCommitmentForUpdate(tx, userId, id)
+    const today = await currentDayOf(userId, tx)
+    const commitment = await getCommitmentForUpdate(tx, userId, id, today)
     if (!commitment) throw new DomainError('commitment_not_found', `No commitment ${id} for this user`)
     if (commitment.cancelledOn)
       throw new DomainError('already_cancelled', 'This commitment is already cancelled')
@@ -840,8 +843,8 @@ export async function cancelCommitment(userId: string, id: string, on?: string):
         'financing_settled',
         `This financing was paid off on ${commitment.settledOn}: it is already closed`,
       )
-    const cancelledOn = on ?? today()
-    const updated = await updateCommitment(tx, userId, id, { cancelledOn })
+    const cancelledOn = on ?? today
+    const updated = await updateCommitment(tx, userId, id, today, { cancelledOn })
     await insertCommitmentEvent(tx, id, cancelledOn, 'cancelled')
     return updated!
   })
@@ -1089,9 +1092,18 @@ function listingHorizon(on: string, unit: PeriodUnit, count: number): string {
  * oldest, so a later occurrence waits for the ones before it.
  */
 export async function pendingOccurrences(userId: string, until?: string): Promise<PendingOccurrence[]> {
+  const today = await currentDayOf(userId)
+  return await pendingOccurrencesOn(userId, today, until ?? today)
+}
+
+/** The same list for a service that has already read the day. */
+export async function pendingOccurrencesOn(
+  userId: string,
+  today: string,
+  limit: string,
+): Promise<PendingOccurrence[]> {
   const sql = db()
-  const limit = until ?? today()
-  const active = await listCommitmentsDs(sql, userId, { activeOnly: true })
+  const active = await listCommitmentsDs(sql, userId, { on: today, activeOnly: true })
   const pending: PendingOccurrence[] = []
   for (const commitment of active) {
     const timeline = await accountTimeline(sql, commitment.id)
@@ -1185,7 +1197,8 @@ export async function confirmNextOccurrence(
 ): Promise<ConfirmedOccurrence> {
   const sql = db()
   return await sql.begin(async (tx) => {
-    const commitment = await getCommitmentForUpdate(tx, userId, id)
+    const today = await currentDayOf(userId, tx)
+    const commitment = await getCommitmentForUpdate(tx, userId, id, today)
     if (!commitment) throw new DomainError('commitment_not_found', `No commitment ${id} for this user`)
     if (commitment.cancelledOn) throw new DomainError('cancelled', 'This commitment is cancelled')
     // A financing settles the next line of its written schedule, which carries
@@ -1285,12 +1298,12 @@ export async function confirmNextOccurrence(
         on: movement.purchasedOn ?? movement.happenedOn,
       })
       const next = await nextPendingInstallment(tx, commitment.id)
-      await updateCommitment(tx, userId, id, { nextDueOn: next?.dueOn ?? installment.dueOn })
+      await updateCommitment(tx, userId, id, today, { nextDueOn: next?.dueOn ?? installment.dueOn })
       return { movement, operation }
     }
 
     const becomesTheNorm = overrides.updateReference === true && confirmedAmount !== Number(commitment.amount)
-    await updateCommitment(tx, userId, id, {
+    await updateCommitment(tx, userId, id, today, {
       nextDueOn: addPeriod(commitment.nextDueOn, commitment.periodUnit, commitment.periodCount),
       ...(becomesTheNorm ? { amount: confirmedAmount } : {}),
     })
@@ -1318,7 +1331,8 @@ export async function confirmNextOccurrence(
 export async function skipNextOccurrence(userId: string, id: string): Promise<Commitment> {
   const sql = db()
   return await sql.begin(async (tx) => {
-    const commitment = await getCommitmentForUpdate(tx, userId, id)
+    const today = await currentDayOf(userId, tx)
+    const commitment = await getCommitmentForUpdate(tx, userId, id, today)
     if (!commitment) throw new DomainError('commitment_not_found', `No commitment ${id} for this user`)
     if (commitment.cancelledOn) throw new DomainError('cancelled', 'This commitment is cancelled')
     if (commitment.kind === 'financing')
@@ -1326,7 +1340,7 @@ export async function skipNextOccurrence(userId: string, id: string): Promise<Co
         'cannot_skip_financing',
         'A financing installment is owed: confirm it, or close the financing',
       )
-    const updated = await updateCommitment(tx, userId, id, {
+    const updated = await updateCommitment(tx, userId, id, today, {
       nextDueOn: addPeriod(commitment.nextDueOn, commitment.periodUnit, commitment.periodCount),
     })
     return updated!
@@ -1336,7 +1350,7 @@ export async function skipNextOccurrence(userId: string, id: string): Promise<Co
 /** The written plan of a financing, in contractual order. */
 export async function financingSchedule(userId: string, id: string) {
   const sql = db()
-  const commitment = await getCommitment(sql, userId, id)
+  const commitment = await getCommitment(sql, userId, id, await currentDayOf(userId, sql))
   if (!commitment) throw new DomainError('commitment_not_found', `No commitment ${id} for this user`)
   return await listInstallments(sql, id)
 }
@@ -1375,7 +1389,8 @@ export async function reviseSchedule(
 ): Promise<Commitment> {
   const sql = db()
   return await sql.begin(async (tx) => {
-    const commitment = await getCommitmentForUpdate(tx, userId, id)
+    const today = await currentDayOf(userId, tx)
+    const commitment = await getCommitmentForUpdate(tx, userId, id, today)
     if (!commitment) throw new DomainError('commitment_not_found', `No commitment ${id} for this user`)
     if (commitment.kind !== 'financing')
       throw new DomainError('not_a_financing', 'Only a financing carries a written schedule')
@@ -1451,7 +1466,7 @@ export async function reviseSchedule(
     await insertInstallments(tx, id, added)
 
     await resyncFinancing(tx, id)
-    const revised = (await getCommitment(tx, userId, id))!
+    const revised = (await getCommitment(tx, userId, id, today))!
     // A plan revised below what others owe of it would leave them owing more
     // than was paid: the shares are checked against the new total.
     await setCommitmentSharesIn(tx, userId, revised, undefined)

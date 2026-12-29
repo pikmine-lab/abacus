@@ -1,3 +1,6 @@
+// By its own path: components of the web app load this file, and the platform's
+// main entry would bring them the database driver.
+import { currentDay, defaultTimeZone } from '@abacus/platform/clock'
 import type { PeriodUnit } from './types.ts'
 
 function daysInMonth(year: number, month: number): number {
@@ -30,10 +33,9 @@ export function endOfMonth(date: string): string {
   return `${y}-${String(m).padStart(2, '0')}-${String(daysInMonth(y, m)).padStart(2, '0')}`
 }
 
-/** Today as a calendar date, in the server's timezone. */
+/** Today as a calendar date, in the default time zone of the instance. */
 export function today(): string {
-  const now = new Date()
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  return currentDay(defaultTimeZone())
 }
 
 /** The day before a calendar date. */

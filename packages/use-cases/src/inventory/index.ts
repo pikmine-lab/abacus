@@ -136,6 +136,7 @@ export const gestures: Record<string, Entry> = {
   'preferences.reading': { web: 'setReadingPreferenceAction', mcp: 'manage_preferences · update' },
   'preferences.ranking-view': { web: 'setRankingViewPreferenceAction', mcp: 'manage_preferences · update' },
   'preferences.language': { web: 'setLanguagePreferenceAction', mcp: 'manage_preferences · update' },
+  'preferences.time-zone': { web: 'setTimeZonePreferenceAction', mcp: 'manage_preferences · update' },
 
   'asset.declare': { web: 'declareAssetAction', mcp: 'manage_assets · create' },
   'asset.rename': { web: 'renameAssetAction', mcp: 'manage_assets · rename' },

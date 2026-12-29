@@ -20,7 +20,11 @@ function isLocal(host: string): boolean {
 
 // The forms `connect` accepts: the arguments `net.connect` already normalised, an options object, a
 // Unix socket path, or a port followed by a host.
-function connectOptions(args: unknown[]): { host?: string | null; port?: unknown; path?: string } {
+function connectOptions(args: unknown[]): {
+  host?: string | null | undefined
+  port?: unknown
+  path?: string
+} {
   const [first, second] = args
   if (Array.isArray(first)) return first[0]
   if (typeof first === 'object' && first !== null)

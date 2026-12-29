@@ -1,5 +1,5 @@
 import { eur, type Preferences, type Steps } from '@abacus/use-case-language'
-import type { McpContext } from './context.ts'
+import { type McpContext, ToolRefusal } from './context.ts'
 
 const money = (value: number) => eur(value.toFixed(2))
 
@@ -61,7 +61,7 @@ export function reportingSteps({ call }: McpContext): Partial<Steps> {
       )
     },
     async readPreferences() {
-      return await call<Preferences>('manage_preferences', { action: 'show' })
+      return call<Preferences>('manage_preferences', { action: 'show' })
     },
     async setReadingPreference(reading) {
       await call('manage_preferences', { action: 'update', reading })
@@ -71,6 +71,15 @@ export function reportingSteps({ call }: McpContext): Partial<Steps> {
     },
     async setLanguagePreference(language) {
       await call('manage_preferences', { action: 'update', language: language ?? 'browser' })
+    },
+    async setTimeZonePreference(timeZone) {
+      try {
+        await call('manage_preferences', { action: 'update', timeZone })
+        return null
+      } catch (error) {
+        if (error instanceof ToolRefusal && error.code) return error.code
+        throw error
+      }
     },
   }
 }

@@ -1,20 +1,32 @@
 # MCP server image. Build context is the repository root:
 #   docker build -f apps/mcp/Dockerfile .
-# Node 24 runs the TypeScript sources directly (type stripping): no build step,
+# Node 26 runs the TypeScript sources directly (type stripping): no build step,
 # what runs in the container is exactly what the tests exercised.
-FROM node:24-slim
+FROM node:26-slim
 WORKDIR /app
 
-RUN corepack enable
+# Corepack, which the Node image does not carry, runs the pnpm version that
+# package.json names in packageManager.
+RUN npm install -g corepack@0.37.0 && corepack enable
 
 # Install with only the manifests first so the layer caches across code changes.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/application/package.json packages/application/
+COPY packages/auth/package.json packages/auth/
 COPY packages/core/package.json packages/core/
+COPY packages/identity/package.json packages/identity/
+COPY packages/kernel/package.json packages/kernel/
+COPY packages/platform/package.json packages/platform/
 COPY apps/mcp/package.json apps/mcp/
 RUN pnpm install --frozen-lockfile --prod
 
 COPY migrations migrations
+COPY packages/application packages/application
+COPY packages/auth packages/auth
 COPY packages/core packages/core
+COPY packages/identity packages/identity
+COPY packages/kernel packages/kernel
+COPY packages/platform packages/platform
 COPY apps/mcp apps/mcp
 
 ENV NODE_ENV=production
@@ -22,4 +34,4 @@ EXPOSE 3000
 
 # Migrations run at startup: forward-only, advisory-locked, so concurrent
 # replicas cannot race each other.
-CMD ["sh", "-c", "node packages/core/src/db/migrate.ts && node apps/mcp/src/main.ts"]
+CMD ["sh", "-c", "node packages/platform/src/migrate.ts && node apps/mcp/src/main.ts"]

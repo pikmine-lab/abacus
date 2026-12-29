@@ -7,10 +7,14 @@ import { realInterfaces } from '../guards/real-interfaces.ts'
 import { gestures, informations, offeringsOf } from '../inventory/index.ts'
 import { serverEnvironment } from './index.ts'
 
+/** What a clean run leaves of its servers, and what one of its cases entered. */
+const LOGS = { 'web.log': '✓ Ready\n', 'mcp.log': 'listening on :1/mcp\n', 'traced.txt': 'Quillembourg\n' }
+
 /** The suite's end, run alone on a folder of records: its exit code and what it wrote. */
-function teardownOn(records: object[], coverage: string | undefined) {
+function teardownOn(records: object[], coverage: string | undefined, files: Record<string, string> = LOGS) {
   const folder = mkdtempSync(`${tmpdir()}/abacus-records-`)
   writeFileSync(`${folder}/1.jsonl`, records.map((r) => `${JSON.stringify(r)}\n`).join(''))
+  for (const [name, content] of Object.entries(files)) writeFileSync(`${folder}/${name}`, content)
   // Without the variable through which node:test drives its own children.
   const { NODE_TEST_CONTEXT: _, ABACUS_CASES_COVERAGE: __, ...env } = process.env
   const run = spawnSync(
@@ -58,7 +62,20 @@ test('the end of a full run passes on a complete record', async () => {
 })
 
 test('the end of a run narrowed to some cases does not judge the coverage', () => {
-  assert.equal(teardownOn([], undefined).status, 0)
+  assert.equal(teardownOn([], undefined, { 'web.log': 'Quillembourg\n' }).status, 0)
+})
+
+test('the end of any run fails when a server logged what a case entered', () => {
+  const run = teardownOn([], undefined, { ...LOGS, 'mcp.log': 'duplicate name: Quillembourg\n' })
+  assert.notEqual(run.status, 0)
+  assert.match(run.stderr, /personal_data_in_logs mcp, line 1, says "Quillembourg"/)
+})
+
+test('the end of a full run fails when no case said what it entered: nothing was searched', async () => {
+  const { 'traced.txt': _, ...untraced } = LOGS
+  const run = teardownOn(await fullRecord(), '1', untraced)
+  assert.notEqual(run.status, 0)
+  assert.match(run.stderr, /personal_data_in_logs/)
 })
 
 test('a server the suite serves is cut from the outside network, as the tests are', () => {

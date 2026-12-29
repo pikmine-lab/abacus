@@ -40,13 +40,14 @@ import {
 import { applyRegime } from '@abacus/core/services/regimes'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
+import { GUIDANCE } from '../refusals.ts'
 import {
   requireAccountByName,
   requireActivityByName,
   requireActorByName,
   requireCategoryByName,
 } from '../resolve.ts'
-import { clearable, fail, GUIDANCE, isoDate, ok, orderedBy, run, sortDirection } from './shared.ts'
+import { clearable, fail, isoDate, ok, orderedBy, run, sortDirection } from './shared.ts'
 
 /** A percentage the AI may clear by passing null. */
 const rate = z.number().min(0).max(100).nullable().optional()

@@ -67,7 +67,7 @@ export async function deployInTwoSteps(o: {
   log?: (line: string) => void
   clock?: { now(): number; sleep(ms: number): Promise<unknown> }
 }): Promise<void> {
-  const { dokploy, composeId, wanted, log = console.log, clock = { now: Date.now, sleep } } = o
+  const { dokploy, composeId, wanted, log = console.log, clock = { now: () => performance.now(), sleep } } = o
   const command = commands(o.appName)
 
   async function run(step: string, stepCommand: string): Promise<void> {

@@ -9,8 +9,11 @@ export interface SomeoneElses {
 
 /** The steps of sign-up, sign-in, consent, connected applications, isolation. */
 export interface IdentitySteps {
-  /** Creates an account through the sign-up screen, which leaves its person signed in. */
-  signUp(input: { name: string; email: string; password: string }): Promise<void>
+  /**
+   * Creates an account through the sign-up screen, which leaves its person
+   * signed in, from a browser in that time zone when the case names one.
+   */
+  signUp(input: { name: string; email: string; password: string; browserTimeZone?: string }): Promise<void>
   signOut(): Promise<void>
   /** Signs in with an email and a password: whether a session opened. */
   signIn(input: { email: string; password: string }): Promise<'signed-in' | 'refused'>

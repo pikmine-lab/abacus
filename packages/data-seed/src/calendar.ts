@@ -1,12 +1,18 @@
-import { addPeriod, today } from '@abacus/core/domain/period'
+import { addPeriod } from '@abacus/core/domain/period'
+import type { TimeZone } from '@abacus/platform'
+import { currentDay } from '@abacus/platform/clock'
+
+/** Where the demo person lives, whatever the time zone of the instance. */
+export const DEMO_TIME_ZONE = 'Europe/Paris' as TimeZone
 
 /**
  * Every date of the demo is read off the day the seed runs, never written
  * down: a fixed date ages, and a screen that reads "the last 30 days" or "due
  * this month" would show nothing a few weeks later. Amounts and names stay
- * fixed; only the calendar moves.
+ * fixed; only the calendar moves. The day is the one the demo person is on,
+ * as the services count it for them.
  */
-export const TODAY = today()
+export const TODAY = currentDay(DEMO_TIME_ZONE)
 
 /** How far back the history goes: a full year, so every yearly reading has something to show. */
 const HISTORY_MONTHS = 12

@@ -12,13 +12,14 @@ import {
 } from '@abacus/core/services/invoices'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
+import { GUIDANCE } from '../refusals.ts'
 import {
   requireAccountByName,
   requireActivityByName,
   requireActorByName,
   requireInvoice,
 } from '../resolve.ts'
-import { clearable, fail, GUIDANCE, isoDate, ok, run } from './shared.ts'
+import { clearable, fail, isoDate, ok, run } from './shared.ts'
 
 /** Percent, as printed on an invoice. */
 const rate = z.number().min(0).max(100)

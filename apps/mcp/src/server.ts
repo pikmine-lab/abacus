@@ -1,3 +1,4 @@
+import type { Context } from '@abacus/application'
 import { McpServer } from '@modelcontextprotocol/server'
 import { registerActivityTools } from './tools/activity.ts'
 import { registerBalanceCheckTools } from './tools/balanceChecks.ts'
@@ -30,23 +31,24 @@ Model: every movement goes from a source to a target; between two owned accounts
  */
 export const MAX_TOOL_INPUT_ELEMENTS = 5_000
 
-export function buildServer(userId: string): McpServer {
+export function buildServer(context: Context): McpServer {
+  const { userId } = context
   const server = new McpServer(
     { name: 'abacus', version: '0.1.0' },
     { instructions: INSTRUCTIONS, maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS },
   )
-  registerOverviewTools(server, userId)
-  registerMovementTools(server, userId)
+  registerOverviewTools(server, context)
+  registerMovementTools(server, context)
   registerBalanceCheckTools(server, userId)
-  registerBalanceTools(server, userId)
+  registerBalanceTools(server, context)
   registerCommitmentTools(server, userId)
   registerCatalogTools(server, userId)
-  registerCardTools(server, userId)
+  registerCardTools(server, context)
   registerInvestmentTools(server, userId)
   registerInvoiceTools(server, userId)
-  registerLevyTools(server, userId)
-  registerPreferenceTools(server, userId)
-  registerActivityTools(server, userId)
+  registerLevyTools(server, context)
+  registerPreferenceTools(server, context)
+  registerActivityTools(server, context)
   registerRegimeTools(server)
   return server
 }

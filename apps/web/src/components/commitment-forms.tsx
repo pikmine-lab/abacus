@@ -212,14 +212,14 @@ export function NewCommitmentForm({
       beforeCategory={
         options.withFirstDue ? (
           <Field label={t('form.firstDue')} name="firstDueOn">
-            <DateField name="firstDueOn" defaultValue={today} />
+            <DateField name="firstDueOn" today={today} defaultValue={today} />
           </Field>
         ) : undefined
       }
       afterActivity={
         options.withLockIn ? (
           <Field label={t('form.engagedUntil')}>
-            <DateField name="engagedUntil" />
+            <DateField name="engagedUntil" today={today} />
           </Field>
         ) : undefined
       }
@@ -342,6 +342,7 @@ export function EditCommitmentForm({
   incoming,
   defaults,
   options,
+  today,
   onDone,
 }: {
   commitmentId: string
@@ -364,6 +365,7 @@ export function EditCommitmentForm({
     shares?: ShareDraft[]
   }
   options: CommitmentOptions
+  today: string
   onDone?: () => void
 }) {
   // Only an expense is billed to a card: an outgoing subscription or a financing.
@@ -385,7 +387,11 @@ export function EditCommitmentForm({
           // A financing ends at its last installment: it has no lock-in to end.
           kind === 'subscription' ? (
             <Field label={t('form.engagedUntil')}>
-              <DateField name="engagedUntil" defaultValue={defaults.engagedUntil || undefined} />
+              <DateField
+                name="engagedUntil"
+                today={today}
+                defaultValue={defaults.engagedUntil || undefined}
+              />
             </Field>
           ) : undefined
         }
@@ -447,7 +453,7 @@ export function MoveAccountForm({
         />
       </Field>
       <Field label={t('effectiveOn')} name="effectiveOn">
-        <DateField name="effectiveOn" defaultValue={today} />
+        <DateField name="effectiveOn" today={today} defaultValue={today} />
       </Field>
       <SubmitButton className="self-start">{t('save')}</SubmitButton>
     </ActionForm>

@@ -1,6 +1,6 @@
+import type { Context } from '@abacus/application'
 import { isValidOn } from '@abacus/core/domain/card'
 import { DomainError } from '@abacus/core/domain/errors'
-import { today } from '@abacus/core/domain/period'
 import { listAccounts } from '@abacus/core/services/accounts'
 import {
   cardStatements,
@@ -19,7 +19,7 @@ import { fail, isoDate, ok, run } from './shared.ts'
 const month = z.string().regex(/^\d{4}-\d{2}$/)
 
 /** A statement as the AI reads it: its cycle, its debit, what it adds up to. */
-function statementView(s: StatementWithTotal) {
+function statementView(s: StatementWithTotal, today: string) {
   return {
     cutOff: s.cutOffOn,
     expectedOn: s.dueOn,
@@ -27,12 +27,13 @@ function statementView(s: StatementWithTotal) {
     amount: Number(s.amount),
     purchases: s.purchases,
     // Closed and past its expected day: the bank should have debited it by now.
-    ...(!s.debitedOn && s.dueOn <= today() ? { toValidate: true } : {}),
+    ...(!s.debitedOn && s.dueOn <= today ? { toValidate: true } : {}),
   }
 }
 const shift = z.enum(['none', 'previous', 'next'])
 
-export function registerCardTools(server: McpServer, userId: string): void {
+export function registerCardTools(server: McpServer, context: Context): void {
+  const { userId, today } = context
   server.registerTool(
     'manage_cards',
     {
@@ -85,13 +86,12 @@ export function registerCardTools(server: McpServer, userId: string): void {
         if (a.action === 'list') {
           const [cards, accounts] = await Promise.all([listCards(userId), listAccounts(userId)])
           const accountName = new Map(accounts.map((acc) => [acc.id, acc.name]))
-          const now = today()
           return ok({
             cards: cards.map((card) => ({
               name: card.name,
               account: accountName.get(card.accountId),
               expiry: card.expiryMonth.slice(0, 7),
-              ...(isValidOn(card, now) ? {} : { expired: true }),
+              ...(isValidOn(card, today) ? {} : { expired: true }),
               debit: card.debitMode,
               ...(card.debitMode === 'deferred'
                 ? {
@@ -101,7 +101,9 @@ export function registerCardTools(server: McpServer, userId: string): void {
                     debitShift: card.debitShift,
                   }
                 : {}),
-              ...(card.pending.length > 0 ? { statementsToValidate: card.pending.map(statementView) } : {}),
+              ...(card.pending.length > 0
+                ? { statementsToValidate: card.pending.map((s) => statementView(s, today)) }
+                : {}),
             })),
           })
         }
@@ -168,12 +170,12 @@ export function registerCardTools(server: McpServer, userId: string): void {
       run(async () => {
         const card = await requireCardByName(userId, a.card)
         const statements = await cardStatements(userId, card.id)
-        if (a.action === 'list') return ok({ card: card.name, statements: statements.map(statementView) })
-        const now = today()
+        if (a.action === 'list')
+          return ok({ card: card.name, statements: statements.map((s) => statementView(s, today)) })
         const target = a.cutOff
           ? statements.find((s) => s.cutOffOn === a.cutOff)
           : a.action === 'validate'
-            ? [...statements].reverse().find((s) => !s.debitedOn && s.cutOffOn < now)
+            ? [...statements].reverse().find((s) => !s.debitedOn && s.cutOffOn < today)
             : undefined
         if (!target)
           throw new DomainError(
@@ -191,7 +193,7 @@ export function registerCardTools(server: McpServer, userId: string): void {
           target.id,
           a.action === 'validate' ? a.debitedOn! : null,
         )
-        return ok({ card: card.name, statement: statementView(updated) })
+        return ok({ card: card.name, statement: statementView(updated, today) })
       }),
   )
 }

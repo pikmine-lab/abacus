@@ -417,12 +417,14 @@ export function LevyForm({
           <Field label={superseding ? t('newValuesFrom') : t('validFrom')} name="validFrom">
             <DateField
               name="validFrom"
+              today={today}
               defaultValue={superseding ? undefined : (draft?.validFrom ?? today)}
             />
           </Field>
           <Field label={t('validTo')} name="validTo">
             <DateField
               name="validTo"
+              today={today}
               defaultValue={superseding ? undefined : (draft?.validTo ?? undefined)}
             />
           </Field>
@@ -440,11 +442,16 @@ export function LevyForm({
         />
         <div className="grid grid-cols-2 gap-3">
           <Field label={ts('verifiedOn')} name="verifiedOn">
-            <DateField name="verifiedOn" defaultValue={superseding ? today : (draft?.verifiedOn ?? today)} />
+            <DateField
+              name="verifiedOn"
+              today={today}
+              defaultValue={superseding ? today : (draft?.verifiedOn ?? today)}
+            />
           </Field>
           <Field label={ts('reviewOn')} name="reviewOn">
             <DateField
               name="reviewOn"
+              today={today}
               defaultValue={superseding ? undefined : (draft?.reviewOn ?? undefined)}
             />
           </Field>

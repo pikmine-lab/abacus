@@ -1,4 +1,4 @@
-import { auth } from '@abacus/core/auth'
+import { auth } from '@abacus/auth'
 import { oauthProviderAuthServerMetadata } from '@better-auth/oauth-provider'
 
 // RFC 8414 inserts the well-known segment before the issuer's path, and the

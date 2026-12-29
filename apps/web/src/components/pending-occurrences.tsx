@@ -78,12 +78,14 @@ export interface PendingItem {
 export function PendingOccurrences({
   items,
   back,
+  today,
   aheadInPanel,
 }: {
   /** Oldest first, as the service lists them. */
   items: PendingItem[]
   /** Where a failed action comes back to, with its message. */
   back: string
+  today: string
   /**
    * The ones still ahead open in a side panel rather than unfold in place:
    * inside a card set beside the page's figure, unfolding them would push the
@@ -101,6 +103,7 @@ export function PendingOccurrences({
         key={`${item.commitmentId}-${item.dueOn}`}
         item={item}
         back={back}
+        today={today}
         after={first === item.dueOn ? null : first}
       />
     )
@@ -147,10 +150,12 @@ export function PendingOccurrences({
 function PendingRow({
   item,
   back,
+  today,
   after,
 }: {
   item: PendingItem
   back: string
+  today: string
   /** The older occurrence of the same commitment this one waits for, if any. */
   after: string | null
 }) {
@@ -256,7 +261,7 @@ function PendingRow({
               )}
               {dateOpen && (
                 <div className="w-40">
-                  <DateField name="date" defaultValue={item.dueOn} />
+                  <DateField name="date" today={today} defaultValue={item.dueOn} />
                 </div>
               )}
               <Button size="sm" type="submit" className="h-7" disabled={placement !== undefined && !quantity}>

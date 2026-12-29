@@ -20,6 +20,7 @@
 #
 # Actions are pinned by commit rather than by tag: a tag is a moving target its
 # owner can repoint (see the tj-actions/changed-files leak, 2025).
+# scripts/checks/pinned-actions.mjs refuses any other.
 name: CI
 
 on:
@@ -46,11 +47,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # The check reads back to the merge base against origin/main, which
+          # The checks read back to the merge base against origin/main, which
           # the shallow single-branch clone checkout takes by default has
           # neither of.
           fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 26
       - run: scripts/checks/migration-numbers.sh
+      - run: node scripts/checks/migration-modified.mjs
 
   # baudrier check-agents-md CI job, version 2.
   #
@@ -69,7 +74,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
-          node-version: 24
+          node-version: 26
       - name: Check AGENTS.md and CLAUDE.md
         env:
           BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
@@ -103,10 +108,20 @@ jobs:
         with:
           # A pull request runs only what changed since its merge base with main.
           fetch-depth: 0
+      # Every commit, not only those of the pull request: a secret removed since
+      # is still public. The log names the file and the line, never the value,
+      # and nothing is sent to a provider to be verified. The action runs its
+      # image by tag unless told otherwise, hence the digest.
+      - name: Look for secrets in the history
+        uses: trufflesecurity/trufflehog@3dc82c45120c916f3c5bbc5d56f4a75bbb70cb47 # v3.101.0
+        with:
+          head: HEAD
+          version: 3.101.0@sha256:690ced359cf0dbb746e191ec3e418e0624aeb7af919944128137ce5220e0bdbf
+          extra_args: --no-verification --fail-on-scan-errors --config=scripts/checks/secrets.yaml
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
-          node-version: 24
+          node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # The browser an agent validates a screen with is the repository's own,
@@ -114,6 +129,9 @@ jobs:
       - run: pnpm exec agent-browser --version
       - run: pnpm lint
       - run: node scripts/checks/test-placement.mjs
+      - run: node scripts/checks/architecture/check.mjs
+      - run: node scripts/checks/tsconfig.mjs
+      - run: node scripts/checks/pinned-actions.mjs
       - run: pnpm typecheck
       # The web driver of the use case suite plays its cases in Chromium.
       - run: pnpm --filter @abacus/web exec playwright install --with-deps chromium --only-shell
@@ -147,6 +165,11 @@ jobs:
           fi
       - if: github.event_name == 'pull_request' && steps.scope.outputs.run == 'affected'
         run: pnpm pipeline --base "origin/${{ github.base_ref }}"
+      # Reads the coverage reports the package tests just left, or that the
+      # cache brought back. Only on a pull request: elsewhere there is no
+      # change to measure.
+      - if: github.event_name == 'pull_request' && steps.scope.outputs.run == 'affected'
+        run: node scripts/checks/changed-lines-coverage.mjs --base "origin/${{ github.base_ref }}"
       - if: github.event_name != 'pull_request'
         run: pnpm pipeline --full --no-cache
       # `pnpm typecheck` already covers the web app, the route types Next
@@ -228,7 +251,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
-          node-version: 24
+          node-version: 26
       # The provisioner has zero dependencies (Node runs the TypeScript
       # directly), so nothing is installed in the job that holds the token.
       - name: Reconcile Dokploy against the repository

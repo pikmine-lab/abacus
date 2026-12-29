@@ -1,5 +1,3 @@
-import { auth } from '@abacus/core/auth'
-import { today } from '@abacus/core/domain/period'
 import { listAccounts } from '@abacus/core/services/accounts'
 import {
   assetHistory,
@@ -10,8 +8,7 @@ import {
   positions,
   refreshQuotes,
 } from '@abacus/core/services/investments'
-import { headers } from 'next/headers'
-import { notFound, redirect } from 'next/navigation'
+import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { BalanceChart } from '@/components/balance-chart'
 import { Block, Figure, FigureRow } from '@/components/composition'
@@ -21,6 +18,7 @@ import { PageBody, PageHeader } from '@/components/page-shell'
 import { WindowTabs } from '@/components/window-tabs'
 import { resolveChartWindow } from '@/lib/chart-window'
 import { getFormat } from '@/lib/format-server'
+import { requestContext } from '@/lib/request-context'
 import { sorter } from '@/lib/sort'
 
 export const dynamic = 'force-dynamic'
@@ -33,9 +31,7 @@ export default async function AssetPage({
   params: Promise<{ assetId: string }>
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const session = await auth.api.getSession({ headers: await headers() })
-  if (!session) redirect('/login')
-  const userId = session.user.id
+  const { userId, today } = await requestContext()
   const t = await getTranslations('investments')
   const format = await getFormat()
   const { assetId } = await params
@@ -65,7 +61,7 @@ export default async function AssetPage({
   const lastPrice = history.length > 0 ? Number(history[history.length - 1]!.price) : null
   // The window is cut here rather than in SQL: a year of closes is 256 points,
   // which the page already holds to say how many sessions are known.
-  const from = history[0] ? resolveChartWindow(query, today(), history[0].quotedOn).from : null
+  const from = history[0] ? resolveChartWindow(query, today, history[0].quotedOn).from : null
   const shown = from === null ? [] : history.filter((point) => point.quotedOn >= from)
 
   return (
@@ -79,7 +75,7 @@ export default async function AssetPage({
         }
       >
         {/* Only what no source quotes takes a price by hand: a quoted one has its answer. */}
-        {!asset.instrumentId && <HandPriceEntry assetId={asset.id} name={asset.name} today={today()} />}
+        {!asset.instrumentId && <HandPriceEntry assetId={asset.id} name={asset.name} today={today} />}
       </PageHeader>
       <PageBody className="@container gap-10">
         {/* The figure that dominates beside what explains it: a holding's worth
@@ -135,7 +131,7 @@ export default async function AssetPage({
                   lineId: 'price',
                   balance: Number(point.price),
                 }))}
-                today={today()}
+                today={today}
                 // A price is not read against zero: forcing it in draws a share
                 // at 709 € as a flat line and hides the very move being looked at.
                 zeroBased={false}
@@ -149,6 +145,7 @@ export default async function AssetPage({
         {mine.length > 0 && (
           <Block label={t('words.operations')} className="gap-2">
             <OperationRows
+              today={today}
               sorter={operationSort}
               showAsset={false}
               split
