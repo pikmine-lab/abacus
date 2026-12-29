@@ -1,10 +1,10 @@
 // Who calls out over the network: packages/market, for public prices and
 // rates, and nobody else. Everything personal is declared, never fetched.
 //
-// A package is refused the global fetch, and the modules that open a
-// connection. An interface may fetch what its own server answers, at an address
-// that shows it: a path written in the call. A call made by a library is not
-// seen here.
+// A package is refused the globals that go out (fetch, WebSocket, EventSource,
+// navigator.sendBeacon), and the modules that open a connection. An interface
+// may call what its own server answers, at an address that shows it: a path
+// written in the call. A call made by a library is not seen here.
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -15,7 +15,8 @@ import { foldersOf, nothingToCheck, sourcesIn } from './files.mjs'
 /** The module of market data, and the test tools, which serve and call local addresses. */
 const GO_OUT = new Set(['market', 'test-harness', 'use-cases', 'use-case-language'])
 
-const CONNECTING_MODULE = /^(node:)?(https?|net)$|^undici(\/|$)/
+const CONNECTING_MODULE = /^(node:)?(https?|http2|net|tls|dgram)$|^undici(\/|$)/
+const GOING_OUT = new Set(['fetch', 'WebSocket', 'EventSource'])
 const GLOBAL_OBJECTS = new Set(['globalThis', 'window', 'self', 'global'])
 
 export function checkOutbound(root) {
@@ -43,7 +44,7 @@ export function checkOutbound(root) {
     'apps',
     { ownPaths: true },
     (what) =>
-      `uses ${what} on something else than a path written in the call. An interface fetches its own routes only: write the address there, as in fetch('/api/…'). Public prices and rates are read by packages/market, through an entry of @abacus/application.`,
+      `uses ${what} on something else than a path written in the call. An interface calls its own routes only: write the address there, as in fetch('/api/…'). Public prices and rates are read by packages/market, through an entry of @abacus/application.`,
   )
   return findings
 }
@@ -52,8 +53,8 @@ let compiler
 
 /**
  * What a source file uses to go out, with its line. With `ownPaths`, as for an
- * interface, a fetch of a written path is let through and imports are not read:
- * a server listens with the same modules.
+ * interface, a call to a written path is let through and imports are not read: a
+ * server listens with the same modules.
  */
 function outboundIn(source, file, { ownPaths }) {
   compiler ??= new API()
@@ -63,12 +64,13 @@ function outboundIn(source, file, { ownPaths }) {
   const found = []
   const add = (what, node) => found.push({ what, line: source.slice(0, node.end).split('\n').length })
   const visit = (node, parent) => {
-    const fetches = node.kind === SyntaxKind.CallExpression && isFetch(node.expression, node)
-    if (ownPaths && fetches && isOwnPath(node.arguments[0])) {
+    const calls = node.kind === SyntaxKind.CallExpression || node.kind === SyntaxKind.NewExpression
+    if (ownPaths && calls && goingOut(node.expression, node) && isOwnPath(node.arguments?.[0])) {
       for (const argument of node.arguments) visit(argument, node)
       return
     }
-    if (isFetch(node, parent)) add('fetch', node)
+    const global = goingOut(node, parent)
+    if (global) add(global, node)
     else if (!ownPaths && isImported(node, parent) && CONNECTING_MODULE.test(node.text)) add(node.text, node)
     node.forEachChild((child) => visit(child, node))
   }
@@ -86,22 +88,32 @@ const NAMES_A_MEMBER = new Set([
   SyntaxKind.MethodSignature,
   SyntaxKind.JsxAttribute,
 ])
-const NAMES_A_TYPE = new Set([SyntaxKind.TypeQuery, SyntaxKind.QualifiedName])
+const NAMES_A_TYPE = new Set([SyntaxKind.TypeQuery, SyntaxKind.TypeReference, SyntaxKind.QualifiedName])
 
-/** The global fetch, called or handed over, by its name alone or taken from the global object. */
-function isFetch(node, parent) {
+/**
+ * The global that goes out a node stands for, called or handed over, by its name
+ * alone or taken from the global object; undefined for anything else.
+ */
+function goingOut(node, parent) {
   if (node.kind === SyntaxKind.Identifier)
-    return (
-      node.text === 'fetch' &&
+    return GOING_OUT.has(node.text) &&
       !NAMES_A_TYPE.has(parent.kind) &&
       !(NAMES_A_MEMBER.has(parent.kind) && parent.name.pos === node.pos)
-    )
-  const member =
-    node.kind === SyntaxKind.PropertyAccessExpression
-      ? node.name
-      : node.kind === SyntaxKind.ElementAccessExpression && node.argumentExpression
-  return Boolean(member) && member.text === 'fetch' && GLOBAL_OBJECTS.has(node.expression.text)
+      ? node.text
+      : undefined
+  const member = memberOf(node)
+  if (GOING_OUT.has(member) && GLOBAL_OBJECTS.has(node.expression.text)) return member
+  const owner = member === 'sendBeacon' && (node.expression.text ?? memberOf(node.expression))
+  return owner === 'navigator' ? 'navigator.sendBeacon' : undefined
 }
+
+/** The member an expression takes from an object, `a.b` or `a['b']`. */
+const memberOf = (node) =>
+  node.kind === SyntaxKind.PropertyAccessExpression
+    ? node.name.text
+    : node.kind === SyntaxKind.ElementAccessExpression
+      ? node.argumentExpression?.text
+      : undefined
 
 /** The name of a module, where it is imported, exported from or required. */
 const isImported = (node, parent) =>

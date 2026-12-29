@@ -9,7 +9,7 @@ test('a repository that calls nobody passes', () => {
   assert.deepEqual(found(), [])
 })
 
-test('a package that reaches the global fetch is refused, however it is written', () => {
+test('a package that reaches a global that goes out is refused, however it is written', () => {
   for (const line of [
     "fetch('https://example.com')",
     "fetch('/api/x')",
@@ -19,6 +19,11 @@ test('a package that reaches the global fetch is refused, however it is written'
     'globalThis.fetch(url)',
     "globalThis['fetch'](url)",
     'export const { fetch: get } = globalThis',
+    "new WebSocket('wss://example.com')",
+    "new EventSource('https://example.com')",
+    'new globalThis.WebSocket(url)',
+    'export const Live = EventSource',
+    'navigator.sendBeacon(url)',
   ])
     assert.deepEqual(
       found({ 'packages/ledger/src/balance.ts': `${line}\n` }),
@@ -32,6 +37,9 @@ test('a package that imports what opens a connection is refused, however it is i
     "import { get } from 'node:http'",
     "import https from 'node:https'",
     "import { connect } from 'node:net'",
+    "import { connect } from 'node:http2'",
+    "import { connect } from 'node:tls'",
+    "import { createSocket } from 'node:dgram'",
     "import { request } from 'undici'",
     "import { get } from 'http'",
     "export * from 'undici'",
@@ -80,6 +88,8 @@ test('a fetch that is not the global one, and a text that names it, pass', () =>
         'export const read = (handler) => handler.fetch(1)',
         'export const handler = { fetch: (request) => request, fetcher: 1 }',
         'export class Reader { fetch() {} }',
+        'export type Live = (socket: WebSocket, events: EventSource) => void',
+        'export const beacon = (radio) => radio.sendBeacon(1)',
         '',
       ].join('\n'),
     }),
@@ -93,6 +103,8 @@ test('an interface may fetch a path of its own', () => {
       'apps/web/src/components/search.tsx': [
         "fetch('/api/x')",
         "window.fetch('/api/x', { method: 'POST' })",
+        "new EventSource('/api/x')",
+        "navigator.sendBeacon('/api/x', data)",
         // biome-ignore lint/suspicious/noTemplateCurlyInString: the source of a file, not a template.
         'fetch(`/api/x?q=${encodeURIComponent(term)}`)',
         '',
@@ -116,6 +128,11 @@ test('an interface that fetches anything but a written path of its own is refuse
     'fetch(`/${path}`)',
     'export const get = fetch',
     'globalThis.fetch(url)',
+    "new EventSource('https://example.com')",
+    'new WebSocket(url)',
+    "navigator.sendBeacon('https://example.com', data)",
+    'window.navigator.sendBeacon(url)',
+    "navigator['sendBeacon'](url)",
   ])
     assert.deepEqual(
       found({ 'apps/web/src/lib/x.ts': `${call}\n` }),
