@@ -288,6 +288,7 @@ export default async function InvestmentsPage({
                     <ActionCard label={t('page.toConfirm')} scrolls>
                       <PendingOccurrences
                         back={PATH}
+                        today={now}
                         aheadInPanel
                         items={pendingPlacements.map((p) => ({
                           commitmentId: p.commitment.id,
@@ -452,6 +453,7 @@ export default async function InvestmentsPage({
                 <EmptyLine>{t('page.noOperation')}</EmptyLine>
               ) : (
                 <OperationRows
+                  today={now}
                   sorter={operationSort}
                   operations={operations.map((operation) => ({
                     id: operation.id,

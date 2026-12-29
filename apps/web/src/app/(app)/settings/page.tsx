@@ -233,6 +233,7 @@ export default async function SettingsPage({
               activities={activities}
               others={actors.filter((a) => a.id !== shown.id).map((a) => ({ id: a.id, name: a.name }))}
               listHref={listHref}
+              today={today}
               back={back}
             />
           ) : (

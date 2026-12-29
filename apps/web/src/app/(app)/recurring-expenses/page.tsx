@@ -273,6 +273,7 @@ export default async function RecurringExpensesPage({
                 <ActionCard label={t('toConfirm')} scrolls>
                   <PendingOccurrences
                     back={PATH}
+                    today={now}
                     aheadInPanel
                     items={pendingOut.map((p) => ({
                       commitmentId: p.commitment.id,

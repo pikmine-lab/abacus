@@ -179,10 +179,13 @@ function fromIsoDay(iso: string): Date {
 
 export function DateField({
   name,
+  today,
   defaultValue,
   onValueChange,
 }: {
   name: string
+  /** The current day of the person, "YYYY-MM-DD": the calendar marks it, and an empty field opens on it. */
+  today: string
   defaultValue?: string
   /** Receives the day as "YYYY-MM-DD", for callers that derive from it. */
   onValueChange?: (day: string) => void
@@ -210,6 +213,7 @@ export function DateField({
           <Calendar
             mode="single"
             locale={CALENDAR_LOCALE[language]}
+            today={fromIsoDay(today)}
             selected={date}
             defaultMonth={date}
             onSelect={(d) => {

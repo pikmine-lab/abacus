@@ -192,7 +192,7 @@ export default async function AccountsPage({
             <AmountInput name="openingBalance" negatable placeholder={t('fields.amountPlaceholder')} />
           </Field>
           <Field label={t('fields.openedOn')} name="openedOn">
-            <DateField name="openedOn" />
+            <DateField name="openedOn" today={now} />
           </Field>
         </div>
         <SubmitButton className="self-start">{t('newAccount.submit')}</SubmitButton>

@@ -145,6 +145,7 @@ export function ActivityForm({
   categories,
   accounts,
   attached,
+  today,
   onSuccess,
 }: {
   /** Present when correcting an existing activity instead of declaring one. */
@@ -156,6 +157,7 @@ export function ActivityForm({
   accounts: Option[]
   /** Those it already lives on. */
   attached?: string[]
+  today: string
   onSuccess?: () => void
 }) {
   const t = useTranslations('activity')
@@ -215,7 +217,7 @@ export function ActivityForm({
           />
           <div className="grid grid-cols-2 gap-3">
             <Field label={t('form.startedOn')} name="startedOn">
-              <DateField name="startedOn" defaultValue={activity?.startedOn ?? undefined} />
+              <DateField name="startedOn" today={today} defaultValue={activity?.startedOn ?? undefined} />
             </Field>
             <Field label={t('form.currency')} name="currency">
               <CurrencySelect defaultValue={activity?.currency ?? 'EUR'} />
@@ -374,7 +376,13 @@ export function ActivityFiche({
       back={back}
     >
       <p className="mb-4 text-[12px] text-faint">{t('fiche.intro')}</p>
-      <ActivityForm activity={activity} categories={categories} accounts={accounts} attached={attached} />
+      <ActivityForm
+        activity={activity}
+        categories={categories}
+        accounts={accounts}
+        attached={attached}
+        today={today}
+      />
 
       {business && (
         <FicheSection label={t('fiche.exceptions')}>
@@ -419,7 +427,7 @@ export function ActivityFiche({
           <ActionForm action={closeActivityAction} className="flex-row flex-wrap items-end gap-2">
             <input type="hidden" name="activityId" value={activity.id} />
             <Field label={t('fiche.lastDay')} name="closedOn" className="w-44">
-              <DateField name="closedOn" defaultValue={today} />
+              <DateField name="closedOn" today={today} defaultValue={today} />
             </Field>
             <SubmitButton variant="destructive">
               <ArchiveIcon />

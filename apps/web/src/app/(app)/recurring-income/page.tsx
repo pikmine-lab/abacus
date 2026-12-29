@@ -130,6 +130,7 @@ export default async function RecurringIncomePage({
                 <ActionCard label={t('toConfirm')} scrolls>
                   <PendingOccurrences
                     back={PATH}
+                    today={now}
                     aheadInPanel
                     items={pendingIn.map((p) => ({
                       commitmentId: p.commitment.id,

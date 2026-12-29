@@ -65,7 +65,7 @@ export function InvestmentPlanForm({ options, today }: { options: PlacementOptio
       </div>
       <div className="grid grid-cols-2 gap-3">
         <Field label={t('firstDueOn')} name="firstDueOn">
-          <DateField name="firstDueOn" defaultValue={today} />
+          <DateField name="firstDueOn" today={today} defaultValue={today} />
         </Field>
         <Field label={t('activity')}>
           <FormSelect

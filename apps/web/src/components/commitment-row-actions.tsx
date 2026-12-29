@@ -73,7 +73,7 @@ export function CommitmentRowActions({
   accountName: string
   /** Financings only: the written plan, so it can be revised from here. */
   schedule?: ScheduleLine[]
-  today?: string
+  today: string
   /** References the commitment may point at; enables the correction panel. */
   options?: CommitmentOptions
   defaults?: {
@@ -138,7 +138,7 @@ export function CommitmentRowActions({
             {t('annotateJudgment')}
           </DropdownMenuItem>
         )}
-        {options && today && (
+        {options && (
           <DropdownMenuItem onSelect={() => setMoving(true)}>
             <ArrowRightLeftIcon />
             {t('changeAccount')}
@@ -177,7 +177,7 @@ export function CommitmentRowActions({
               </div>
             </Field>
             <Field label={tForm('effectiveOn')} name="effectiveOn" className="w-44">
-              <DateField name="effectiveOn" defaultValue={today} />
+              <DateField name="effectiveOn" today={today} defaultValue={today} />
             </Field>
             <SubmitButton className="self-start">{tForm('save')}</SubmitButton>
           </ActionForm>
@@ -211,7 +211,7 @@ export function CommitmentRowActions({
               {t(incoming ? 'moveIncoming' : 'moveOutgoing', { account: accountName })}
             </DialogDescription>
           </DialogHeader>
-          {options && today && (
+          {options && (
             <MoveAccountForm
               commitmentId={commitmentId}
               incoming={incoming}
@@ -256,6 +256,7 @@ export function CommitmentRowActions({
                   incoming={incoming}
                   defaults={{ label, ...defaults }}
                   options={options}
+                  today={today}
                   onDone={() => setEditing(false)}
                 />
               )
@@ -278,7 +279,7 @@ export function CommitmentRowActions({
                 commitmentId={commitmentId}
                 installments={schedule}
                 currency={currency}
-                today={today ?? ''}
+                today={today}
                 onDone={() => setRevising(false)}
               />
             )}
@@ -297,7 +298,7 @@ export function CommitmentRowActions({
             <input type="hidden" name="commitmentId" value={commitmentId} />
             <FieldErrors.Provider value={cancelState.fields}>
               <Field label={t('stopOn')} name="effectiveOn" className="w-44">
-                <DateField name="effectiveOn" defaultValue={today} />
+                <DateField name="effectiveOn" today={today} defaultValue={today} />
               </Field>
             </FieldErrors.Provider>
           </form>

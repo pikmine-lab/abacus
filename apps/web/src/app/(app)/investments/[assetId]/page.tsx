@@ -145,6 +145,7 @@ export default async function AssetPage({
         {mine.length > 0 && (
           <Block label={t('words.operations')} className="gap-2">
             <OperationRows
+              today={today}
               sorter={operationSort}
               showAsset={false}
               split

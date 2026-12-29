@@ -42,7 +42,7 @@ export function CommitmentRow({
   showJudgment: boolean
   /** Financings only: the written plan, revised from the row's menu. */
   schedule?: ScheduleLine[]
-  today?: string
+  today: string
   /** References the row's correction panel offers; without them, no panel. */
   options?: CommitmentOptions
   /**
