@@ -90,6 +90,9 @@ export const auth = betterAuth({
       // has not expired.
       allowPublicClientPrelogin: true,
       extensions: [{ clientDiscovery: preregisteredClientDiscovery(PREREGISTERED_CLIENTS) }],
+      // Clients come from their metadata document or from oauth-clients.ts,
+      // never from a person: no account creates, reads or changes one.
+      clientPrivileges: () => false,
       schema: {
         oauthClient: { modelName: 'auth_oauth_client' },
         oauthResource: { modelName: 'auth_oauth_resource' },
