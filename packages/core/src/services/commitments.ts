@@ -55,7 +55,7 @@ import {
   setMovementSharesIn,
 } from './advances.ts'
 import { currentDayOf } from './day.ts'
-import { eurRateLatest, type RateNeed, type Rates, readRates, toEur } from './fx.ts'
+import { eurRateLatest, type RateNeed, type Rates, toEur, writeAtRates } from './fx.ts'
 import { recordOperationIn } from './investments.ts'
 import { correctMovementIn, declareMovementIn, deleteMovementIn, rateNeedsOf } from './movements.ts'
 
@@ -184,10 +184,9 @@ export async function createSubscription(
   input: SubscriptionInput,
   history?: HistoryFetcher,
 ): Promise<Commitment> {
-  const sql = db()
-  const today = await currentDayOf(userId, sql)
-  const rates = await readRates(currencyNeeds(input.currency, today), history)
-  return await sql.begin(async (tx) => {
+  const today = await currentDayOf(userId)
+  const needs = () => currencyNeeds(input.currency, today)
+  return await writeAtRates(needs, history, async (tx, rates) => {
     await requireRefs(tx, userId, input.actorId, input.accountId)
     if (input.cardId)
       await requireCardFor(tx, userId, input.cardId, {
@@ -308,10 +307,9 @@ export async function createFinancing(
   input: FinancingInput,
   history?: HistoryFetcher,
 ): Promise<Commitment> {
-  const sql = db()
-  const today = await currentDayOf(userId, sql)
-  const rates = await readRates(currencyNeeds(input.currency, today), history)
-  return await sql.begin(async (tx) => {
+  const today = await currentDayOf(userId)
+  const needs = () => currencyNeeds(input.currency, today)
+  return await writeAtRates(needs, history, async (tx, rates) => {
     await requireRefs(tx, userId, input.actorId, input.accountId)
     if (input.cardId)
       await requireCardFor(tx, userId, input.cardId, {
@@ -605,14 +603,17 @@ export async function changeAmount(
   effectiveOn?: string,
   opts: { currency?: string; history?: HistoryFetcher } = {},
 ): Promise<Commitment> {
-  const sql = db()
-  const today = await currentDayOf(userId, sql)
+  const today = await currentDayOf(userId)
   // Read only when the currency changes: a plain price change must not depend
   // on the network.
-  const billed = opts.currency === undefined ? undefined : await getCommitment(sql, userId, id, today)
-  const changes = billed !== undefined && opts.currency?.toUpperCase() !== billed.currency
-  const rates = await readRates(changes ? currencyNeeds(opts.currency, today) : [], opts.history)
-  return await sql.begin(async (tx) => {
+  const needs = async (sql: Executor) => {
+    if (opts.currency === undefined) return []
+    const billed = await getCommitment(sql, userId, id, today)
+    return !billed || opts.currency.toUpperCase() === billed.currency
+      ? []
+      : currencyNeeds(opts.currency, today)
+  }
+  return await writeAtRates(needs, opts.history, async (tx, rates) => {
     const commitment = await getCommitmentForUpdate(tx, userId, id, today)
     if (!commitment) throw new DomainError('commitment_not_found', `No commitment ${id} for this user`)
     // The billing currency moves with the price and nothing else: it is what
@@ -1199,10 +1200,9 @@ export async function confirmNextOccurrence(
   } = {},
   history?: HistoryFetcher,
 ): Promise<ConfirmedOccurrence> {
-  const sql = db()
-  const today = await currentDayOf(userId, sql)
-  const rates = await readRates(await occurrenceRateNeeds(sql, userId, id, today, overrides), history)
-  return await sql.begin(async (tx) => {
+  const today = await currentDayOf(userId)
+  const needs = (sql: Executor) => occurrenceRateNeeds(sql, userId, id, today, overrides)
+  return await writeAtRates(needs, history, async (tx, rates) => {
     const commitment = await getCommitmentForUpdate(tx, userId, id, today)
     if (!commitment) throw new DomainError('commitment_not_found', `No commitment ${id} for this user`)
     if (commitment.cancelledOn) throw new DomainError('cancelled', 'This commitment is cancelled')
@@ -1328,9 +1328,9 @@ export async function confirmNextOccurrence(
 }
 
 /**
- * The rate the next occurrence converts at, read before the transaction and so
- * without its locks: confirmed by someone else in between, the occurrence is
- * another one, whose rate was not read, and the confirmation is refused.
+ * The rate the next occurrence converts at. Confirmed by someone else before the
+ * transaction locks the commitment, that occurrence is no longer the next one,
+ * and writeAtRates reads the rate of the one that is.
  */
 async function occurrenceRateNeeds(
   sql: Executor,
@@ -1418,10 +1418,9 @@ export async function reviseSchedule(
   lines: ScheduleRevisionLine[],
   history?: HistoryFetcher,
 ): Promise<Commitment> {
-  const sql = db()
-  const today = await currentDayOf(userId, sql)
-  const rates = await readRates(await revisionRateNeeds(sql, userId, id, today, lines), history)
-  return await sql.begin(async (tx) => {
+  const today = await currentDayOf(userId)
+  const needs = (sql: Executor) => revisionRateNeeds(sql, userId, id, today, lines)
+  return await writeAtRates(needs, history, async (tx, rates) => {
     const commitment = await getCommitmentForUpdate(tx, userId, id, today)
     if (!commitment) throw new DomainError('commitment_not_found', `No commitment ${id} for this user`)
     if (commitment.kind !== 'financing')

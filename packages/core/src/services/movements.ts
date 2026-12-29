@@ -30,7 +30,7 @@ import type { SortChoice, SortFields } from '../domain/sort.ts'
 import type { Account, Activity, Actor, Invoice, Movement, ShareState } from '../domain/types.ts'
 import { refundShareFor, setMovementSharesIn } from './advances.ts'
 import { currentDayOf } from './day.ts'
-import { NO_RATES, type RateNeed, type Rates, readRates, toEur } from './fx.ts'
+import { NO_RATES, type RateNeed, type Rates, toEur, writeAtRates } from './fx.ts'
 
 export interface DeclareMovementInput {
   happenedOn: string
@@ -221,7 +221,7 @@ export function rateNeedsOf(
 /**
  * Transaction-aware variant, so other services (commitment confirmation,
  * balance adjustments) can declare a movement inside their own transaction.
- * What it converts at was read before that transaction opened (see readRates).
+ * What it converts at was read before that transaction opened (see writeAtRates).
  */
 export async function declareMovementIn(
   tx: Executor,
@@ -580,9 +580,11 @@ export async function declareMovement(
   input: DeclareMovementInput,
   history?: HistoryFetcher,
 ): Promise<Movement> {
-  const rates = await readRates(rateNeedsOf(input), history)
-  const sql = db()
-  return await sql.begin(async (tx) => declareMovementIn(tx, userId, input, rates))
+  return await writeAtRates(
+    () => rateNeedsOf(input),
+    history,
+    (tx, rates) => declareMovementIn(tx, userId, input, rates),
+  )
 }
 
 export type { MovementFilters, MovementSelection }
@@ -690,9 +692,11 @@ export async function correctMovement(
   input: CorrectMovementInput,
   history?: HistoryFetcher,
 ): Promise<Movement> {
-  const sql = db()
-  const rates = await readRates(await correctionRateNeeds(sql, userId, id, input), history)
-  return await sql.begin(async (tx) => await correctMovementIn(tx, userId, id, input, rates))
+  return await writeAtRates(
+    (sql) => correctionRateNeeds(sql, userId, id, input),
+    history,
+    (tx, rates) => correctMovementIn(tx, userId, id, input, rates),
+  )
 }
 
 /** The rate a correction converts at: only one that restates a foreign amount without its euros. */
@@ -716,7 +720,7 @@ async function correctionRateNeeds(
 /**
  * Transaction-aware variant, so a schedule revision can correct the movements
  * of the installments it touches inside its own transaction. What it converts
- * at was read before that transaction opened (see readRates).
+ * at was read before that transaction opened (see writeAtRates).
  */
 export async function correctMovementIn(
   tx: Executor,

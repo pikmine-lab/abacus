@@ -5,6 +5,7 @@ import { after, before, beforeEach, test } from 'node:test'
 import type { HistoryFetcher } from '@abacus/market'
 import { db } from '../src/db/client.ts'
 import { DomainError } from '../src/domain/errors.ts'
+import { addPeriod } from '../src/domain/period.ts'
 import { closeAccount, createAccount } from '../src/services/accounts.ts'
 import { createActor } from '../src/services/actors.ts'
 import { createActivity } from '../src/services/catalog.ts'
@@ -154,8 +155,8 @@ test('reading rates never refuses: the refusal waits for whoever asks for that r
   refuses(() => rates('dollars', on), 'bad_currency')
   refuses(() => unknown('XXX', on), 'no_exchange_rate')
   // Neither the day nor the currency was read.
-  refuses(() => rates('USD', daysAgo(4)), 'no_exchange_rate')
-  refuses(() => NO_RATES('USD', on), 'no_exchange_rate')
+  refuses(() => rates('USD', daysAgo(4)), 'rate_not_read')
+  refuses(() => NO_RATES('USD', on), 'rate_not_read')
 })
 
 test('once a rate is refused the source is left alone, and the stored closes still answer', async () => {
@@ -172,11 +173,14 @@ test('once a rate is refused the source is left alone, and the stored closes sti
     down,
   )
   assert.equal(asked, 1)
-  for (const days of [10, 20])
+  const refuses = (days: number, code: string) =>
     assert.throws(
       () => rates('USD', daysAgo(days)),
-      (e: DomainError) => e.code === 'no_exchange_rate',
+      (e: DomainError) => e.code === code,
     )
+  refuses(10, 'no_exchange_rate')
+  // Never asked for: nothing says it has no rate.
+  refuses(20, 'rate_not_read')
   // Five days after the last close, then on a day that has its own.
   assert.equal(rates('USD', daysAgo(45)).on, daysAgo(50))
   assert.equal(rates('USD', daysAgo(60)).on, daysAgo(60))
@@ -375,30 +379,142 @@ test('no source is asked when the gesture needs no rate', async () => {
   assert.deepEqual(open, [])
 })
 
-test('an occurrence settled by someone else while its rate was read is refused, and nothing is written', async () => {
-  const ledger = await seedLedger()
-  const { id } = await createSubscription(
-    ledger.user,
-    { ...subscription(ledger), firstDueOn: daysAgo(200) },
-    quiet,
-  )
+/** The closes of a year, each day at its own rate: an amount says which day it was converted on. */
+const RISING = yearOfCloses().map((close, ago) => ({ ...close, price: String(0.5 + ago / 1000) }))
+const rising: HistoryFetcher = async () => RISING
+const eurosOn = (day: string, amount: number) =>
+  (amount * Number(RISING.find(({ quotedOn }) => quotedOn === day)!.price)).toFixed(2)
+
+/** A source that keeps its answer until told, once this many gestures wait for it. */
+function heldSource(gestures = 1) {
+  const reached = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<void>()
+  let waiting = 0
+  const history: HistoryFetcher = async () => {
+    waiting += 1
+    if (waiting === gestures) reached.resolve()
+    await answer.promise
+    return RISING
+  }
+  return { history, reached: reached.promise, answer: answer.resolve }
+}
+
+/** Starts a gesture, does something else for good while its rates are read, then lets it go on. */
+async function overtaken<T>(
+  gesture: (history: HistoryFetcher) => Promise<T>,
+  elsewhere: () => Promise<unknown>,
+): Promise<T> {
   await forgetRates()
-  let overtaken = false
-  const overtaking: HistoryFetcher = async () => {
-    // Bounded, so a commitment locked while the source answers fails here
-    // instead of waiting for itself.
-    await db().begin(async (tx) => {
-      await tx`set local lock_timeout = '1s'`
-      await tx`update commitment set next_due_on = ${daysAgo(170)} where id = ${id}`
-    })
-    overtaken = true
-    return yearOfCloses()
+  const source = heldSource()
+  const result = gesture(source.history)
+  await Promise.race([source.reached, result])
+  await elsewhere()
+  source.answer()
+  return await result
+}
+
+const written = async (user: string) =>
+  (await listMovements(user))
+    .map(({ happenedOn, amount, originalAmount }) => ({ happenedOn, amount, originalAmount }))
+    .sort((a, b) => (a.happenedOn < b.happenedOn ? -1 : 1))
+
+const dueDays = (first: string, count: number) =>
+  Array.from({ length: count }, (_, index) => addPeriod(first, 'month', index))
+
+test('an occurrence confirmed elsewhere while its rate was read lets the next one be confirmed', async () => {
+  const ledger = await seedLedger()
+  const { user } = ledger
+  const [first, second] = dueDays(daysAgo(200), 2) as [string, string]
+  const { id } = await createSubscription(user, { ...subscription(ledger), firstDueOn: first }, quiet)
+
+  const { movement } = await overtaken(
+    (history) => confirmNextOccurrence(user, id, {}, history),
+    () => confirmNextOccurrence(user, id, {}, rising),
+  )
+  assert.equal(movement.happenedOn, second)
+  assert.deepEqual(
+    await written(user),
+    [first, second].map((day) => ({ happenedOn: day, amount: eurosOn(day, 10), originalAmount: '10.00' })),
+  )
+})
+
+test('five confirmations sent at once settle five occurrences, each at its own rate', async () => {
+  const ledger = await seedLedger()
+  const { user } = ledger
+  const days = dueDays(daysAgo(200), 5)
+  const { id } = await createSubscription(user, { ...subscription(ledger), firstDueOn: days[0]! }, quiet)
+  await forgetRates()
+  const source = heldSource(5)
+
+  const confirmations = Promise.all(days.map(() => confirmNextOccurrence(user, id, {}, source.history)))
+  await Promise.race([source.reached, confirmations])
+  source.answer()
+  await confirmations
+  assert.deepEqual(
+    await written(user),
+    days.map((day) => ({ happenedOn: day, amount: eurosOn(day, 10), originalAmount: '10.00' })),
+  )
+})
+
+test('a plan is revised even when one of its lines is confirmed elsewhere meanwhile', async () => {
+  const ledger = await seedLedger()
+  const { user } = ledger
+  const { id } = await createFinancing(user, financing(ledger), quiet)
+  await confirmNextOccurrence(user, id, {}, quiet)
+  const plan = await financingSchedule(user, id)
+
+  const revised = await overtaken(
+    (history) =>
+      reviseSchedule(
+        user,
+        id,
+        plan.map(({ id, dueOn }) => ({ id, dueOn, amount: 60 })),
+        history,
+      ),
+    () => confirmNextOccurrence(user, id, {}, rising),
+  )
+  assert.equal(revised.totalAmount, '180.00')
+  assert.deepEqual(
+    await written(user),
+    plan
+      .slice(0, 2)
+      .map(({ dueOn }) => ({ happenedOn: dueOn, amount: eurosOn(dueOn, 60), originalAmount: '60.00' })),
+  )
+})
+
+test('a currency is corrected even when the day of the movement is corrected elsewhere meanwhile', async () => {
+  const ledger = await seedLedger()
+  const { user } = ledger
+  const { id } = await declareMovement(user, expense(ledger), quiet)
+
+  const corrected = await overtaken(
+    (history) => correctMovement(user, id, { amount: 40, currency: 'GBP' }, history),
+    () => correctMovement(user, id, { happenedOn: daysAgo(30) }),
+  )
+  assert.equal(corrected.originalCurrency, 'GBP')
+  // The day corrected elsewhere stands, and the rate is the one of that day.
+  assert.deepEqual(await written(user), [
+    { happenedOn: daysAgo(30), amount: eurosOn(daysAgo(30), 40), originalAmount: '40.00' },
+  ])
+})
+
+test('a gesture overtaken each time it starts again is refused for that reason, and writes nothing', async () => {
+  const ledger = await seedLedger()
+  const { user } = ledger
+  // Far enough apart for no close to serve two of them.
+  const dayOf = (turn: number) => daysAgo(350 - 10 * turn)
+  const { id } = await createSubscription(user, { ...subscription(ledger), firstDueOn: dayOf(0) }, quiet)
+  await forgetRates()
+  const open: number[] = []
+  const history: HistoryFetcher = async () => {
+    open.push(await openTransactions())
+    await db()`update commitment set next_due_on = ${dayOf(open.length)} where id = ${id}`
+    return [{ quotedOn: dayOf(open.length - 1), price: '0.9' }]
   }
 
-  await rejects(confirmNextOccurrence(ledger.user, id, {}, overtaking), 'no_exchange_rate')
-  assert.ok(overtaken)
-  assert.deepEqual(await listMovements(ledger.user), [])
-  // Asking again is enough: the rate of the next one is read this time.
-  const { movement } = await confirmNextOccurrence(ledger.user, id, {}, quiet)
-  assert.equal(movement.amount, '9.00')
+  await rejects(confirmNextOccurrence(user, id, {}, history), 'rate_not_read')
+  assert.deepEqual(await listMovements(user), [])
+  // Several confirmations sent at once each start again as many times as there are before them.
+  assert.ok(open.length >= 12, `${open.length} tries`)
+  assert.ok(open.every((transactions) => transactions === 0))
 })

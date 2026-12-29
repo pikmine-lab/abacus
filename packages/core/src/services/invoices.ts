@@ -12,7 +12,7 @@ import {
 import { DomainError, rethrowUnique } from '../domain/errors.ts'
 import type { Activity, Invoice, Movement } from '../domain/types.ts'
 import { currentDayOf } from './day.ts'
-import { readRates } from './fx.ts'
+import { writeAtRates } from './fx.ts'
 import { declareMovementIn, rateNeedsOf } from './movements.ts'
 
 /**
@@ -332,12 +332,13 @@ export async function settleInvoice(
   id: string,
   { amount, date, accountId }: { amount?: number; date?: string; accountId: string },
 ): Promise<{ movement: Movement; invoice: InvoiceView }> {
-  const sql = db()
-  const today = await currentDayOf(userId, sql)
+  const today = await currentDayOf(userId)
   const happenedOn = date ?? today
-  const billed = await getInvoice(sql, userId, id)
-  const rates = await readRates(billed ? rateNeedsOf({ happenedOn, currency: billed.currency }) : [])
-  return await sql.begin(async (tx) => {
+  const needs = async (sql: Executor) => {
+    const billed = await getInvoice(sql, userId, id)
+    return billed ? rateNeedsOf({ happenedOn, currency: billed.currency }) : []
+  }
+  return await writeAtRates(needs, undefined, async (tx, rates) => {
     const invoice = await getInvoice(tx, userId, id)
     if (!invoice) throw new DomainError('invoice_not_found', `No invoice ${id} for this user`)
     if (invoice.cancelledOn)

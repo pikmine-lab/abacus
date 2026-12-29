@@ -1,5 +1,5 @@
 import { type HistoryFetcher, latestRate, type Rate, rateOn } from '@abacus/market'
-import { Refusal } from '@abacus/platform'
+import { inTransaction, Refusal } from '@abacus/platform'
 import { db, type Executor } from '../db/client.ts'
 import { DomainError } from '../domain/errors.ts'
 import { today } from '../domain/period.ts'
@@ -19,18 +19,36 @@ export interface RateNeed {
  */
 export type Rates = (currency: string, on: string) => Rate
 
+/**
+ * A transaction asked for a rate nobody read before it opened: what the gesture
+ * works on changed in between. It says nothing about the rate itself, which may
+ * well exist, so it is not `no_exchange_rate`. writeAtRates reads that rate and
+ * starts the gesture again; whoever opened a transaction of their own gets it.
+ */
+class RateNotRead extends DomainError {
+  readonly need: RateNeed
+
+  constructor(need: RateNeed) {
+    super(
+      'rate_not_read',
+      `The ${need.currency}/EUR rate of ${need.on} was not read before writing: read the data again, it just changed`,
+    )
+    this.need = need
+  }
+}
+
 /** For a gesture that only writes euros; and the answer to any rate nobody read. */
 export const NO_RATES: Rates = (currency, on) => {
-  throw new DomainError(
-    'no_exchange_rate',
-    `The ${currency}/EUR rate of ${on} was not read before writing: try again, or give the euro amount directly`,
-  )
+  throw new RateNotRead({ currency, on })
 }
+
+/** What was read so far, a refusal being kept for whoever asks for that rate. */
+type Known = Map<string, Rate | DomainError>
+
+const keyOf = (currency: string, on: string) => `${currency.toUpperCase()} ${on}`
 
 /** Has no close to give, which leaves the stored ones to answer. */
 const NO_SOURCE: HistoryFetcher = async () => []
-
-const keyOf = (currency: string, on: string) => `${currency.toUpperCase()} ${on}`
 
 /**
  * Reads what a gesture will convert at, before it opens its transaction: a
@@ -46,26 +64,69 @@ const keyOf = (currency: string, on: string) => `${currency.toUpperCase()} ${on}
  * One need at a time: two needs of one pair would otherwise both ask the
  * source for the same closes. Once a rate is refused, the source is not asked
  * again: the gesture will be refused, and a source that is down would make the
- * person wait for each of the others. Those are read from what is stored.
+ * person wait for each of the others. Those are read from what is stored, and
+ * the ones it does not hold stay unread: nobody asked whether they exist.
  */
-export async function readRates(needs: readonly RateNeed[], history?: HistoryFetcher): Promise<Rates> {
-  const read = new Map<string, Rate | DomainError>()
+export async function readRates(
+  needs: readonly RateNeed[],
+  history?: HistoryFetcher,
+  known: Known = new Map(),
+): Promise<Rates> {
   let source = history
   for (const { currency, on } of needs) {
     const key = keyOf(currency, on)
-    if (read.has(key)) continue
+    if (known.has(key)) continue
     try {
-      read.set(key, await rateOn(db(), currency, on, source))
+      known.set(key, await rateOn(db(), currency, on, source))
     } catch (e) {
       if (!(e instanceof Refusal)) throw e
-      read.set(key, new DomainError(e.code, e.message))
+      if (source === NO_SOURCE && e.code === 'no_exchange_rate') continue
+      known.set(key, new DomainError(e.code, e.message))
       source = NO_SOURCE
     }
   }
   return (currency, on) => {
-    const rate = read.get(keyOf(currency, on))
+    const rate = known.get(keyOf(currency, on))
     if (rate instanceof DomainError) throw rate
     return rate ?? NO_RATES(currency, on)
+  }
+}
+
+/**
+ * How many times a gesture may start again. Of several confirmations of one
+ * commitment sent at once, the last one starts again once per confirmation
+ * before it: this leaves room for a year of late months, and more. Its rates
+ * being stored by then, starting again costs a few queries.
+ */
+const REPLAYS = 20
+
+/**
+ * Runs a gesture that converts, in one transaction, at rates read before it.
+ *
+ * `needs` says what the gesture will convert at, read without a lock. When what
+ * it read changed before the transaction, the transaction asks for a rate
+ * nobody read: it is cancelled whole, the rate is read, and the gesture starts
+ * again in a new transaction, from the data as it is now. Only that starts it
+ * again: a refusal, the one of a currency nobody quotes included, is final.
+ *
+ * `write` may therefore run several times: everything it does goes through its
+ * transaction, and it leaves what it was given as it is.
+ */
+export async function writeAtRates<T>(
+  needs: (sql: Executor) => readonly RateNeed[] | Promise<readonly RateNeed[]>,
+  history: HistoryFetcher | undefined,
+  write: (tx: Executor, rates: Rates) => Promise<T>,
+): Promise<T> {
+  const known: Known = new Map()
+  let missing: RateNeed[] = []
+  for (let replays = 0; ; replays++) {
+    const rates = await readRates([...missing, ...(await needs(db()))], history, known)
+    try {
+      return await inTransaction((tx) => write(tx, rates))
+    } catch (e) {
+      if (!(e instanceof RateNotRead) || replays === REPLAYS) throw e
+      missing = [e.need]
+    }
   }
 }
 

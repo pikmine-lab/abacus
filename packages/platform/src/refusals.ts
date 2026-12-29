@@ -9,6 +9,7 @@ export const REFUSAL_CODES = [
   'invalid_time_zone',
   'bad_currency',
   'no_exchange_rate',
+  'rate_not_read',
 ] as const
 
 export type RefusalCode = (typeof REFUSAL_CODES)[number]
