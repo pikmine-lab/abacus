@@ -107,7 +107,9 @@ const REPLAYS = 20
  * it read changed before the transaction, the transaction asks for a rate
  * nobody read: it is cancelled whole, the rate is read, and the gesture starts
  * again in a new transaction, from the data as it is now. Only that starts it
- * again: a refusal, the one of a currency nobody quotes included, is final.
+ * again, whichever error comes out: a gesture that went on without the rate and
+ * refused something later starts again too. A refusal is final when no rate was
+ * left unread, the one of a currency nobody quotes included.
  *
  * `write` may therefore run several times: everything it does goes through its
  * transaction, and it leaves what it was given as it is.
