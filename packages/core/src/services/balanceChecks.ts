@@ -12,8 +12,8 @@ import {
 import { accountBalance, movementByBalanceCheck } from '../db/datasources/movements.ts'
 import { DomainError, rethrowUnique } from '../domain/errors.ts'
 import { boundedNote } from '../domain/note.ts'
-import { today } from '../domain/period.ts'
 import type { BalanceCheck, Movement } from '../domain/types.ts'
+import { currentDayOf } from './day.ts'
 import { correctMovementIn, declareMovementIn, deleteMovementIn } from './movements.ts'
 
 export interface BalanceCheckEntry {
@@ -70,7 +70,7 @@ export async function recordBalanceCheck(
   return await sql.begin(async (tx) => {
     const account = await getAccount(tx, userId, accountId)
     if (!account) throw new DomainError('account_not_found', `No account ${accountId} for this user`)
-    const on = checkedOn ?? today()
+    const on = checkedOn ?? (await currentDayOf(userId, tx))
     const computed = await accountBalance(tx, accountId, on)
     const check = await insertBalanceCheck(tx, {
       userId,

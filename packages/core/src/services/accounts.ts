@@ -9,9 +9,9 @@ import {
   updateAccountRow,
 } from '../db/datasources/accounts.ts'
 import { DomainError, rethrowUnique } from '../domain/errors.ts'
-import { today } from '../domain/period.ts'
 import { type SortChoice, type SortFields, sortBy } from '../domain/sort.ts'
 import type { Account, AccountBehavior } from '../domain/types.ts'
+import { currentDayOf } from './day.ts'
 
 /**
  * An account is declared with the money it already holds: its opening balance,
@@ -43,7 +43,8 @@ export async function createAccount(input: NewAccount): Promise<Account> {
 }
 
 export async function listAccounts(userId: string): Promise<(Account & { balance: string })[]> {
-  return await listAccountsWithBalance(db(), userId, today())
+  const sql = db()
+  return await listAccountsWithBalance(sql, userId, await currentDayOf(userId, sql))
 }
 
 /**
@@ -139,7 +140,8 @@ export async function editAccount(userId: string, id: string, input: AccountEdit
 
 /** A closed account keeps its history; it only stops accepting new movements. */
 export async function closeAccount(userId: string, id: string, closedOn?: string): Promise<Account> {
-  const account = await setAccountClosedOn(db(), userId, id, closedOn ?? today())
+  const sql = db()
+  const account = await setAccountClosedOn(sql, userId, id, closedOn ?? (await currentDayOf(userId, sql)))
   if (!account) throw new DomainError('account_not_found', `No account ${id} for this user`)
   return account
 }
