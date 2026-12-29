@@ -1,6 +1,6 @@
 'use server'
 
-import { Refusal, setLanguage, setRankingView, setReading } from '@abacus/application'
+import { Refusal, setLanguage, setRankingView, setReading, setTimeZone } from '@abacus/application'
 import type { Language, RankingView, Reading } from '@abacus/application/vocabulary'
 import { auth } from '@abacus/auth'
 import { revokeAuthorization } from '@abacus/auth/authorizations'
@@ -1773,6 +1773,22 @@ export async function setLanguagePreferenceAction(
   const context = await requestContext()
   try {
     await setLanguage(context, { language: language === BROWSER_LANGUAGE ? null : language })
+  } catch (e) {
+    return refused(e)
+  }
+  revalidatePath('/', 'layout')
+  return null
+}
+
+/**
+ * Settles the time zone the person's current day is read in, as typed: only
+ * the entry says what is a time zone. Every screen shows that day or counts
+ * from it, so the whole tree is revalidated.
+ */
+export async function setTimeZonePreferenceAction(timeZone: string): Promise<Refused | null> {
+  const context = await requestContext()
+  try {
+    await setTimeZone(context, { timeZone })
   } catch (e) {
     return refused(e)
   }

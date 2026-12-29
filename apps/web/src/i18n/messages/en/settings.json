@@ -3,6 +3,15 @@
     "label": "Interface language",
     "browser": "Browser"
   },
+  "timeZone": {
+    "label": "Time zone",
+    "current": "Time zone: {timeZone}",
+    "example": "A coffee paid for right now is dated <strong>{day}</strong>.",
+    "search": "Search for a city",
+    "browser": "This browser",
+    "all": "All time zones",
+    "use": "Use “{name}”"
+  },
   "parts": {
     "label": "Settings sections",
     "categories": "Categories",

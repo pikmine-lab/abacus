@@ -30,6 +30,7 @@ import {
   NewActorFiche,
 } from '@/components/referential-rows'
 import { SortMenu } from '@/components/sort'
+import { TimeZonePreference } from '@/components/time-zone-preference'
 import { entryHref } from '@/lib/entry-href'
 import { getFormat } from '@/lib/format-server'
 import { requestContext } from '@/lib/request-context'
@@ -244,6 +245,7 @@ export default async function SettingsPage({
     body = (
       <div className="flex max-w-3xl flex-col px-4 py-4 sm:px-6">
         <LanguagePreference value={settled.language} today={today} />
+        <TimeZonePreference value={settled.timeZone} today={today} />
         <ReadingPreference value={settled.reading} />
         <RankingViewPreference value={settled.rankingView} />
       </div>
