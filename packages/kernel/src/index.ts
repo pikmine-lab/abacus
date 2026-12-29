@@ -4,4 +4,12 @@
  * the environment. The only package that handles Temporal and decimal.js: the
  * others see opaque types.
  */
-export {}
+export {
+  type CalendarDate,
+  dateIn,
+  type Instant,
+  instantOf,
+  parseCalendarDate,
+  parseTimeZone,
+  type TimeZone,
+} from './date.ts'
