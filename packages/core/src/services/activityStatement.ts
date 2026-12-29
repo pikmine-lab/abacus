@@ -1021,8 +1021,10 @@ async function buildStatement(
         const paidBy = answer(due, window.payment)
         // A period whose figures are not in yet estimates nothing; the window
         // is still worth listing, because the return is owed either way.
-        const share = window.instalments > 1 ? 1 / window.instalments : 1
-        const amount = round2(roundAs(evaluated.result.net * share, row.rounding))
+        // Each is what the instalments so far come to less what the ones before
+        // came to, so that rounded instalments still add up to the period.
+        const upTo = (n: number) => roundAs((evaluated.result.net * n) / window.instalments, row.rounding)
+        const amount = round2(upTo(window.instalment) - upTo(window.instalment - 1))
         const nilReturn = nilReturns.some((n) => sameDue(n, due))
         // A zero resting on a figure never stated is unknown, and nothing
         // answers it but that figure, or a payment.

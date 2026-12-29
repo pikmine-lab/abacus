@@ -458,7 +458,7 @@ function periodStarting(statement: Awaited<ReturnType<typeof activityStatement>>
   return entry
 }
 
-/** A monthly rule its collector rounds to the euro, on one July of 2003.40. */
+/** A monthly rule its collector rounds to the euro, on one July of 2001.60. */
 async function roundedRegime(userId: string) {
   const activityId = await businessActivity(userId, 'Freelance', { startedOn: '2026-01-01' })
   const account = await activityAccount(userId, 'Pro', activityId)
@@ -480,14 +480,14 @@ async function roundedRegime(userId: string) {
   })
   await declareMovement(userId, {
     happenedOn: '2026-07-15',
-    amount: 2003.4,
+    amount: 2001.6,
     sourceActorId: client.id,
     targetAccountId: account,
   })
   return { activityId, account, collector, levy }
 }
 
-// The base is rounded first (2003), then the amount (512.77 gives 513).
+// The base is rounded first (2002), then the amount (512.51 gives 513; on the cents, 512.41).
 for (const [paid, reserve] of [
   [513, 0],
   [400, 113],
@@ -655,6 +655,34 @@ test('a period paid in instalments is settled one instalment at a time', async (
       [1, 'overdue', null],
       [2, 'paid', '2026-06-10'],
     ],
+  )
+})
+
+test('instalments rounded to the euro still add up to the period', async () => {
+  const user = await seedUser()
+  const activityId = await businessActivity(user, 'Freelance', { startedOn: '2026-01-01' })
+  await createLevy(user, {
+    activityId,
+    name: 'Local business tax',
+    kind: 'other',
+    validFrom: '2026-01-01',
+    baseMeasure: 'none',
+    amountForm: 'fixed',
+    fixedAmount: 601,
+    period: 'year',
+    due: {
+      type: 'fixed_dates',
+      dates: [
+        { month: 6, day: 15, yearOffset: 0 },
+        { month: 12, day: 15, yearOffset: 0 },
+      ],
+    },
+    rounding: 'unit',
+  })
+  const statement = await activityStatement(user, activityId, 2026, '2026-07-01')
+  assert.deepEqual(
+    statement.schedule.map((e) => e.amount),
+    [301, 300],
   )
 })
 

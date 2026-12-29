@@ -580,3 +580,19 @@ test('a threshold names a measure, a value and what changes past it', async () =
   assert.equal((await listThresholds(user, activity)).length, 0)
   await assert.rejects(removeThreshold(user, threshold.id), code('threshold_not_found'))
 })
+
+test('a rule rounded to the unit stays so when corrected or superseded', async () => {
+  const user = await seedUser()
+  const activity = await businessActivity(user)
+  const levy = await createLevy(user, rateRule(activity, { rounding: 'unit' }))
+  assert.equal((await editLevy(user, levy.id, { rate: 22 })).rounding, 'unit')
+  await supersedeLevy(user, levy.id, { validFrom: '2027-01-01', rate: 23 })
+  const versions = await listLevies(user, activity)
+  assert.deepEqual(
+    versions.map((v) => [v.rate && Number(v.rate), v.rounding]),
+    [
+      [22, 'unit'],
+      [23, 'unit'],
+    ],
+  )
+})

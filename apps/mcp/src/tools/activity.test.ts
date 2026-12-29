@@ -354,3 +354,29 @@ test('an expense of a registered activity says the VAT inside it, and nothing el
   ).json()
   assert.equal((statement.year as Record<string, unknown>).vatDeductible, 20)
 })
+
+test('a rule says how its collector rounds, and a correction leaves it', async () => {
+  const user = await seedUser()
+  const client = await clientFor(user)
+  await regimeWithSomethingToSay(client)
+  const rounding = async () => {
+    const read = (await call(client, 'manage_levies', { action: 'list', activity: 'Freelance' })).json()
+    return (read.levies as { rounding: string }[])[0]!
+  }
+
+  const { rounding: before } = await rounding()
+  assert.equal(before, 'cent')
+  await call(client, 'manage_levies', {
+    action: 'update',
+    activity: 'Freelance',
+    levy: 'Contributions',
+    rounding: 'unit',
+  })
+  await call(client, 'manage_levies', {
+    action: 'update',
+    activity: 'Freelance',
+    levy: 'Contributions',
+    rate: 21,
+  })
+  assert.equal((await rounding()).rounding, 'unit')
+})
