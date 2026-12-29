@@ -1,10 +1,13 @@
 import type { Context } from '@abacus/application'
 import { McpServer } from '@modelcontextprotocol/server'
+import { registerAccountTools } from './tools/accounts.ts'
 import { registerActivityTools } from './tools/activity.ts'
+import { registerActorTools } from './tools/actors.ts'
 import { registerBalanceCheckTools } from './tools/balanceChecks.ts'
 import { registerBalanceTools } from './tools/balances.ts'
 import { registerCardTools } from './tools/cards.ts'
 import { registerCatalogTools } from './tools/catalog.ts'
+import { registerCategoryTools } from './tools/categories.ts'
 import { registerCommitmentTools } from './tools/commitments.ts'
 import { registerInvestmentTools } from './tools/investments.ts'
 import { registerInvoiceTools } from './tools/invoices.ts'
@@ -42,6 +45,9 @@ export function buildServer(context: Context): McpServer {
   registerBalanceCheckTools(server, userId)
   registerBalanceTools(server, context)
   registerCommitmentTools(server, userId)
+  registerAccountTools(server, userId)
+  registerActorTools(server, userId)
+  registerCategoryTools(server, userId)
   registerCatalogTools(server, userId)
   registerCardTools(server, context)
   registerInvestmentTools(server, context)
