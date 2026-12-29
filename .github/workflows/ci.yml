@@ -20,6 +20,7 @@
 #
 # Actions are pinned by commit rather than by tag: a tag is a moving target its
 # owner can repoint (see the tj-actions/changed-files leak, 2025).
+# scripts/checks/pinned-actions.mjs refuses any other.
 name: CI
 
 on:
@@ -122,6 +123,7 @@ jobs:
       - run: node scripts/checks/test-placement.mjs
       - run: node scripts/checks/architecture/check.mjs
       - run: node scripts/checks/tsconfig.mjs
+      - run: node scripts/checks/pinned-actions.mjs
       - run: pnpm typecheck
       # The web driver of the use case suite plays its cases in Chromium.
       - run: pnpm --filter @abacus/web exec playwright install --with-deps chromium --only-shell
