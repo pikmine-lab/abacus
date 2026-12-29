@@ -1,3 +1,4 @@
+import { type Context, preferences } from '@abacus/application'
 import { ADVANCE_FILTERS, claimState, type ShareInput, shareState } from '@abacus/core/domain/advance'
 import { DomainError } from '@abacus/core/domain/errors'
 import { resolveSort } from '@abacus/core/domain/sort'
@@ -16,9 +17,9 @@ import {
   listMovements,
   MOVEMENT_SORTS,
 } from '@abacus/core/services/movements'
-import { readingPreference } from '@abacus/core/services/preferences'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
+import { GUIDANCE } from '../refusals.ts'
 import {
   requireAccountByName,
   requireActivityByName,
@@ -28,7 +29,7 @@ import {
   requireCommitment,
   requireInvoice,
 } from '../resolve.ts'
-import { clearable, fail, GUIDANCE, isoDate, ok, orderedBy, run, sortDirection } from './shared.ts'
+import { clearable, fail, isoDate, ok, orderedBy, run, sortDirection } from './shared.ts'
 
 /** Who owes what of an expense, as the tools that declare and correct one take it. */
 export const expectedRefunds = z
@@ -65,9 +66,9 @@ export async function sharesOf(
  * advanced on, where a refund lands, and what the debtor's plan says today.
  * The AI reading this never has to look up who or where.
  */
-export async function advancesView(userId: string) {
+export async function advancesView({ userId, today }: Context) {
   const [claims, actors, accounts] = await Promise.all([
-    openClaims(userId),
+    openClaims(userId, today),
     listActors(userId),
     listAccounts(userId),
   ])
@@ -108,7 +109,8 @@ export async function advancesView(userId: string) {
   }))
 }
 
-export function registerMovementTools(server: McpServer, userId: string): void {
+export function registerMovementTools(server: McpServer, context: Context): void {
+  const { userId } = context
   server.registerTool(
     'declare_movements',
     {
@@ -392,7 +394,7 @@ export function registerMovementTools(server: McpServer, userId: string): void {
         const sort = resolveSort(MOVEMENT_SORTS, DEFAULT_MOVEMENT_SORT, f.sortBy, f.direction)
         // Absent, the window selects the way the user counts: asking for
         // August must return the August their screens show.
-        const reading = f.reading ?? (await readingPreference(userId))
+        const reading = f.reading ?? (await preferences(context, {})).reading
         const category = clearable(f.category)
         const activity = clearable(f.activity)
         const movements = await listMovements(userId, {
@@ -536,7 +538,7 @@ export function registerMovementTools(server: McpServer, userId: string): void {
         'Open claims: what someone owes back of what the user paid for them, one line per person and per thing advanced, so a bill shared by three people is three claims, each paid back on its own. advancedOn says what was advanced: an expense (paid is what left the account, owed this person\'s share of it) or a financing, claimed on its total and paid back on a rhythm of its own. The ones already refunded or written off are read with list_movements and its advances filter. When a refund arrives, declare it with declare_movements as an income of the amount received, on the listed account, from the listed debtor, with claimId set to this claimId: the claim then closes itself, in one go or refund after refund. A claim with a plan (the debtor said when they would pay, manage_claims) carries it, the next payment expected (nextDueOn, nextDueAmount) and late, what the plan expected by today that has not come back: say it when it is there. An abandoned claim ("they will never pay the rest") is closed with close_advance instead: it leaves this list and the expense stays whole.',
       inputSchema: z.object({}),
     },
-    async () => run(async () => ok(await advancesView(userId))),
+    async () => run(async () => ok(await advancesView(context))),
   )
 
   server.registerTool(

@@ -41,7 +41,6 @@ import {
 } from '../db/datasources/investments.ts'
 import { DomainError, rethrowUnique } from '../domain/errors.ts'
 import { natureOf } from '../domain/nature.ts'
-import { today } from '../domain/period.ts'
 import { type SortChoice, type SortFields, sortBy } from '../domain/sort.ts'
 import type {
   Account,
@@ -61,6 +60,7 @@ import {
   type HistoryFetcher,
   type Quote,
 } from '../prices/sources.ts'
+import { currentDayOf } from './day.ts'
 import { eurRateOn, eurRatesFor, toEurSeries } from './fx.ts'
 
 export interface DeclareAssetInput {
@@ -530,7 +530,7 @@ export async function portfolio(
   sort: SortChoice<PositionSortField> = DEFAULT_POSITION_SORT,
 ): Promise<PortfolioAccount[]> {
   const sql = db()
-  const accounts = (await listAccountsWithBalance(sql, userId, today())).filter(
+  const accounts = (await listAccountsWithBalance(sql, userId, await currentDayOf(userId, sql))).filter(
     (a) => a.behavior === 'investment',
   )
   const contributions = await netContributionsPerAccount(sql, userId)
@@ -659,7 +659,7 @@ export async function valuationHistory(
   const sql = db()
   const first = await earliestOperationDate(sql, userId)
   if (!first) return null
-  const end = to ?? today()
+  const end = to ?? (await currentDayOf(userId, sql))
   // Never earlier than the first operation: the window asked for can reach
   // back further than anything happened, and empty days say nothing.
   const start = from && from > first ? from : first

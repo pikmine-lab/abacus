@@ -46,20 +46,28 @@ export interface SettleOptions {
  * about reality ("the balance was this, that day"), so it is mistypable like
  * any other declaration: the amount, and the day it was read.
  */
-export function BalanceCheckHistory({ checks, options }: { checks: CheckEntry[]; options: SettleOptions }) {
+export function BalanceCheckHistory({
+  checks,
+  options,
+  today,
+}: {
+  checks: CheckEntry[]
+  options: SettleOptions
+  today: string
+}) {
   const t = useTranslations('accounts.history')
   if (checks.length === 0) return <p className="text-[13px] text-faint">{t('never')}</p>
 
   return (
     <div className="flex flex-col divide-y divide-border/70 border-y border-border">
       {checks.map((check) => (
-        <CheckRow key={check.id} check={check} options={options} />
+        <CheckRow key={check.id} check={check} options={options} today={today} />
       ))}
     </div>
   )
 }
 
-function CheckRow({ check, options }: { check: CheckEntry; options: SettleOptions }) {
+function CheckRow({ check, options, today }: { check: CheckEntry; options: SettleOptions; today: string }) {
   const t = useTranslations('accounts')
   const format = useFormat()
   const day = format.date(check.checkedOn)
@@ -124,7 +132,7 @@ function CheckRow({ check, options }: { check: CheckEntry; options: SettleOption
               <AmountInput name="balance" defaultValue={check.declared.toFixed(2)} />
             </Field>
             <Field label={t('history.readOn')} name="checkedOn">
-              <DateField name="checkedOn" defaultValue={check.checkedOn} />
+              <DateField name="checkedOn" today={today} defaultValue={check.checkedOn} />
             </Field>
             <TextField
               name="note"

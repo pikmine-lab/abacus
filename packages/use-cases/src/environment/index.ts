@@ -1,5 +1,14 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
-import { cpSync, globSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { once } from 'node:events'
+import {
+  appendFileSync,
+  cpSync,
+  globSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -15,11 +24,19 @@ import { globalSetup as startMarket, globalTeardown as stopMarket } from '@abacu
  * The global setup builds the web app, then serves it and the MCP server on
  * local ports, against this package's test database and the local market,
  * with the network cut and the clock on SUITE_DAY in every process. The test
- * files reach them through the environment they inherit.
+ * files reach them through the environment they inherit. What the two servers
+ * write is kept, and searched at the end for what the cases entered.
  */
 
 /** The day the whole suite plays on, so no result depends on when it runs. */
 export const SUITE_DAY = '2026-06-15'
+
+/**
+ * The time zone of the instance, for whoever settled none. On the clock of the
+ * browser the web driver opens (Europe/Paris), under another name: a case then
+ * tells which of the two it reads.
+ */
+const INSTANCE_TIME_ZONE = 'Europe/Berlin'
 
 export interface Environment {
   webUrl: string
@@ -40,6 +57,8 @@ export function environment(): Environment {
 const root = fileURLToPath(new URL('../../../../', import.meta.url))
 const web = `${root}apps/web/`
 const servers: ChildProcess[] = []
+/** Where the output of a server is kept, in the folder of the run. */
+const LOG = /^(.+)\.log$/
 
 async function freePort(): Promise<number> {
   const server = createServer()
@@ -63,10 +82,28 @@ async function waitFor(url: string, server: ChildProcess): Promise<void> {
   throw new Error(`${url}: the server did not answer within a minute`)
 }
 
-function serve(args: string[], env: NodeJS.ProcessEnv): ChildProcess {
-  const server = spawn(process.execPath, args, { cwd: root, env, stdio: ['ignore', 'ignore', 'inherit'] })
+/** Starts a server and keeps all it writes; its errors are shown as they come, too. */
+function serve(name: string, args: string[], env: NodeJS.ProcessEnv): ChildProcess {
+  const server = spawn(process.execPath, args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] })
+  const log = `${process.env.ABACUS_CASES_EXERCISED}/${name}.log`
+  writeFileSync(log, '')
+  server.stdout.on('data', (chunk) => appendFileSync(log, chunk))
+  server.stderr.on('data', (chunk) => {
+    appendFileSync(log, chunk)
+    process.stderr.write(chunk)
+  })
   servers.push(server)
   return server
+}
+
+/** Stops a server, and waits for its last words. */
+async function stop(server: ChildProcess): Promise<void> {
+  if (server.exitCode !== null || server.signalCode !== null) return
+  const closed = once(server, 'close')
+  server.kill('SIGTERM')
+  const late = setTimeout(() => server.kill('SIGKILL'), 5_000)
+  await closed
+  clearTimeout(late)
 }
 
 /**
@@ -77,7 +114,7 @@ function serve(args: string[], env: NodeJS.ProcessEnv): ChildProcess {
  * they link the current address again as they come up.
  */
 async function forgetFormerServers(databaseUrl: string): Promise<void> {
-  const postgres = createRequire(`${root}packages/core/package.json`)('postgres')
+  const postgres = createRequire(`${root}packages/platform/package.json`)('postgres')
   const sql = postgres(databaseUrl, { onnotice: () => {} })
   try {
     await sql`delete from auth_oauth_client_resource`
@@ -88,12 +125,12 @@ async function forgetFormerServers(databaseUrl: string): Promise<void> {
 }
 
 async function startServers(env: NodeJS.ProcessEnv, webPort: number, mcpPort: number): Promise<void> {
-  const webServer = serve([`${web}.next/standalone/apps/web/server.js`], {
+  const webServer = serve('web', [`${web}.next/standalone/apps/web/server.js`], {
     ...env,
     PORT: String(webPort),
     HOSTNAME: '127.0.0.1',
   })
-  const mcpServer = serve([`${root}apps/mcp/src/main.ts`], { ...env, PORT: String(mcpPort) })
+  const mcpServer = serve('mcp', [`${root}apps/mcp/src/main.ts`], { ...env, PORT: String(mcpPort) })
   await waitFor(`http://127.0.0.1:${webPort}`, webServer)
   await waitFor(`http://127.0.0.1:${mcpPort}/.well-known/oauth-protected-resource`, mcpServer)
 }
@@ -116,6 +153,7 @@ export function serverEnvironment(at: {
     PUBLIC_URL: at.webUrl,
     MCP_URL: at.mcpUrl,
     ABACUS_TEST_TODAY: SUITE_DAY,
+    DEFAULT_TIME_ZONE: INSTANCE_TIME_ZONE,
     NODE_OPTIONS: `--import=${import.meta.resolve('@abacus/test-harness/preload')}`,
   }
 }
@@ -166,30 +204,49 @@ export async function globalSetup(): Promise<void> {
   // The preparation driver asks the auth server with a case user's session, which this secret signs.
   process.env.BETTER_AUTH_SECRET = env.BETTER_AUTH_SECRET
   process.env.ABACUS_TEST_TODAY = SUITE_DAY
+  process.env.DEFAULT_TIME_ZONE = env.DEFAULT_TIME_ZONE
 }
 
 export async function globalTeardown(): Promise<void> {
-  for (const server of servers) server.kill('SIGTERM')
+  await Promise.all(servers.map(stop))
   await stopMarket()
   // Only a full run can say what no case covers: the package's test script
   // asks for it, a run narrowed to some cases or some drivers does not.
-  if (process.env.ABACUS_CASES_COVERAGE === '1') await checkCoverage()
+  const full = process.env.ABACUS_CASES_COVERAGE === '1'
+  const problems = [...(await checkLogs(full)), ...(full ? await checkCoverage() : [])]
+  for (const problem of problems) console.error(problem)
+  if (problems.length) process.exitCode = 1
 }
 
-async function checkCoverage(): Promise<void> {
+/** What the servers wrote that a person entered. A narrowed run may have played no case that says. */
+async function checkLogs(full: boolean): Promise<string[]> {
+  const { logProblems, tracedValues } = await import('../guards/logs.ts')
+  const folder = process.env.ABACUS_CASES_EXERCISED as string
+  const entered = await tracedValues(folder)
+  if (!full && !entered.length) return []
+  const outputs = readdirSync(folder).flatMap((file) => {
+    const name = LOG.exec(file)?.[1]
+    return name ? [[name, readFileSync(`${folder}/${file}`, 'utf8')]] : []
+  })
+  return logProblems(Object.fromEntries(outputs), entered)
+}
+
+/** The gestures and informations of the inventory that no case exercised. */
+async function checkCoverage(): Promise<string[]> {
   const { coverageProblems } = await import('../guards/inventory.ts')
   const { realInterfaces } = await import('../guards/real-interfaces.ts')
   const { gestures, informations } = await import('../inventory/index.ts')
   const folder = process.env.ABACUS_CASES_EXERCISED as string
-  const exercised = readdirSync(folder).flatMap((file) =>
-    readFileSync(`${folder}/${file}`, 'utf8')
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line)),
-  )
+  const exercised = readdirSync(folder)
+    .filter((file) => file.endsWith('.jsonl'))
+    .flatMap((file) =>
+      readFileSync(`${folder}/${file}`, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line)),
+    )
   const problems = coverageProblems({ gestures, informations }, await realInterfaces(), exercised)
-  if (problems.length === 0) return
-  for (const problem of problems) console.error(problem)
-  console.error(`${problems.length} gestures or informations of the inventory are exercised by no case.`)
-  process.exitCode = 1
+  if (problems.length)
+    problems.push(`${problems.length} gestures or informations of the inventory are exercised by no case.`)
+  return problems
 }

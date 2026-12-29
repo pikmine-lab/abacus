@@ -210,10 +210,10 @@ export function InvoiceForm({
 
       <div className="grid grid-cols-2 gap-3">
         <Field label={t('issuedOn')} name="issuedOn">
-          <DateField name="issuedOn" defaultValue={draft?.issuedOn ?? today} />
+          <DateField name="issuedOn" today={today} defaultValue={draft?.issuedOn ?? today} />
         </Field>
         <Field label={t('dueOn')} name="dueOn">
-          <DateField name="dueOn" defaultValue={draft?.dueOn} />
+          <DateField name="dueOn" today={today} defaultValue={draft?.dueOn} />
         </Field>
       </div>
 

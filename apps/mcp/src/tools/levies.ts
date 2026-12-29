@@ -1,3 +1,4 @@
+import type { Context } from '@abacus/application'
 import type { LevyModifier, Threshold } from '@abacus/core/domain'
 import { DomainError } from '@abacus/core/domain/errors'
 import {
@@ -8,7 +9,6 @@ import {
   regularizationParamsSchema,
   skipPeriodsSchema,
 } from '@abacus/core/domain/levy'
-import { today } from '@abacus/core/domain/period'
 import { listCategories } from '@abacus/core/services/catalog'
 import {
   addModifier,
@@ -67,7 +67,11 @@ const creditInput = z.object({
 })
 
 /** The rules of one activity, by name or id: the vocabulary the AI sees. */
-async function requireLevy(userId: string, activityId: string, ref: string): Promise<LevyWithModifiers> {
+async function requireLevy(
+  { userId, today }: Context,
+  activityId: string,
+  ref: string,
+): Promise<LevyWithModifiers> {
   const levies = await listLevies(userId, activityId)
   const byId = levies.find((levy) => levy.id === ref)
   if (byId) return byId
@@ -81,8 +85,7 @@ async function requireLevy(userId: string, activityId: string, ref: string): Pro
     )
   // Several validities share the name: the one in force today is what a name
   // means, unless nothing or several are, and then the id decides.
-  const now = today()
-  const inForce = named.filter((l) => l.validFrom <= now && (l.validTo === null || l.validTo >= now))
+  const inForce = named.filter((l) => l.validFrom <= today && (l.validTo === null || l.validTo >= today))
   if (inForce.length === 1) return inForce[0]!
   throw new DomainError(
     'levy_ambiguous',
@@ -186,7 +189,8 @@ function thresholdView(t: Threshold) {
   }
 }
 
-export function registerLevyTools(server: McpServer, userId: string): void {
+export function registerLevyTools(server: McpServer, context: Context): void {
+  const { userId } = context
   server.registerTool(
     'manage_levies',
     {
@@ -432,7 +436,7 @@ export function registerLevyTools(server: McpServer, userId: string): void {
         const activity = await requireActivityByName(userId, a.activity)
         const names = async () => new Map((await listLevies(userId, activity.id)).map((l) => [l.id, l.name]))
         const categoryNames = async () => new Map((await listCategories(userId)).map((c) => [c.id, c.name]))
-        const resolveLevyName = async (ref: string) => (await requireLevy(userId, activity.id, ref)).id
+        const resolveLevyName = async (ref: string) => (await requireLevy(context, activity.id, ref)).id
 
         if (a.action === 'list') {
           const [levies, byId, categories] = await Promise.all([
@@ -541,7 +545,7 @@ export function registerLevyTools(server: McpServer, userId: string): void {
             return ok({ created: view({ ...levy, modifiers: [] }, byId, categories) })
           }
           if (!a.levy) return fail(`${a.action} requires levy: the rule, by name or levyId.`)
-          const target = await requireLevy(userId, activity.id, a.levy)
+          const target = await requireLevy(context, activity.id, a.levy)
           if (a.action === 'update') {
             if (a.validFrom) patch.validFrom = a.validFrom
             const updated = await editLevy(userId, target.id, patch)
@@ -564,7 +568,7 @@ export function registerLevyTools(server: McpServer, userId: string): void {
               validTo: closed.validTo,
             },
             created: view(
-              { ...created, modifiers: (await requireLevy(userId, activity.id, created.id)).modifiers },
+              { ...created, modifiers: (await requireLevy(context, activity.id, created.id)).modifiers },
               refreshed,
               categories,
             ),
@@ -572,7 +576,7 @@ export function registerLevyTools(server: McpServer, userId: string): void {
         }
 
         if (!a.levy) return fail(`${a.action} requires levy: the rule, by name or levyId.`)
-        const target = await requireLevy(userId, activity.id, a.levy)
+        const target = await requireLevy(context, activity.id, a.levy)
         if (a.action === 'close') {
           if (!a.validTo) return fail('close requires validTo: the last day the rule applies.')
           const closed = await closeLevy(userId, target.id, a.validTo)

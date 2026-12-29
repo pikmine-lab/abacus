@@ -1,15 +1,12 @@
-import { auth } from '@abacus/core/auth'
 import type { RevenueBasis } from '@abacus/core/domain'
 import { fiscalYearOf, periodsOf } from '@abacus/core/domain/levy-engine'
-import { endOfMonth, today } from '@abacus/core/domain/period'
+import { endOfMonth } from '@abacus/core/domain/period'
 import { listAccounts } from '@abacus/core/services/accounts'
 import { activityLevies, activityStatement } from '@abacus/core/services/activityStatement'
 import { listActors } from '@abacus/core/services/actors'
 import { listActivities, listActivityAccounts } from '@abacus/core/services/catalog'
 import { listInvoices, outstandingInvoices } from '@abacus/core/services/invoices'
-import { headers } from 'next/headers'
 import Link from 'next/link'
-import { redirect } from 'next/navigation'
 import type { useTranslations } from 'next-intl'
 import { getTranslations } from 'next-intl/server'
 import { ActivityMonths } from '@/components/activity-months'
@@ -39,6 +36,7 @@ import { type Format, useFormat } from '@/lib/format'
 import { getFormat } from '@/lib/format-server'
 import { getLevyWords } from '@/lib/levy-words-server'
 import { rangeRef } from '@/lib/period'
+import { requestContext } from '@/lib/request-context'
 import { idParam } from '@/lib/utils'
 
 export const dynamic = 'force-dynamic'
@@ -129,12 +127,9 @@ export default async function ActivityPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const session = await auth.api.getSession({ headers: await headers() })
-  if (!session) redirect('/login')
-  const userId = session.user.id
+  const { userId, today: now } = await requestContext()
   const params = await searchParams
   const { error } = params
-  const now = today()
   const [t, format] = await Promise.all([getTranslations('activity'), getFormat()])
   const words: Words = { t, format }
 

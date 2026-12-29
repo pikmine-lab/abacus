@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
+import { type Context, contextFor } from '@abacus/application'
 import { db } from '@abacus/core/db'
 import { addPeriod, today } from '@abacus/core/domain/period'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
@@ -19,7 +20,9 @@ after(teardownDb)
  */
 async function clientFor(userId: string): Promise<Client> {
   const authInfo: AuthInfo = { token: 'test', clientId: userId, scopes: ['mcp'], extra: { userId } }
-  const handler = createMcpHandler(({ authInfo: info }) => buildServer(userIdOf(info)))
+  const handler = createMcpHandler(async ({ authInfo: info }) =>
+    buildServer(await contextFor(userIdOf(info))),
+  )
   const transport = new StreamableHTTPClientTransport(new URL('http://in-process.test/mcp'), {
     fetch: (url, init) => handler.fetch(new Request(url, init), { authInfo }),
   })
@@ -1480,32 +1483,36 @@ test('the settled reading is the one the tools answer in when none is asked for'
 
   const august = async () => await call(client, 'list_movements', { from: '2026-08-01', to: '2026-08-31' })
 
+  // The time zone of the instance, while the person has not chosen one.
+  const { timeZone } = await contextFor(user)
   // Nothing settled yet: the default, and the answer says so.
   assert.deepEqual((await call(client, 'manage_preferences', { action: 'show' })).json(), {
     reading: 'cash',
     rankingView: 'strip',
     language: null,
+    timeZone,
   })
   assert.deepEqual((await august()).json(), { order: 'date desc', reading: 'cash', movements: [] })
 
   assert.deepEqual(
     (await call(client, 'manage_preferences', { action: 'update', reading: 'accrual' })).json(),
-    { reading: 'accrual', rankingView: 'strip', language: null },
+    { reading: 'accrual', rankingView: 'strip', language: null, timeZone },
   )
   // A display preference settles on its own, and leaves the reading alone.
   assert.deepEqual(
     (await call(client, 'manage_preferences', { action: 'update', rankingView: 'bars' })).json(),
-    { reading: 'accrual', rankingView: 'bars', language: null },
+    { reading: 'accrual', rankingView: 'bars', language: null, timeZone },
   )
   // The language is chosen, then handed back to the browser.
   assert.deepEqual((await call(client, 'manage_preferences', { action: 'update', language: 'en' })).json(), {
     reading: 'accrual',
     rankingView: 'bars',
     language: 'en',
+    timeZone,
   })
   assert.deepEqual(
     (await call(client, 'manage_preferences', { action: 'update', language: 'browser' })).json(),
-    { reading: 'accrual', rankingView: 'bars', language: null },
+    { reading: 'accrual', rankingView: 'bars', language: null, timeZone },
   )
 
   // Same call, no reading passed: August is now the month the salary is about.
@@ -2573,4 +2580,246 @@ test('money received for a subscription feeds its reserve through the MCP surfac
   })
   const [unlinked] = rows<{ reserve?: unknown }>(await call(client, 'list_commitments'), 'commitments')
   assert.equal(unlinked!.reserve, undefined)
+})
+
+/** A client whose every call is made on that day, whatever the clock says. */
+async function clientOn(userId: string, today: string): Promise<Client> {
+  const context: Context = { ...(await contextFor(userId)), today: today as Context['today'] }
+  const handler = createMcpHandler(() => buildServer(context))
+  const client = new Client({ name: 'test-client', version: '0.0.0' })
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL('http://in-process.test/mcp'), {
+      fetch: (url, init) => handler.fetch(new Request(url, init)),
+    }),
+  )
+  return client
+}
+
+// Two people asking at the same moment can be on two days, and in two months:
+// each tool answers for the day of the person it was called for.
+const OCTOBER = '2026-10-31'
+const NOVEMBER = '2026-11-01'
+
+test('the balance history without a window is the month the person is in', async () => {
+  const user = await seedUser()
+  await call(await clientFor(user), 'manage_accounts', {
+    action: 'create',
+    name: 'Courant',
+    behavior: 'payment',
+  })
+  await call(await clientFor(user), 'declare_movements', {
+    createUnknownActors: true,
+    movements: [{ date: '2026-01-05', amount: 10, type: 'expense', account: 'Courant', actor: 'Shop' }],
+  })
+  const window = async (today: string) => {
+    const { days } = (
+      await call(await clientOn(user, today), 'get_balance_history', { account: 'Courant' })
+    ).json() as { days: { day: string }[] }
+    return [days[0]?.day, days.at(-1)?.day]
+  }
+  assert.deepEqual(await window(OCTOBER), ['2026-10-01', '2026-10-31'])
+  assert.deepEqual(await window(NOVEMBER), ['2026-11-01', '2026-11-30'])
+})
+
+test('a card expires, and its statement falls due, on the day of the person', async () => {
+  const user = await seedUser()
+  const setUp = await clientFor(user)
+  await call(setUp, 'manage_accounts', { action: 'create', name: 'Courant', behavior: 'payment' })
+  await call(setUp, 'manage_cards', {
+    action: 'create',
+    name: 'Gold',
+    account: 'Courant',
+    expiry: '2026-10',
+    debit: 'deferred',
+    cutOffDay: 31,
+    cutOffShift: 'none',
+    debitDay: 1,
+    debitShift: 'none',
+  })
+  const declared = await call(setUp, 'declare_movements', {
+    createUnknownActors: true,
+    movements: [
+      { date: '2026-10-20', amount: 80, type: 'expense', account: 'Courant', actor: 'Shop', card: 'Gold' },
+    ],
+  })
+  assert.equal((declared.json() as { results: { ok: boolean }[] }).results[0]!.ok, true, declared.text)
+
+  const seen = async (today: string) => {
+    const client = await clientOn(user, today)
+    const [card] = rows<{ expired?: boolean; statementsToValidate: { toValidate?: boolean }[] }>(
+      await call(client, 'manage_cards', { action: 'list' }),
+      'cards',
+    )
+    const [statement] = rows<{ toValidate?: boolean }>(
+      await call(client, 'manage_card_statements', { action: 'list', card: 'Gold' }),
+      'statements',
+    )
+    const overview = (await call(client, 'get_overview')).json() as { cardStatementsToValidate?: unknown[] }
+    return {
+      expired: card!.expired,
+      pending: card!.statementsToValidate[0]!.toValidate,
+      statement: statement!.toValidate,
+      overview: overview.cardStatementsToValidate?.length,
+    }
+  }
+  assert.deepEqual(await seen(OCTOBER), {
+    expired: undefined,
+    pending: undefined,
+    statement: undefined,
+    overview: undefined,
+  })
+  assert.deepEqual(await seen(NOVEMBER), { expired: true, pending: true, statement: true, overview: 1 })
+
+  // The cut-off of October 31st has passed only for whoever is in November.
+  const validate = async (today: string) =>
+    await call(await clientOn(user, today), 'manage_card_statements', { action: 'validate', card: 'Gold' })
+  assert.match((await validate(OCTOBER)).text, /closed and waiting for its debit/)
+  assert.match((await validate(NOVEMBER)).text, /validate requires debitedOn/)
+})
+
+/** An activity whose fiscal year opens on November 1st, and one rule that changed that day. */
+async function activityTurningInNovember(user: string): Promise<void> {
+  const client = await clientFor(user)
+  await call(client, 'manage_accounts', { action: 'create', name: 'Pro', behavior: 'payment' })
+  await call(client, 'manage_activities', {
+    action: 'create',
+    name: 'Conseil',
+    kind: 'business',
+    startedOn: '2025-11-01',
+    deductibleExpenses: 'none',
+    fiscalYearStartMonth: 11,
+    fiscalYearStartDay: 1,
+    accounts: ['Pro'],
+  })
+  const rule = {
+    activity: 'Conseil',
+    sourceUrl: 'https://example.test/rule',
+    verifiedOn: '2025-11-01',
+  }
+  await call(client, 'manage_levies', {
+    ...rule,
+    action: 'create',
+    name: 'Contributions',
+    kind: 'social',
+    validFrom: '2025-11-01',
+    baseMeasure: 'revenue',
+    amountForm: 'rate',
+    rate: 20,
+    period: 'month',
+    due: { type: 'end_of_next_month' },
+    reviewOn: NOVEMBER,
+  })
+  const superseded = await call(client, 'manage_levies', {
+    ...rule,
+    action: 'supersede',
+    levy: 'Contributions',
+    validFrom: NOVEMBER,
+    rate: 25,
+  })
+  assert.ok(!superseded.isError, superseded.text)
+}
+
+test('the statement of an activity is the fiscal year the person is in, read as of their day', async () => {
+  const user = await seedUser()
+  await activityTurningInNovember(user)
+  const statement = async (today: string) => {
+    const read = (
+      await call(await clientOn(user, today), 'get_activity_statement', { activity: 'Conseil' })
+    ).json() as { asOf: string; activity: { fiscalYear: number } }
+    return [read.activity.fiscalYear, read.asOf]
+  }
+  assert.deepEqual(await statement(OCTOBER), [2025, OCTOBER])
+  assert.deepEqual(await statement(NOVEMBER), [2026, NOVEMBER])
+})
+
+test('a rule named without its id is the one in force on the day of the person', async () => {
+  const user = await seedUser()
+  await activityTurningInNovember(user)
+  const named = async (today: string) => {
+    const updated = await call(await clientOn(user, today), 'manage_levies', {
+      action: 'update',
+      activity: 'Conseil',
+      levy: 'Contributions',
+      note: 'read again',
+    })
+    assert.ok(!updated.isError, updated.text)
+    return updated.text.match(/"validFrom": "([^"]+)"/)?.[1]
+  }
+  assert.equal(await named(OCTOBER), '2025-11-01')
+  assert.equal(await named(NOVEMBER), NOVEMBER)
+})
+
+test('a return can be confirmed at zero once its period is over for the person', async () => {
+  const user = await seedUser()
+  await activityTurningInNovember(user)
+  const confirm = async (today: string) => {
+    const reply = await call(await clientOn(user, today), 'confirm_nil_returns', {
+      activity: 'Conseil',
+      returns: [{ levy: 'Contributions', periodStart: '2026-10-01' }],
+    })
+    return (reply.json() as { results: { ok: boolean; error?: string }[] }).results[0]!
+  }
+  assert.match((await confirm(OCTOBER)).error ?? '', /This period has not ended/)
+  assert.deepEqual((await confirm(NOVEMBER)).ok, true)
+})
+
+test('the overview says what waits, what is late and what to review on the day of the person', async () => {
+  const user = await seedUser()
+  await activityTurningInNovember(user)
+  const setUp = await clientFor(user)
+  await call(setUp, 'manage_subscription', {
+    action: 'create',
+    label: 'Loyer',
+    amount: 700,
+    account: 'Pro',
+    actor: 'Agence',
+    periodUnit: 'month',
+    firstDueOn: NOVEMBER,
+    createActorIfUnknown: true,
+  })
+  const overview = async (today: string) => {
+    const read = (await call(await clientOn(user, today), 'get_overview')).json() as {
+      pendingOccurrences: { dueOn: string; ahead?: string }[]
+      activityAlerts?: { alert: string }[]
+    }
+    return {
+      due: read.pendingOccurrences.filter((p) => !p.ahead).map((p) => p.dueOn),
+      alerts: read.activityAlerts?.map((a) => a.alert),
+    }
+  }
+  assert.deepEqual(await overview(OCTOBER), { due: [], alerts: undefined })
+  assert.deepEqual(await overview(NOVEMBER), { due: [NOVEMBER], alerts: ['rule_review_due'] })
+})
+
+test('a debtor behind their plan is late on the day of the person', async () => {
+  const user = await seedUser()
+  const setUp = await clientFor(user)
+  await call(setUp, 'manage_accounts', { action: 'create', name: 'Courant', behavior: 'payment' })
+  await call(setUp, 'manage_actors', { action: 'create', name: 'Léa' })
+  await call(setUp, 'declare_movements', {
+    createUnknownActors: true,
+    movements: [
+      {
+        date: '2026-10-05',
+        amount: 60,
+        type: 'expense',
+        account: 'Courant',
+        actor: 'Shop',
+        expectedRefunds: [{ from: 'Léa', amount: 30 }],
+      },
+    ],
+  })
+  const claims = async (today: string) =>
+    (await call(await clientOn(user, today), 'list_outstanding_advances')).json() as {
+      claimId: string
+      late?: number
+    }[]
+  const [claim] = await claims(OCTOBER)
+  await call(setUp, 'manage_claims', {
+    claimId: claim!.claimId,
+    action: 'plan',
+    lines: [{ dueOn: NOVEMBER, amount: 30 }],
+  })
+  assert.equal((await claims(OCTOBER))[0]!.late, undefined)
+  assert.equal((await claims(NOVEMBER))[0]!.late, 30)
 })

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
+import { contextFor } from '@abacus/application'
 import { declareAsset, setManualPrice } from '@abacus/core/services/investments'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { AuthInfo } from '@modelcontextprotocol/server'
@@ -14,7 +15,9 @@ after(teardownDb)
 
 async function call(userId: string, tool: string, args: Record<string, unknown>) {
   const authInfo: AuthInfo = { token: 'test', clientId: userId, scopes: ['mcp'], extra: { userId } }
-  const handler = createMcpHandler(({ authInfo: info }) => buildServer(userIdOf(info)))
+  const handler = createMcpHandler(async ({ authInfo: info }) =>
+    buildServer(await contextFor(userIdOf(info))),
+  )
   const client = new Client({ name: 'test-client', version: '0.0.0' })
   await client.connect(
     new StreamableHTTPClientTransport(new URL('http://in-process.test/mcp'), {

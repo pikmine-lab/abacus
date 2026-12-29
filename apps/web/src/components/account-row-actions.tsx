@@ -183,7 +183,7 @@ export function AccountRowActions({
                 />
               </Field>
               <Field label={t('fields.openedOn')} name="openedOn">
-                <DateField name="openedOn" defaultValue={openedOn ?? undefined} />
+                <DateField name="openedOn" today={today} defaultValue={openedOn ?? undefined} />
               </Field>
             </div>
             <SubmitButton className="self-start">{t('actions.save')}</SubmitButton>
@@ -195,6 +195,7 @@ export function AccountRowActions({
         name={name}
         checks={checks}
         settleOptions={settleOptions}
+        today={today}
         open={history}
         onOpenChange={setHistory}
       />
@@ -225,7 +226,7 @@ export function AccountRowActions({
             <input type="hidden" name="accountId" value={accountId} />
             <FieldErrors.Provider value={closeState.fields}>
               <Field label={t('close.closedOn')} name="closedOn" className="w-44">
-                <DateField name="closedOn" defaultValue={today} />
+                <DateField name="closedOn" today={today} defaultValue={today} />
               </Field>
             </FieldErrors.Provider>
           </form>
@@ -301,7 +302,7 @@ function CheckDialog({
               <AmountInput name="balance" placeholder={t('fields.amountPlaceholder')} />
             </Field>
             <Field label={t('history.readOn')} name="checkedOn">
-              <DateField name="checkedOn" defaultValue={today} />
+              <DateField name="checkedOn" today={today} defaultValue={today} />
             </Field>
           </div>
           <TextField name="note" label={t('fields.note')} autoComplete="off" />
@@ -317,12 +318,14 @@ function CheckHistorySheet({
   name,
   checks,
   settleOptions,
+  today,
   open,
   onOpenChange,
 }: {
   name: string
   checks: CheckEntry[]
   settleOptions: SettleOptions
+  today: string
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
@@ -335,7 +338,7 @@ function CheckHistorySheet({
           <SheetDescription className="text-[12px]">{t('description')}</SheetDescription>
         </SheetHeader>
         <div className="p-4">
-          <BalanceCheckHistory checks={checks} options={settleOptions} />
+          <BalanceCheckHistory checks={checks} options={settleOptions} today={today} />
         </div>
       </SheetContent>
     </Sheet>
@@ -391,6 +394,7 @@ export function PendingCheck({
           name={name}
           checks={checks}
           settleOptions={settleOptions}
+          today={today}
           open={open}
           onOpenChange={setOpen}
         />

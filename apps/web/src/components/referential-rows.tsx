@@ -278,6 +278,7 @@ export function ActorFiche({
   activities,
   others,
   listHref,
+  today,
   back,
 }: {
   actor: ActorEntry
@@ -285,6 +286,7 @@ export function ActorFiche({
   /** The actors this one can be merged into. */
   others: { id: string; name: string }[]
   listHref: string
+  today: string
   back: Back
 }) {
   const t = useTranslations('settings')
@@ -393,6 +395,7 @@ export function ActorFiche({
             actor={actor}
             activityName={activityName}
             previousActivityId={reattaching?.previousActivityId ?? null}
+            today={today}
             open={reattaching !== null}
             onClose={closeReattach}
           />
@@ -440,6 +443,7 @@ function ReattachDialog({
   actor,
   activityName,
   previousActivityId,
+  today,
   open,
   onClose,
 }: {
@@ -447,6 +451,7 @@ function ReattachDialog({
   activityName: string
   /** The activity the actor just left, when the gesture follows a correction. */
   previousActivityId: string | null
+  today: string
   open: boolean
   /** Stable, so that closing on success fires once per success and not once per render. */
   onClose: () => void
@@ -496,7 +501,7 @@ function ReattachDialog({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <Field label={t('actors.reattach.from')}>
-          <DateField name="from" onValueChange={setFrom} />
+          <DateField name="from" today={today} onValueChange={setFrom} />
         </Field>
         {state.error && <p className="text-xs text-destructive">{state.error}</p>}
         <AlertDialogFooter>

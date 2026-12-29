@@ -165,7 +165,7 @@ function CardFields({
           />
         </Field>
         <Field label={t('cardForm.expiresEnd')} name="expiryMonth">
-          <MonthField name="expiryMonth" value={expiry} onValueChange={setExpiry} />
+          <MonthField name="expiryMonth" today={today} value={expiry} onValueChange={setExpiry} />
         </Field>
       </div>
       <Tabs value={mode} onValueChange={(v) => setMode(v as DebitMode)}>
@@ -315,7 +315,7 @@ export function ValidateStatement({
           <ActionForm action={confirmStatementAction} onSuccess={() => setOpen(false)}>
             <input type="hidden" name="statementId" value={statement.id} />
             <Field label={t('statement.debitedOn')} name="debitedOn">
-              <DateField name="debitedOn" defaultValue={day} />
+              <DateField name="debitedOn" today={today} defaultValue={day} />
             </Field>
             <SubmitButton className="self-start">
               {validated ? t('actions.save') : t('statement.validate')}

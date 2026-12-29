@@ -43,6 +43,8 @@ export const SPEC = {
     PUBLIC_URL: 'https://abacus.payangar.dev',
     /** Endpoint the web app hands out on the "brancher une IA" screen. */
     MCP_URL: 'https://abacus-mcp.payangar.dev/mcp',
+    /** Time zone of whoever has not chosen one: it says what day it is for them. */
+    DEFAULT_TIME_ZONE: 'Europe/Paris',
   } as Record<string, string>,
 
   /**

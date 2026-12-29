@@ -19,8 +19,8 @@ import {
 } from '../db/datasources/cards.ts'
 import { cycleOf } from '../domain/card.ts'
 import { DomainError, rethrowUnique } from '../domain/errors.ts'
-import { today } from '../domain/period.ts'
 import type { Card, DayShift, DebitMode } from '../domain/types.ts'
+import { currentDayOf } from './day.ts'
 import { monthStart } from './movements.ts'
 
 /**
@@ -177,7 +177,7 @@ export async function confirmStatement(
     if (!statement)
       throw new DomainError('statement_not_found', `No card statement ${statementId} for this user`)
     if (debitedOn !== null) {
-      if (debitedOn > today())
+      if (debitedOn > (await currentDayOf(userId, tx)))
         throw new DomainError(
           'statement_debit_ahead',
           `${debitedOn} has not come yet: a statement is validated once the bank has debited it`,

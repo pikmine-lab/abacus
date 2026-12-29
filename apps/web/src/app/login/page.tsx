@@ -1,5 +1,5 @@
-import { auth } from '@abacus/core/auth'
-import { clientDomain } from '@abacus/core/authorizations'
+import { auth } from '@abacus/auth'
+import { clientDomain } from '@abacus/auth/authorizations'
 import { getTranslations } from 'next-intl/server'
 import { LoginForm, type WaitingClient } from '@/components/login-form'
 import { oauthQuery } from '@/lib/oauth-query'

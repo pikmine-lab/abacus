@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@abacus/core": "workspace:*",
+    "@abacus/application": "workspace:*",
+    "@abacus/auth": "workspace:*",
     "@abacus/mcp": "workspace:*",
     "@abacus/use-case-language": "workspace:*",
     "@abacus/web": "workspace:*"

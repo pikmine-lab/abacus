@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import { auth } from '@abacus/core/auth'
+import { contextFor } from '@abacus/application'
+import { auth } from '@abacus/auth'
 import { db } from '@abacus/core/db'
 import { setupDb, teardownDb, truncateAll } from '../../core/test/helpers.ts'
+import { DEMO_TIME_ZONE } from './calendar.ts'
 import { seedDemo } from './seed.ts'
 import { closeAuth, DEMO_EMAIL, DEMO_PASSWORD, OWNED_TABLES } from './user.ts'
 
@@ -35,6 +37,13 @@ test('the demo data writes through every service, and a second run rewrites it w
 
   assert.equal(await seedDemo(), userId)
   assert.deepEqual(await rowsOwnedBy(userId), first)
+})
+
+test('the demo person has settled the time zone its dates are read in, whatever they had settled before', async () => {
+  const userId = await seedDemo()
+  await db()`update identity.user_preference set time_zone = 'Pacific/Auckland' where user_id = ${userId}`
+  await seedDemo()
+  assert.equal((await contextFor(userId)).timeZone, DEMO_TIME_ZONE)
 })
 
 test('the demo account signs in with the credentials AGENTS.md gives', async () => {

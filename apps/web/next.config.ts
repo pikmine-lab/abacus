@@ -2,8 +2,15 @@ import type { NextConfig } from 'next'
 import createNextIntlPlugin from 'next-intl/plugin'
 
 const nextConfig: NextConfig = {
-  // The core package ships raw TypeScript; Next compiles it with the app.
-  transpilePackages: ['@abacus/core'],
+  // The workspace packages ship raw TypeScript; Next compiles them with the app.
+  transpilePackages: [
+    '@abacus/application',
+    '@abacus/auth',
+    '@abacus/core',
+    '@abacus/identity',
+    '@abacus/kernel',
+    '@abacus/platform',
+  ],
   // Self-contained server bundle for the Docker image.
   output: 'standalone',
   // Upgrades are decided in an issue. Left on, `next dev` adds upgrade

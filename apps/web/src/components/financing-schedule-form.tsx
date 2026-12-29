@@ -85,6 +85,7 @@ export function FinancingScheduleForm({
             <div className="w-40 shrink-0">
               <DateField
                 name="installmentDueOn"
+                today={today}
                 defaultValue={line.dueOn}
                 onValueChange={(day) => update(line.key, { dueOn: day })}
               />

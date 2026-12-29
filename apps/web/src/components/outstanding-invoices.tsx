@@ -162,7 +162,7 @@ function InvoiceRow({
         </div>
         {dateOpen && (
           <div className="w-40">
-            <DateField name="date" defaultValue={today} />
+            <DateField name="date" today={today} defaultValue={today} />
           </div>
         )}
         <Button size="sm" type="submit" className="h-7">
@@ -267,7 +267,7 @@ function RemindPanel({
       <p className="text-[12px] text-muted-foreground">{label}</p>
       <FieldErrors.Provider value={reminded.fields}>
         <Field label={t('outstanding.remindedOnField')} name="remindedOn">
-          <DateField name="remindedOn" defaultValue={today} />
+          <DateField name="remindedOn" today={today} defaultValue={today} />
         </Field>
       </FieldErrors.Provider>
       {reminded.error && <p className="text-xs text-destructive">{reminded.error}</p>}
@@ -299,7 +299,7 @@ function CancelPanel({
         <input type="hidden" name="invoiceId" value={invoiceId} />
         <FieldErrors.Provider value={state.fields}>
           <Field label={t('outstanding.cancelledOnField')} name="cancelledOn" className="w-44">
-            <DateField name="cancelledOn" defaultValue={today} />
+            <DateField name="cancelledOn" today={today} defaultValue={today} />
           </Field>
         </FieldErrors.Provider>
       </form>

@@ -1,19 +1,15 @@
 {
+  "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "target": "esnext",
-    "module": "nodenext",
-    "moduleResolution": "nodenext",
-    "lib": ["esnext"],
-    "types": ["node"],
-    "strict": true,
-    "noEmit": true,
-    "allowImportingTsExtensions": true,
-    "verbatimModuleSyntax": true,
-    "skipLibCheck": true
+    // The code written before these options does not pass them.
+    "noUncheckedIndexedAccess": false,
+    "exactOptionalPropertyTypes": false,
+    "noImplicitOverride": false,
+    "noFallthroughCasesInSwitch": false
   },
   "include": ["packages/**/*.ts", "apps/**/*.ts", "provision/**/*.ts"],
   // The web app is its own project: JSX, the DOM lib, bundler resolution and the
   // @/* paths genuinely differ from server-side code. It is not left unchecked:
-  // `pnpm typecheck` runs this project, then that one.
+  // `pnpm typecheck` runs this project, then those of the packages.
   "exclude": ["apps/web"]
 }

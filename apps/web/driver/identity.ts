@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { Steps } from '@abacus/use-case-language'
+import type { Page } from 'playwright'
 import { typed, type WebContext } from './context.ts'
 
 /**
@@ -10,33 +11,48 @@ import { typed, type WebContext } from './context.ts'
 const CLIENT_ID = 'microsoft-365-copilot'
 const REDIRECT_URI = 'https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect'
 
-export function identitySteps({ page, env, visit, settle }: WebContext): Partial<Steps> {
+export function identitySteps({ page, env, openBrowser, visit, settle }: WebContext): Partial<Steps> {
   // The person signed in on the page: the case user until a sign-up replaces them.
   let person = 'Camille'
 
   /** The app moves on by client-side navigation, which fires no new load event. */
-  async function landedOn(path: string): Promise<void> {
-    await page.waitForFunction(
+  async function landedOn(path: string, on: Page = page): Promise<void> {
+    await on.waitForFunction(
       (wanted) => (globalThis as unknown as { location: { pathname: string } }).location.pathname === wanted,
       path,
     )
   }
 
-  async function loginForm(): Promise<void> {
-    await visit('/login')
-    await page.getByRole('textbox', { name: 'Email' }).waitFor()
+  async function loginForm(on: Page = page): Promise<void> {
+    await on.goto(`${env.webUrl}/login`)
+    await on.getByRole('textbox', { name: 'Email' }).waitFor()
+  }
+
+  async function createAccount(on: Page, person: { name: string; email: string; password: string }) {
+    await loginForm(on)
+    await on.getByRole('button', { name: 'Créer un compte' }).click()
+    await on.getByRole('textbox', { name: 'Prénom' }).fill(person.name)
+    await on.getByRole('textbox', { name: 'Email' }).fill(person.email)
+    await on.getByRole('textbox', { name: 'Mot de passe' }).fill(person.password)
+    await on.getByRole('button', { name: 'Créer le compte' }).click()
+    await landedOn('/', on)
   }
 
   return {
-    async signUp({ name, email, password }) {
+    async signUp({ name, email, password, browserTimeZone }) {
       await page.context().clearCookies()
-      await loginForm()
-      await page.getByRole('button', { name: 'Créer un compte' }).click()
-      await page.getByRole('textbox', { name: 'Prénom' }).fill(name)
-      await page.getByRole('textbox', { name: 'Email' }).fill(email)
-      await page.getByRole('textbox', { name: 'Mot de passe' }).fill(password)
-      await page.getByRole('button', { name: 'Créer le compte' }).click()
-      await landedOn('/')
+      if (browserTimeZone) {
+        // A browser keeps the time zone it was opened in: the account is created
+        // from another one, whose session the page of the case then takes over.
+        const other = await openBrowser(browserTimeZone)
+        try {
+          await createAccount(await other.newPage(), { name, email, password })
+          await page.context().addCookies(await other.cookies())
+        } finally {
+          await other.close()
+        }
+        await visit('/')
+      } else await createAccount(page, { name, email, password })
       person = name
     },
     async signOut() {

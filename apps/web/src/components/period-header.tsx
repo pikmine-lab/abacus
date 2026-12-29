@@ -1,4 +1,4 @@
-import type { Reading } from '@abacus/core/domain'
+import type { Reading } from '@abacus/application/vocabulary'
 import { BackLink } from '@/components/back-link'
 import { PeriodStepper, PresetTabs } from '@/components/period-picker'
 import { ReadingTabs } from '@/components/reading-tabs'

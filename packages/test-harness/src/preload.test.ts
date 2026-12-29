@@ -247,8 +247,8 @@ test('a process started with NODE_OPTIONS, as the suite starts its servers, refu
 
 test('the refusal carries the code outside_network_blocked on the error itself', async () => {
   const { results } = await probe([sentinel()])
-  assert.equal(results[0].outcome, 'refused', 'the connection went through')
-  assert.equal(results[0].errors[0].code, 'outside_network_blocked')
+  assert.equal(results[0]?.outcome, 'refused', 'the connection went through')
+  assert.equal(results[0]?.errors[0]?.code, 'outside_network_blocked')
 })
 
 test('a positional connect(port, host) to an outside host is refused, as pg opens its socket', async () => {
@@ -396,6 +396,7 @@ globalThis.Date = SimulatedDate
 const CLOCK_PROBE = `
 const { statSync } = await import('node:fs')
 const { today } = await import(process.env.ABACUS_PERIOD_URL)
+const { currentDay } = await import(process.env.ABACUS_CLOCK_URL)
 const parts = (d) => ({
   year: d.getFullYear(),
   month: d.getMonth() + 1,
@@ -418,6 +419,8 @@ const reading = {
     clone: structuredClone(new Date()) instanceof Date,
   },
   today: today(),
+  // UTC+14: at noon in Paris in summer, the next day has just begun there.
+  kiritimati: currentDay('Pacific/Kiritimati'),
 }
 try {
   reading.asFunction = { value: Date(), asString: new Date().toString() }
@@ -440,6 +443,7 @@ const clockDir = mkdtempSync(join(tmpdir(), 'abacus-clock-'))
 const simulatedClock = join(clockDir, 'simulated-clock.mjs')
 writeFileSync(simulatedClock, SIMULATED_CLOCK)
 const periodUrl = pathToFileURL(join(root, 'packages', 'core', 'src', 'domain', 'period.ts')).href
+const clockUrl = pathToFileURL(join(root, 'packages', 'platform', 'src', 'clock.ts')).href
 
 after(() => rmSync(clockDir, { recursive: true, force: true }))
 
@@ -456,8 +460,14 @@ async function readClock({
   tz?: string
   via?: string
 } = {}): Promise<Reading> {
-  const env: NodeJS.ProcessEnv = { ...process.env, TZ: tz, ABACUS_PERIOD_URL: periodUrl }
-  for (const name of ['NODE_OPTIONS', 'ABACUS_TEST_TODAY', 'ABACUS_SIMULATED_NOW']) delete env[name]
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    TZ: tz,
+    ABACUS_PERIOD_URL: periodUrl,
+    ABACUS_CLOCK_URL: clockUrl,
+  }
+  for (const name of ['NODE_OPTIONS', 'DEFAULT_TIME_ZONE', 'ABACUS_TEST_TODAY', 'ABACUS_SIMULATED_NOW'])
+    delete env[name]
   if (testToday !== undefined) env.ABACUS_TEST_TODAY = testToday
   const imports: string[] = []
   if (realNow !== undefined) {
@@ -521,6 +531,13 @@ test('the day and the noon are local: at UTC+14, today() still reads ABACUS_TEST
   })
   assert.equal(reading.today, TEST_TODAY)
   assertNoonOfTestDay(reading, Date.parse('2026-03-31T12:00:00+14:00'))
+})
+
+// The preload shifts `Date` and leaves `Temporal.Now` on the real time: a platform clock reading the
+// latter would send the whole suite back to the real day.
+test('the clock of the platform reads ABACUS_TEST_TODAY, in whatever time zone', async () => {
+  const reading = await readClock({ testToday: TEST_TODAY, realNow: MIDDLE_OF_MONTH })
+  assert.equal(reading.kiritimati, '2026-04-01')
 })
 
 test('Date.now() and new Date() without argument read the same shifted time', async () => {

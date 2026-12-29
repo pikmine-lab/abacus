@@ -10,8 +10,8 @@ import {
   updateInvoiceRow,
 } from '../db/datasources/invoices.ts'
 import { DomainError, rethrowUnique } from '../domain/errors.ts'
-import { today } from '../domain/period.ts'
 import type { Activity, Invoice, Movement } from '../domain/types.ts'
+import { currentDayOf } from './day.ts'
 import { declareMovementIn } from './movements.ts'
 
 /**
@@ -165,7 +165,7 @@ export async function declareInvoice(userId: string, input: DeclareInvoiceInput)
     }
     checkAmounts(row)
     try {
-      return withState(await insertInvoice(tx, row), '0.00')
+      return withState(await insertInvoice(tx, row), '0.00', await currentDayOf(userId, tx))
     } catch (e) {
       rethrowUnique(
         e,
@@ -265,7 +265,7 @@ export async function correctInvoice(
     }
     try {
       const updated = await updateInvoiceRow(tx, userId, id, patch)
-      return withState(updated!, paid.toFixed(2))
+      return withState(updated!, paid.toFixed(2), await currentDayOf(userId, tx))
     } catch (e) {
       rethrowUnique(
         e,
@@ -281,11 +281,7 @@ export async function correctInvoice(
  * and stays readable, dated. Refused once money is linked to it, because that
  * money says the invoice was owed; the incomes have to be unlinked first.
  */
-export async function cancelInvoice(
-  userId: string,
-  id: string,
-  cancelledOn: string = today(),
-): Promise<InvoiceView> {
+export async function cancelInvoice(userId: string, id: string, cancelledOn?: string): Promise<InvoiceView> {
   const sql = db()
   return await sql.begin(async (tx) => {
     const current = await getInvoice(tx, userId, id)
@@ -301,27 +297,25 @@ export async function cancelInvoice(
         'invoice_has_payments',
         `${paid} has already been received on this invoice: an invoice that was paid, even in part, is not cancelled`,
       )
-    const updated = await updateInvoiceRow(tx, userId, id, { cancelledOn })
-    return withState(updated!, '0.00')
+    const today = await currentDayOf(userId, tx)
+    const updated = await updateInvoiceRow(tx, userId, id, { cancelledOn: cancelledOn ?? today })
+    return withState(updated!, '0.00', today)
   })
 }
 
 /** The client was reminded: the date is kept so the screen can say how long ago. */
-export async function remindInvoice(
-  userId: string,
-  id: string,
-  remindedOn: string = today(),
-): Promise<InvoiceView> {
+export async function remindInvoice(userId: string, id: string, remindedOn?: string): Promise<InvoiceView> {
   const sql = db()
   return await sql.begin(async (tx) => {
     const current = await getInvoice(tx, userId, id)
     if (!current) throw new DomainError('invoice_not_found', `No invoice ${id} for this user`)
     const paid = await paidSoFar(tx, id)
-    const state = stateOf(current, paid)
+    const today = await currentDayOf(userId, tx)
+    const state = stateOf(current, paid, today)
     if (state === 'paid' || state === 'cancelled')
       throw new DomainError('invoice_not_open', `This invoice is ${state}: there is nothing left to remind`)
-    const updated = await updateInvoiceRow(tx, userId, id, { remindedOn })
-    return withState(updated!, paid)
+    const updated = await updateInvoiceRow(tx, userId, id, { remindedOn: remindedOn ?? today })
+    return withState(updated!, paid, today)
   })
 }
 
@@ -347,8 +341,9 @@ export async function settleInvoice(
     if (!(remaining > 0)) throw new DomainError('invoice_settled', 'This invoice is already paid in full')
     const received = amount ?? remaining
     if (!(received > 0)) throw new DomainError('bad_amount', 'An amount is always positive')
+    const today = await currentDayOf(userId, tx)
     const movement = await declareMovementIn(tx, userId, {
-      happenedOn: date ?? today(),
+      happenedOn: date ?? today,
       amount: received,
       currency: invoice.currency,
       sourceActorId: invoice.actorId,
@@ -356,7 +351,7 @@ export async function settleInvoice(
       activityId: invoice.activityId,
       invoiceId: invoice.id,
     })
-    return { movement, invoice: withState(invoice, await paidSoFar(tx, id)) }
+    return { movement, invoice: withState(invoice, await paidSoFar(tx, id), today) }
   })
 }
 
@@ -366,14 +361,14 @@ export async function settleInvoice(
  * past its due date, pending otherwise. An invoice with nothing to receive
  * (a withholding that eats the whole total) counts as paid on issue.
  */
-export function stateOf(invoice: Invoice, paid: string | number, on: string = today()): InvoiceState {
+export function stateOf(invoice: Invoice, paid: string | number, on: string): InvoiceState {
   if (invoice.cancelledOn) return 'cancelled'
   if (Number(paid) + 0.005 >= Number(invoice.receivableAmount)) return 'paid'
   if (invoice.dueOn && invoice.dueOn < on) return 'overdue'
   return 'pending'
 }
 
-function withState(invoice: Invoice, paid: string, on?: string): InvoiceView {
+function withState(invoice: Invoice, paid: string, on: string): InvoiceView {
   return {
     ...invoice,
     paidAmount: Number(paid).toFixed(2),
@@ -388,18 +383,20 @@ export interface ListInvoicesFilters {
   activityId?: string
   actorId?: string
   state?: InvoiceState
-  /** The day states are read against; today unless a test says otherwise. */
+  /** The day states are read against: the person's own unless given. */
   on?: string
 }
 
 /** Every invoice of the selection with its state, newest issue first. */
 export async function listInvoices(userId: string, f: ListInvoicesFilters = {}): Promise<InvoiceView[]> {
-  const rows = await listInvoicesDs(db(), userId, {
+  const sql = db()
+  const on = f.on ?? (await currentDayOf(userId, sql))
+  const rows = await listInvoicesDs(sql, userId, {
     ids: f.ids,
     activityId: f.activityId,
     actorId: f.actorId,
   })
-  const views = rows.map((row: InvoiceWithPayments) => withState(row, row.paidAmount, f.on))
+  const views = rows.map((row: InvoiceWithPayments) => withState(row, row.paidAmount, on))
   return f.state ? views.filter((invoice) => invoice.state === f.state) : views
 }
 

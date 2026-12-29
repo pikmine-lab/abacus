@@ -1,5 +1,5 @@
-import { auth } from '@abacus/core/auth'
-import { clientDomain } from '@abacus/core/authorizations'
+import { auth } from '@abacus/auth'
+import { clientDomain } from '@abacus/auth/authorizations'
 import { TriangleAlertIcon } from 'lucide-react'
 import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
@@ -8,6 +8,7 @@ import type { BeadState } from '@/components/abacus-gate'
 import { ConsentAnswer } from '@/components/consent-answer'
 import { Door } from '@/components/door'
 import { oauthQuery } from '@/lib/oauth-query'
+import { hasExpired } from '@/lib/presentation-clock'
 
 export const dynamic = 'force-dynamic'
 
@@ -56,7 +57,7 @@ export default async function ConsentPage({
   // signature again when the answer comes back: an altered request never gets
   // a code. Its expiry is read here only to say so before the user answers.
   const clientId = query.get('client_id')
-  const live = Number(query.get('exp')) * 1000 > Date.now()
+  const live = !hasExpired(Number(query.get('exp')))
   const client =
     live && clientId
       ? ((await auth.api

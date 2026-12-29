@@ -1,4 +1,4 @@
-import { authIssuer, MCP_SCOPE } from '@abacus/core/oauth'
+import { authIssuer, MCP_SCOPE } from '@abacus/auth/oauth'
 import { createMcpProtectedRequestHandler } from '@better-auth/mcp'
 import type { AuthInfo } from '@modelcontextprotocol/server'
 

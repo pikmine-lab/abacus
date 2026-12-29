@@ -125,6 +125,7 @@ export function FinancingAmountFields({
         <Field label={t('firstDue')} name="firstDueOn">
           <DateField
             name="firstDueOn"
+            today={today}
             defaultValue={today}
             onValueChange={(day) => {
               setFirstDueOn(day)
@@ -201,6 +202,7 @@ export function FinancingAmountFields({
                 <div className="w-44">
                   <DateField
                     name="installmentDueOn"
+                    today={today}
                     defaultValue={line.dueOn}
                     onValueChange={(day) =>
                       setLines(lines.map((l, i) => (i === index ? { ...l, dueOn: day } : l)))

@@ -1,12 +1,12 @@
 'use client'
 
-import type { Reading } from '@abacus/core/domain'
+import type { Reading } from '@abacus/application/vocabulary'
 import { useTranslations } from 'next-intl'
 import { useOptimistic, useState, useTransition } from 'react'
-import { PreferenceRow } from '@/components/preference-row'
+import { PreferenceRefusal, PreferenceRow } from '@/components/preference-row'
 import { READINGS } from '@/components/reading-tabs'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { setReadingPreferenceAction } from '@/lib/actions'
+import { type Refused, setReadingPreferenceAction } from '@/lib/actions'
 
 /**
  * The reading every session opens in, and the only place it is written. The
@@ -20,7 +20,7 @@ import { setReadingPreferenceAction } from '@/lib/actions'
 export function ReadingPreference({ value }: { value: Reading }) {
   const t = useTranslations('common')
   const [pending, startTransition] = useTransition()
-  const [failed, setFailed] = useState<string | null>(null)
+  const [failed, setFailed] = useState<Refused | null>(null)
   const [reading, showReading] = useOptimistic(value)
 
   return (
@@ -44,7 +44,7 @@ export function ReadingPreference({ value }: { value: Reading }) {
             onValueChange={(chosen) =>
               startTransition(async () => {
                 showReading(chosen as Reading)
-                setFailed(await setReadingPreferenceAction(chosen))
+                setFailed(await setReadingPreferenceAction(chosen as Reading))
               })
             }
           >
@@ -56,7 +56,7 @@ export function ReadingPreference({ value }: { value: Reading }) {
               ))}
             </TabsList>
           </Tabs>
-          {failed && <span className="text-[11px] text-destructive">{failed}</span>}
+          <PreferenceRefusal refused={failed} />
         </div>
       }
     />

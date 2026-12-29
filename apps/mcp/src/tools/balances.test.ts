@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
+import { contextFor } from '@abacus/application'
 import { today } from '@abacus/core/domain/period'
 import { createAccount } from '@abacus/core/services/accounts'
 import { createActor } from '@abacus/core/services/actors'
@@ -17,7 +18,9 @@ after(teardownDb)
 
 async function call(userId: string, args: Record<string, unknown>) {
   const authInfo: AuthInfo = { token: 'test', clientId: userId, scopes: ['mcp'], extra: { userId } }
-  const handler = createMcpHandler(({ authInfo: info }) => buildServer(userIdOf(info)))
+  const handler = createMcpHandler(async ({ authInfo: info }) =>
+    buildServer(await contextFor(userIdOf(info))),
+  )
   const client = new Client({ name: 'test-client', version: '0.0.0' })
   await client.connect(
     new StreamableHTTPClientTransport(new URL('http://in-process.test/mcp'), {

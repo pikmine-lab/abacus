@@ -67,7 +67,7 @@ import {
   settlementDifference,
   widened,
 } from '../domain/levy-engine.ts'
-import { endOfMonth, today as todayOf } from '../domain/period.ts'
+import { endOfMonth } from '../domain/period.ts'
 import type {
   Activity,
   ActivityInput,
@@ -84,7 +84,8 @@ import type {
   RevenueBasis,
   ThresholdMeasure,
 } from '../domain/types.ts'
-import { pendingOccurrences } from './commitments.ts'
+import { pendingOccurrencesOn } from './commitments.ts'
+import { currentDayOf } from './day.ts'
 import { declareMovementIn } from './movements.ts'
 
 /**
@@ -795,9 +796,9 @@ export async function activityStatement(
   userId: string,
   activityId: string,
   fiscalYear: number,
-  today: string = todayOf(),
+  on?: string,
 ): Promise<ActivityStatement> {
-  return await buildStatement(userId, activityId, fiscalYear, today, true)
+  return await buildStatement(userId, activityId, fiscalYear, on ?? (await currentDayOf(userId)), true)
 }
 
 /**
@@ -1242,7 +1243,7 @@ async function buildStatement(
  */
 async function activityCommitmentsDue(userId: string, activityId: string, today: string): Promise<number> {
   const horizon = endOfMonth(today)
-  const pending = await pendingOccurrences(userId, horizon)
+  const pending = await pendingOccurrencesOn(userId, today, horizon)
   return pending
     .filter(
       (o) =>
@@ -1375,11 +1376,8 @@ async function requireLevyRow(userId: string, levyId: string): Promise<Levy> {
  * small that the collector rounds their amount to zero are not refused:
  * nothing is asked, so no payment could ever answer that due date.
  */
-export async function confirmNilReturn(
-  userId: string,
-  input: DueDateInput,
-  today: string = todayOf(),
-): Promise<void> {
+export async function confirmNilReturn(userId: string, input: DueDateInput, on?: string): Promise<void> {
+  const today = on ?? (await currentDayOf(userId))
   const row = await requireLevyRow(userId, input.levyId)
   const due = namedDue(input)
   const activity = await getActivity(db(), userId, row.activityId)

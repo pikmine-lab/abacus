@@ -1,5 +1,5 @@
 import { eur, type Money } from '@abacus/use-case-language'
-import type { Locator, Page } from 'playwright'
+import type { BrowserContext, Locator, Page } from 'playwright'
 
 /**
  * What every web step module gets: the page of the case, the suite's
@@ -9,6 +9,8 @@ import type { Locator, Page } from 'playwright'
 export interface WebContext {
   page: Page
   env: WebEnvironment
+  /** Opens another browser, signed in as nobody, in that time zone. Whoever opens it closes it. */
+  openBrowser(timeZone: string): Promise<BrowserContext>
   /** Opens a screen of the app by its path. */
   visit(path: string): Promise<void>
   /** Picks a day in the calendar a date field opens. */
@@ -64,10 +66,15 @@ export function longDay(text: string): string {
   return `${year}-${String(index + 1).padStart(2, '0')}-${date.padStart(2, '0')}`
 }
 
-export function webContext(page: Page, env: WebEnvironment): WebContext {
+export function webContext(
+  page: Page,
+  env: WebEnvironment,
+  openBrowser: WebContext['openBrowser'],
+): WebContext {
   return {
     page,
     env,
+    openBrowser,
     async visit(path) {
       await page.goto(`${env.webUrl}${path}`)
     },

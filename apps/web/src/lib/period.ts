@@ -1,5 +1,4 @@
-import type { Reading } from '@abacus/core/domain'
-import { today } from '@abacus/core/domain/period'
+import type { Reading } from '@abacus/application/vocabulary'
 import type { useTranslations } from 'next-intl'
 import type { Format } from '@/lib/format'
 
@@ -86,7 +85,8 @@ function daysBack(count: number, to: string): string {
 export function resolvePeriod(
   { t, format }: PeriodWords,
   params: { period?: string; ref?: string },
-  now = today(),
+  /** The current day of the person the view is for. */
+  now: string,
   /** What the view means by "no period chosen": a ledger wants a wider one. */
   fallback: Preset = 'month',
 ): Period {

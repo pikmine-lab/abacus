@@ -1,11 +1,10 @@
-import { LANGUAGES, type Language } from '@abacus/core/domain'
+import { LANGUAGES, type Language } from '@abacus/application/vocabulary'
 
 /**
  * The languages the interface speaks, and how each one writes numbers and
- * dates. The list itself belongs to the domain, whose check constraint holds
- * the preference to it; a language is added there, by a catalog under
- * `messages/`, and by one line in each map keyed by language, never in a
- * component.
+ * dates. The list itself belongs to the preferences, which refuse any other
+ * value; a language is added there, by a catalog under `messages/`, and by one
+ * line in each map keyed by language, never in a component.
  */
 
 export { LANGUAGES, type Language }

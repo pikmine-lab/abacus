@@ -1,5 +1,3 @@
-import { auth } from '@abacus/core/auth'
-import { today } from '@abacus/core/domain/period'
 import { listAccounts } from '@abacus/core/services/accounts'
 import { listActivities } from '@abacus/core/services/catalog'
 import {
@@ -24,9 +22,7 @@ import {
   refreshQuotes,
   valuation,
 } from '@abacus/core/services/investments'
-import { headers } from 'next/headers'
 import Link from 'next/link'
-import { redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { BalanceChart } from '@/components/balance-chart'
 import { CommitmentRow } from '@/components/commitment-blocks'
@@ -53,6 +49,7 @@ import { UrlTabs } from '@/components/url-tabs'
 import { WindowTabs } from '@/components/window-tabs'
 import { resolveChartWindow } from '@/lib/chart-window'
 import { getFormat } from '@/lib/format-server'
+import { requestContext } from '@/lib/request-context'
 import { sorter } from '@/lib/sort'
 
 export const dynamic = 'force-dynamic'
@@ -72,9 +69,7 @@ export default async function InvestmentsPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const session = await auth.api.getSession({ headers: await headers() })
-  if (!session) redirect('/login')
-  const userId = session.user.id
+  const { userId, today: now } = await requestContext()
   const t = await getTranslations('investments')
   const format = await getFormat()
 
@@ -83,7 +78,6 @@ export default async function InvestmentsPage({
   // is down leaves the stored price in place.
   await refreshQuotes(userId)
 
-  const now = today()
   const params = await searchParams
   // The chart opens on what the placements made: their worth is the figure beside it.
   const reading = params.chart === 'value' ? 'value' : 'performance'
@@ -294,6 +288,7 @@ export default async function InvestmentsPage({
                     <ActionCard label={t('page.toConfirm')} scrolls>
                       <PendingOccurrences
                         back={PATH}
+                        today={now}
                         aheadInPanel
                         items={pendingPlacements.map((p) => ({
                           commitmentId: p.commitment.id,
@@ -458,6 +453,7 @@ export default async function InvestmentsPage({
                 <EmptyLine>{t('page.noOperation')}</EmptyLine>
               ) : (
                 <OperationRows
+                  today={now}
                   sorter={operationSort}
                   operations={operations.map((operation) => ({
                     id: operation.id,

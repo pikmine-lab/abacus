@@ -11,8 +11,9 @@ durable : ce projet est fait pour tenir, pas pour démontrer.
   respecte quand il spécifie, planifie, écrit ou juge du code, chacun avec sa
   vérification. La lire avant de concevoir ou de juger un changement.
 - **Le modèle de domaine se lit dans le code** : les migrations (`migrations/*.sql`) pour
-  ce que le schéma garantit, les services (`packages/core/src/services/`) pour ce que
-  chaque geste fait et refuse. Avant de toucher un geste, lire l'en-tête de son service.
+  ce que le schéma garantit, le module qui porte le geste pour ce qu'il fait et refuse
+  (`packages/identity`, ou `packages/core/src/services/` pour ce qui n'est pas encore
+  migré). Avant de toucher un geste, lire l'en-tête du module ou du service.
 - **L'interface** : `DESIGN.md` pour l'apparence, `PRODUCT.md` pour la direction,
   `apps/web/AGENTS.md` pour le code du front. Un écran se compose avec la skill
   Impeccable, depuis son brief dans `apps/web/.impeccable/surfaces/`.
@@ -29,7 +30,7 @@ par se contredire, et c'est le périmé qu'on croit.
 |---|---|
 | Un principe qu'un agent respecte en écrivant ou en jugeant du code | La constitution |
 | Un invariant du modèle : ce qu'une donnée garantit | En commentaire de la migration qui le pose |
-| Une règle de geste : ce qui se déclare, se corrige, se refuse | En commentaire du service de `packages/core` qui la porte |
+| Une règle de geste : ce qui se déclare, se corrige, se refuse | En commentaire du module, ou du service de `packages/core`, qui la porte |
 | La direction du produit | `PRODUCT.md` |
 | Une règle d'apparence : couleur, densité, graphe, ton | `DESIGN.md` |
 | La composition d'un écran | Son brief, `apps/web/.impeccable/surfaces/` |
@@ -86,8 +87,10 @@ Spec Kit est versionné : un clone n'a rien à installer. Ce qu'abacus y ajoute
   transaction), la transaction appartenant à la couche service.
 - **Migrations** `migrations/*.sql`, forward-only, appliquées par `nr migrate` (verrou
   advisory, une transaction). Une migration présente sur `main` ne se modifie plus.
-- **Monorepo pnpm** : `packages/core` (domaine, services, datasources), `apps/web`,
-  `apps/mcp` (`apps/mcp/AGENTS.md`), `packages/data-seed` (jeu de démo local).
+- **Monorepo pnpm** : `apps/web` et `apps/mcp` (`apps/mcp/AGENTS.md`) appellent
+  `packages/application`, une entrée par geste ou lecture, qui appelle les modules
+  (`packages/identity`). `packages/core` garde ce qui n'est pas encore migré et ne reçoit
+  aucun nouveau geste. Qui peut importer quoi : `architecture/graph.json`.
 
 ## Développement local
 
@@ -105,8 +108,8 @@ nr db:down -v    # détruit le volume et toutes les bases, worktrees compris
 ```
 
 **Le compte de démo remplit chaque écran** : `demo@abacus.local`, mot de passe
-`demo-abacus`. `packages/data-seed` le réécrit en entier, par les services de
-`packages/core`, à chaque `nr setup` et à chaque `nr data:seed` ; ce qui y est
+`demo-abacus`. `packages/data-seed` le réécrit en entier, par la couche application et les
+services de `packages/core`, à chaque `nr setup` et à chaque `nr data:seed` ; ce qui y est
 saisi à la main disparaît, une base non locale est refusée. Une fonctionnalité qui ajoute de
 quoi déclarer enrichit ce jeu dans la même PR, avec des noms inventés.
 

@@ -1,7 +1,9 @@
 'use server'
 
-import { auth } from '@abacus/core/auth'
-import { revokeAuthorization } from '@abacus/core/authorizations'
+import { Refusal, setLanguage, setRankingView, setReading, setTimeZone } from '@abacus/application'
+import type { Language, RankingView, Reading } from '@abacus/application/vocabulary'
+import { auth } from '@abacus/auth'
+import { revokeAuthorization } from '@abacus/auth/authorizations'
 import type {
   AccountBehavior,
   ActivityKind,
@@ -111,11 +113,6 @@ import {
   refundShare,
 } from '@abacus/core/services/movements'
 import {
-  setLanguagePreference,
-  setRankingViewPreference,
-  setReadingPreference,
-} from '@abacus/core/services/preferences'
-import {
   applyRegime,
   previewRegime,
   type QuestionnaireStep,
@@ -126,9 +123,16 @@ import { revalidatePath } from 'next/cache'
 import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { getLocale, getTranslations } from 'next-intl/server'
-import { BROWSER_LANGUAGE, INTL_LOCALE, isLanguage } from '@/i18n/config'
+import { BROWSER_LANGUAGE, INTL_LOCALE } from '@/i18n/config'
 import type { Messages } from '@/i18n/messages/fr'
-import { parseReading, READING_COOKIE } from '@/lib/reading'
+import { READING_COOKIE } from '@/lib/reading'
+import { requestContext } from '@/lib/request-context'
+
+/** Why a gesture was refused: a code that never changes with the wording, and what to say about it. */
+export interface Refused {
+  code: string
+  message: string
+}
 
 export interface FormState {
   /** Message that belongs to the form as a whole (a rejected domain rule). */
@@ -211,12 +215,18 @@ async function requireUserId(): Promise<string> {
  * offers deserves a sentence written for its user, and a test holds that line.
  */
 async function refusal(e: unknown): Promise<string> {
+  return (await refused(e)).message
+}
+
+/** The same with its code, for a screen that carries it beside the sentence. */
+async function refused(e: unknown): Promise<Refused> {
   const t = await getTranslations('errors')
+  if (e instanceof Refusal) return { code: e.code, message: t(e.code) }
   if (e instanceof DomainError) {
     const code = e.code as keyof Messages['errors']
-    return t.has(code) ? t(code) : e.message
+    return { code, message: t.has(code) ? t(code) : e.message }
   }
-  if ((e as { code?: string }).code === '23505') return t('duplicateName')
+  if ((e as { code?: string }).code === '23505') return { code: 'duplicateName', message: t('duplicateName') }
   throw e
 }
 
@@ -1724,15 +1734,16 @@ export async function createActorAction(_prev: FormState, formData: FormData): P
  * that writes it, and it drops whatever a screen was switched to along the
  * way: naming the way you count is not asking to keep reading the other way
  * for the rest of the visit.
+ *
+ * Whatever type its caller sees, what an action receives was sent by a
+ * browser: the entry it calls refuses a value outside the list.
  */
-export async function setReadingPreferenceAction(reading: string): Promise<string | null> {
-  const userId = await requireUserId()
-  const value = parseReading(reading)
-  if (!value) return (await getTranslations('actions.preferences'))('unknownReading')
+export async function setReadingPreferenceAction(reading: Reading): Promise<Refused | null> {
+  const context = await requestContext()
   try {
-    await setReadingPreference(userId, value)
+    await setReading(context, { reading })
   } catch (e) {
-    return refusal(e)
+    return refused(e)
   }
   ;(await cookies()).delete(READING_COOKIE)
   refreshAll()
@@ -1740,14 +1751,12 @@ export async function setReadingPreferenceAction(reading: string): Promise<strin
 }
 
 /** Settles how the Analyse screen draws its ranking. A display only: no figure moves. */
-export async function setRankingViewPreferenceAction(view: string): Promise<string | null> {
-  const userId = await requireUserId()
-  if (view !== 'strip' && view !== 'bars')
-    return (await getTranslations('actions.preferences'))('unknownRankingView')
+export async function setRankingViewPreferenceAction(rankingView: RankingView): Promise<Refused | null> {
+  const context = await requestContext()
   try {
-    await setRankingViewPreference(userId, view)
+    await setRankingView(context, { rankingView })
   } catch (e) {
-    return refusal(e)
+    return refused(e)
   }
   revalidatePath('/analysis')
   revalidatePath('/settings')
@@ -1758,14 +1767,30 @@ export async function setRankingViewPreferenceAction(view: string): Promise<stri
  * Settles the language the interface speaks, or hands it back to the browser.
  * Every screen is rewritten in it, so the whole tree is revalidated.
  */
-export async function setLanguagePreferenceAction(language: string): Promise<string | null> {
-  const userId = await requireUserId()
-  if (language !== BROWSER_LANGUAGE && !isLanguage(language))
-    return (await getTranslations('actions.preferences'))('unknownLanguage')
+export async function setLanguagePreferenceAction(
+  language: Language | typeof BROWSER_LANGUAGE,
+): Promise<Refused | null> {
+  const context = await requestContext()
   try {
-    await setLanguagePreference(userId, language === BROWSER_LANGUAGE ? null : language)
+    await setLanguage(context, { language: language === BROWSER_LANGUAGE ? null : language })
   } catch (e) {
-    return refusal(e)
+    return refused(e)
+  }
+  revalidatePath('/', 'layout')
+  return null
+}
+
+/**
+ * Settles the time zone the person's current day is read in, as typed: only
+ * the entry says what is a time zone. Every screen shows that day or counts
+ * from it, so the whole tree is revalidated.
+ */
+export async function setTimeZonePreferenceAction(timeZone: string): Promise<Refused | null> {
+  const context = await requestContext()
+  try {
+    await setTimeZone(context, { timeZone })
+  } catch (e) {
+    return refused(e)
   }
   revalidatePath('/', 'layout')
   return null

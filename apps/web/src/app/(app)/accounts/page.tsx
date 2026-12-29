@@ -1,7 +1,6 @@
-import { auth } from '@abacus/core/auth'
 import type { AccountBehavior } from '@abacus/core/domain'
 import { isValidOn } from '@abacus/core/domain/card'
-import { addPeriod, endOfMonth, today } from '@abacus/core/domain/period'
+import { addPeriod, endOfMonth } from '@abacus/core/domain/period'
 import type { AccountSortField } from '@abacus/core/services/accounts'
 import {
   ACCOUNT_SORTS,
@@ -15,9 +14,7 @@ import { type CardWithStatements, listCards } from '@abacus/core/services/cards'
 import { listCategories } from '@abacus/core/services/catalog'
 import { holdingsValue } from '@abacus/core/services/investments'
 import { ArrowUpRightIcon, ChevronRightIcon, CreditCardIcon } from 'lucide-react'
-import { headers } from 'next/headers'
 import Link from 'next/link'
-import { redirect } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { getTranslations } from 'next-intl/server'
 import { AccountFold } from '@/components/account-fold'
@@ -35,6 +32,7 @@ import { SortMenu } from '@/components/sort'
 import { createAccountAction } from '@/lib/actions'
 import { useFormat } from '@/lib/format'
 import { getFormat } from '@/lib/format-server'
+import { requestContext } from '@/lib/request-context'
 import { sorter } from '@/lib/sort'
 import { cn, daysBetween } from '@/lib/utils'
 
@@ -86,10 +84,7 @@ export default async function AccountsPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const session = await auth.api.getSession({ headers: await headers() })
-  if (!session) redirect('/login')
-  const userId = session.user.id
-  const now = today()
+  const { userId, today: now } = await requestContext()
   const [t, screens, format] = await Promise.all([
     getTranslations('accounts'),
     getTranslations('shell.screens'),
@@ -197,7 +192,7 @@ export default async function AccountsPage({
             <AmountInput name="openingBalance" negatable placeholder={t('fields.amountPlaceholder')} />
           </Field>
           <Field label={t('fields.openedOn')} name="openedOn">
-            <DateField name="openedOn" />
+            <DateField name="openedOn" today={now} />
           </Field>
         </div>
         <SubmitButton className="self-start">{t('newAccount.submit')}</SubmitButton>

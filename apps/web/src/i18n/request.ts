@@ -1,9 +1,9 @@
-import { auth } from '@abacus/core/auth'
-import { languagePreference } from '@abacus/core/services/preferences'
+import { preferences } from '@abacus/application'
 import { headers } from 'next/headers'
 import { getRequestConfig } from 'next-intl/server'
 import { DEFAULT_LANGUAGE, type Language, negotiateLanguage } from '@/i18n/config'
 import type { Messages } from '@/i18n/messages/fr'
+import { currentContext } from '@/lib/request-context'
 
 /**
  * The language of a request: the one the person chose in their preferences,
@@ -14,10 +14,9 @@ import type { Messages } from '@/i18n/messages/fr'
  * the one place it is written, and the MCP writes the same one.
  */
 async function requestLanguage(): Promise<Language> {
-  const all = await headers()
-  const session = await auth.api.getSession({ headers: all })
-  const chosen = session ? await languagePreference(session.user.id) : null
-  return chosen ?? negotiateLanguage(all.get('accept-language')) ?? DEFAULT_LANGUAGE
+  const context = await currentContext()
+  const chosen = context && (await preferences(context, {})).language
+  return chosen ?? negotiateLanguage((await headers()).get('accept-language')) ?? DEFAULT_LANGUAGE
 }
 
 const CATALOGS: Record<Language, () => Promise<{ default: Messages }>> = {

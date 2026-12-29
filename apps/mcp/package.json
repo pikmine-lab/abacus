@@ -7,6 +7,8 @@
     "test": "node --env-file-if-exists=../../.env.test --import @abacus/test-harness/preload --test-global-setup=./node_modules/@abacus/test-harness/src/setup.ts --test --test-concurrency=1"
   },
   "dependencies": {
+    "@abacus/application": "workspace:*",
+    "@abacus/auth": "workspace:*",
     "@abacus/core": "workspace:*",
     "@better-auth/mcp": "1.7.32",
     "@modelcontextprotocol/express": "^2.0.3",

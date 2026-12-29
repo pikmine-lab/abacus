@@ -1,5 +1,4 @@
-import { auth } from '@abacus/core/auth'
-import { today } from '@abacus/core/domain/period'
+import { preferences } from '@abacus/application'
 import { listAccounts } from '@abacus/core/services/accounts'
 import { listActorsWithAliases } from '@abacus/core/services/actors'
 import {
@@ -14,14 +13,7 @@ import {
   sortByName,
   sortCategories,
 } from '@abacus/core/services/catalog'
-import {
-  languagePreference,
-  rankingViewPreference,
-  readingPreference,
-} from '@abacus/core/services/preferences'
 import { listJurisdictions } from '@abacus/core/services/regimes'
-import { headers } from 'next/headers'
-import { redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { ActivityFiche, ActivityList } from '@/components/activity-forms'
 import { NewActivitySheet } from '@/components/activity-wizard'
@@ -38,8 +30,10 @@ import {
   NewActorFiche,
 } from '@/components/referential-rows'
 import { SortMenu } from '@/components/sort'
+import { TimeZonePreference } from '@/components/time-zone-preference'
 import { entryHref } from '@/lib/entry-href'
 import { getFormat } from '@/lib/format-server'
+import { requestContext } from '@/lib/request-context'
 import { sorter } from '@/lib/sort'
 
 export const dynamic = 'force-dynamic'
@@ -62,9 +56,8 @@ export default async function SettingsPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const session = await auth.api.getSession({ headers: await headers() })
-  if (!session) redirect('/login')
-  const userId = session.user.id
+  const context = await requestContext()
+  const { userId, today } = context
   const params = await searchParams
   const t = await getTranslations('settings')
   const screens = await getTranslations('shell.screens')
@@ -75,18 +68,15 @@ export default async function SettingsPage({
   const activitySort = sorter('activities', NAME_SORTS, DEFAULT_NAME_SORT, params)
   const actorSort = sorter('actors', NAME_SORTS, DEFAULT_NAME_SORT, params)
 
-  const [categories, activities, exceptions, links, accounts, actors, reading, rankingView, language] =
-    await Promise.all([
-      listCategories(userId),
-      listActivities(userId),
-      listCategoryExceptions(userId),
-      listActivityAccounts(userId),
-      listAccounts(userId),
-      listActorsWithAliases(userId),
-      readingPreference(userId),
-      rankingViewPreference(userId),
-      languagePreference(userId),
-    ])
+  const [categories, activities, exceptions, links, accounts, actors, settled] = await Promise.all([
+    listCategories(userId),
+    listActivities(userId),
+    listCategoryExceptions(userId),
+    listActivityAccounts(userId),
+    listAccounts(userId),
+    listActorsWithAliases(userId),
+    preferences(context, {}),
+  ])
   const categoryOptions = categories.map((c) => ({ id: c.id, name: c.name }))
   // A closed account holds nothing an activity could still count on, so it is
   // not offered; one already attached before its closure keeps its link.
@@ -180,7 +170,7 @@ export default async function SettingsPage({
         jurisdictions={listJurisdictions()}
         categories={categoryOptions}
         accounts={accountOptions}
-        today={today()}
+        today={today}
       />
     )
     body = (
@@ -207,7 +197,7 @@ export default async function SettingsPage({
               accounts={accountOptions}
               attached={links.filter((l) => l.activityId === shown.id).map((l) => l.accountId)}
               exceptions={exceptions.filter((e) => e.activityId === shown.id).map((e) => e.categoryId)}
-              today={today()}
+              today={today}
               back={back}
             />
           )
@@ -243,6 +233,7 @@ export default async function SettingsPage({
               activities={activities}
               others={actors.filter((a) => a.id !== shown.id).map((a) => ({ id: a.id, name: a.name }))}
               listHref={listHref}
+              today={today}
               back={back}
             />
           ) : (
@@ -254,9 +245,10 @@ export default async function SettingsPage({
   } else {
     body = (
       <div className="flex max-w-3xl flex-col px-4 py-4 sm:px-6">
-        <LanguagePreference value={language} today={today()} />
-        <ReadingPreference value={reading} />
-        <RankingViewPreference value={rankingView} />
+        <LanguagePreference value={settled.language} today={today} />
+        <TimeZonePreference value={settled.timeZone} today={today} />
+        <ReadingPreference value={settled.reading} />
+        <RankingViewPreference value={settled.rankingView} />
       </div>
     )
   }

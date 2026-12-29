@@ -2,6 +2,7 @@ import { after, describe, test } from 'node:test'
 import type { CaseUser, Driver, DriverSession, Steps } from '@abacus/use-case-language'
 import { drivers, preparationDriver } from './drivers.ts'
 import { newUser } from './environment/accounts.ts'
+import { traceEntered } from './guards/logs.ts'
 import { gestures, offers } from './inventory/index.ts'
 
 /**
@@ -97,6 +98,11 @@ export interface CaseOptions {
    * flaky case is fixed, not marked; nothing is ever played twice.
    */
   unstable?: string
+  /**
+   * What the case enters and no other one does: an amount, a label, a name. The
+   * end of the run refuses to find it in what the servers logged (guards/logs.ts).
+   */
+  traced?: string[]
 }
 
 class UnstableWithoutReason extends Error {
@@ -134,9 +140,10 @@ export function useCase(id: string, body: UseCase['body'], options: CaseOptions 
     throw new Error(`${id}: no gesture ${options.gesture} in the inventory`)
   describe(id, () => {
     for (const driver of playedOn(options, declared))
-      test(driver.name, testOptions, () =>
-        playCase({ id, body }, driver, { preparation: preparationDriver(), newUser }),
-      )
+      test(driver.name, testOptions, async () => {
+        await playCase({ id, body }, driver, { preparation: preparationDriver(), newUser })
+        if (options.traced) await traceEntered(process.env.ABACUS_CASES_EXERCISED as string, options.traced)
+      })
     after(async () => {
       for (const driver of [...declared, preparationDriver()]) await driver.shutdown?.()
     })

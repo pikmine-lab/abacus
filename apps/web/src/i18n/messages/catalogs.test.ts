@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import test from 'node:test'
-import { LANGUAGES } from '@abacus/core/domain'
+import { LANGUAGES } from '@abacus/application/vocabulary'
 
 /**
  * Every language the interface speaks says everything the French one says,

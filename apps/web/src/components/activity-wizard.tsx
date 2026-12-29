@@ -159,6 +159,7 @@ export function ActivityWizard({
       draft={{ name, kind: 'business', jurisdiction: jurisdiction?.name }}
       categories={categories}
       accounts={accounts}
+      today={today}
       onSuccess={() => {
         // The expert form owns its own name field, which may no longer be the
         // one typed here: the acknowledgement says less rather than wrong.
@@ -368,7 +369,7 @@ export function ActivityWizard({
           />
         ))}
         <Field label={t('startedOn')} name="startedOn">
-          <DateField name="startedOn" defaultValue={today} />
+          <DateField name="startedOn" today={today} defaultValue={today} />
         </Field>
         {accounts.length > 0 && <AccountList accounts={accounts} />}
         <SubmitButton className="self-start">{t('create')}</SubmitButton>

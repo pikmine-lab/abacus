@@ -16,6 +16,8 @@ function Calendar({
   components,
   ...props
 }: React.ComponentProps<typeof DayPicker> & {
+  /** Required: left out, the library reads the clock of the browser, which may be on another day. */
+  today: Date
   buttonVariant?: React.ComponentProps<typeof Button>['variant']
 }) {
   const defaultClassNames = getDefaultClassNames()

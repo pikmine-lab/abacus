@@ -1,5 +1,7 @@
-import { auth } from '@abacus/core/auth'
+import { contextFor, setTimeZone } from '@abacus/application'
+import { auth } from '@abacus/auth'
 import { db } from '@abacus/core/db'
+import { DEMO_TIME_ZONE } from './calendar.ts'
 
 /**
  * The account the demo data belongs to. Local and throwaway: these are not
@@ -60,7 +62,7 @@ export const OWNED_TABLES = [
   'activity',
   'category',
   'account',
-  'user_preference',
+  'identity.user_preference',
 ]
 
 /**
@@ -72,6 +74,11 @@ export async function wipe(userId: string): Promise<void> {
   await db().begin(async (tx) => {
     for (const table of OWNED_TABLES) await tx`delete from ${tx(table)} where user_id = ${userId}`
   })
+}
+
+/** Settles where the demo person lives, before anything is dated for them. */
+export async function settleTimeZone(userId: string): Promise<void> {
+  await setTimeZone(await contextFor(userId), { timeZone: DEMO_TIME_ZONE })
 }
 
 /**

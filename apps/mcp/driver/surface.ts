@@ -1,6 +1,10 @@
+import type { Context } from '@abacus/application'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { buildServer } from '../src/server.ts'
+
+/** Listing the tools calls none of them, so this person and their day are never read. */
+const NOBODY = { userId: 'surface', timeZone: 'UTC', today: '2026-01-01' } as Context
 
 /**
  * What the MCP offers, as the MCP driver names it: every tool, and every value
@@ -8,7 +12,7 @@ import { buildServer } from '../src/server.ts'
  * from the server itself. The inventory guard compares the inventory to it.
  */
 export async function mcpSurface(): Promise<{ elements: string[]; tools: string[] }> {
-  const handler = createMcpHandler(() => buildServer('surface'))
+  const handler = createMcpHandler(() => buildServer(NOBODY))
   const client = new Client({ name: 'abacus-surface', version: '0.0.0' })
   await client.connect(
     new StreamableHTTPClientTransport(new URL('http://in-process.surface/mcp'), {
