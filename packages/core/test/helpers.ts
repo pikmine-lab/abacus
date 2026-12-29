@@ -1,6 +1,6 @@
+import { migrate } from '@abacus/platform/migrate'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import { closeDb, db } from '../src/db/client.ts'
-import { migrate } from '../src/db/migrate.ts'
 
 // Guard against a misconfigured environment wiping the dev database: these
 // helpers truncate everything, so they refuse to run anywhere else.

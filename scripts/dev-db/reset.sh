@@ -50,5 +50,5 @@ psql -d "$database" \
   -c 'create extension if not exists pg_trgm' \
   -c 'create extension if not exists unaccent'
 
-node --env-file="$env_file" packages/core/src/db/migrate.ts
+node --env-file="$env_file" packages/platform/src/migrate.ts
 node --env-file="$env_file" packages/data-seed/src/main.ts

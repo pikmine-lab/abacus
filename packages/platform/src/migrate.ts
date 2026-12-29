@@ -1,7 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { closeDb, db } from './client.ts'
+import { closeDb, db } from './database.ts'
 
 /**
  * Migration runner.
@@ -15,7 +15,7 @@ import { closeDb, db } from './client.ts'
  * and a failure leaves the schema untouched.
  */
 
-const migrationsDir = fileURLToPath(new URL('../../../../migrations/', import.meta.url))
+const migrationsDir = fileURLToPath(new URL('../../../migrations/', import.meta.url))
 
 export async function migrate(): Promise<string[]> {
   const files = (await readdir(migrationsDir)).filter((f) => f.endsWith('.sql')).sort()

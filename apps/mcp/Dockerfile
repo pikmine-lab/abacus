@@ -34,4 +34,4 @@ EXPOSE 3000
 
 # Migrations run at startup: forward-only, advisory-locked, so concurrent
 # replicas cannot race each other.
-CMD ["sh", "-c", "node packages/core/src/db/migrate.ts && node apps/mcp/src/main.ts"]
+CMD ["sh", "-c", "node packages/platform/src/migrate.ts && node apps/mcp/src/main.ts"]

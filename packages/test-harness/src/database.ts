@@ -101,8 +101,8 @@ export async function prepareTestDatabase(url: string): Promise<void> {
     await sql.end()
   }
   // In its own process: the migration runner holds a pool opened on DATABASE_URL.
-  // Called by its path: core's own tests use this harness, so it cannot depend on core.
-  execFileSync(process.execPath, [fileURLToPath(new URL('packages/core/src/db/migrate.ts', root))], {
+  // Called by its path: the platform's own tests use this harness, so it cannot depend on the platform.
+  execFileSync(process.execPath, [fileURLToPath(new URL('packages/platform/src/migrate.ts', root))], {
     env: { ...process.env, DATABASE_URL: url },
     stdio: 'pipe',
   })
