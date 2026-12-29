@@ -38,11 +38,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # The check reads back to the merge base against origin/main, which
+          # The checks read back to the merge base against origin/main, which
           # the shallow single-branch clone checkout takes by default has
           # neither of.
           fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 26
       - run: scripts/checks/migration-numbers.sh
+      - run: node scripts/checks/migration-modified.mjs
 
   # baudrier check-agents-md CI job, version 2.
   #
@@ -107,6 +111,7 @@ jobs:
       - run: pnpm lint
       - run: node scripts/checks/test-placement.mjs
       - run: node scripts/checks/architecture/check.mjs
+      - run: node scripts/checks/tsconfig.mjs
       - run: pnpm typecheck
       # The web driver of the use case suite plays its cases in Chromium.
       - run: pnpm --filter @abacus/web exec playwright install --with-deps chromium --only-shell
