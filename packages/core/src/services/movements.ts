@@ -1,3 +1,4 @@
+import type { HistoryFetcher } from '@abacus/market'
 import { db, type Executor } from '../db/client.ts'
 import { getAccount } from '../db/datasources/accounts.ts'
 import { getActor } from '../db/datasources/actors.ts'
@@ -27,7 +28,6 @@ import { cycleOf, isValidOn } from '../domain/card.ts'
 import { DomainError } from '../domain/errors.ts'
 import type { SortChoice, SortFields } from '../domain/sort.ts'
 import type { Account, Activity, Actor, Invoice, Movement, ShareState } from '../domain/types.ts'
-import { fetchHistory, type HistoryFetcher } from '../prices/sources.ts'
 import { refundShareFor, setMovementSharesIn } from './advances.ts'
 import { currentDayOf } from './day.ts'
 import { eurRateOn, toEur } from './fx.ts'
@@ -168,7 +168,7 @@ async function requireActor(tx: Executor, userId: string, id: string, role: stri
 async function inAccountCurrency(
   tx: Executor,
   input: Dated,
-  history: HistoryFetcher,
+  history: HistoryFetcher | undefined,
 ): Promise<Dated & { originalAmount?: number; originalCurrency?: string }> {
   const code = (input.currency ?? 'EUR').toUpperCase()
   if (code === 'EUR') {
@@ -209,7 +209,7 @@ export async function declareMovementIn(
   tx: Executor,
   userId: string,
   input: DeclareMovementInput,
-  history: HistoryFetcher = fetchHistory,
+  history?: HistoryFetcher,
 ): Promise<Movement> {
   const declared = { ...input, accrualMonth: monthOrNothing(input.accrualMonth) }
   const resolved = await inAccountCurrency(tx, await datedByCard(tx, userId, declared), history)
@@ -560,7 +560,7 @@ async function checkInvoiceLink(
 export async function declareMovement(
   userId: string,
   input: DeclareMovementInput,
-  history: HistoryFetcher = fetchHistory,
+  history?: HistoryFetcher,
 ): Promise<Movement> {
   const sql = db()
   return await sql.begin(async (tx) => declareMovementIn(tx, userId, input, history))
@@ -669,7 +669,7 @@ export async function correctMovement(
   userId: string,
   id: string,
   input: CorrectMovementInput,
-  history: HistoryFetcher = fetchHistory,
+  history?: HistoryFetcher,
 ): Promise<Movement> {
   const sql = db()
   return await sql.begin(async (tx) => await correctMovementIn(tx, userId, id, input, history))
@@ -684,7 +684,7 @@ export async function correctMovementIn(
   userId: string,
   id: string,
   input: CorrectMovementInput,
-  history: HistoryFetcher = fetchHistory,
+  history?: HistoryFetcher,
 ): Promise<Movement> {
   const current = await getMovement(tx, userId, id)
   if (!current) throw new DomainError('movement_not_found', `No movement ${id} for this user`)

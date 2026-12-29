@@ -1,5 +1,7 @@
-import type { InstrumentKind, PriceSource } from '../domain/types.ts'
+import { epochMsOf } from '@abacus/kernel'
+import { clock } from '@abacus/platform'
 import { coinGeckoUrl, yahooUrl } from './endpoints.ts'
+import type { InstrumentKind, PriceSource } from './vocabulary.ts'
 
 /**
  * A price as a source gave it, with the moment the market made it. Never the
@@ -13,7 +15,7 @@ export interface Quote {
   /** When the venue is open, so a closed one is not polled for nothing. */
   marketOpen: boolean
   /** What the source says it is, when it says: absent leaves the stored kind. */
-  kind?: InstrumentKind
+  kind?: InstrumentKind | undefined
 }
 
 /**
@@ -82,7 +84,7 @@ export function parseYahoo(payload: unknown): Quote {
   // The session window comes with the quote, per instrument, so no exchange
   // hours are hardcoded anywhere: the data says when its own market is open.
   const session = meta?.currentTradingPeriod as { start?: number; end?: number } | undefined
-  const now = Date.now() / 1000
+  const now = epochMsOf(clock.now()) / 1000
   const marketOpen =
     typeof session?.start === 'number' && typeof session?.end === 'number'
       ? now >= session.start && now <= session.end
@@ -111,7 +113,7 @@ export function parseCoinGecko(payload: unknown, reference: string): Quote {
     price: String(row.eur),
     currency: 'EUR',
     // Crypto trades around the clock, so there is no closed window to skip.
-    quotedAt: new Date((row.last_updated_at ?? Date.now() / 1000) * 1000),
+    quotedAt: new Date((row.last_updated_at ?? epochMsOf(clock.now()) / 1000) * 1000),
     marketOpen: true,
   }
 }

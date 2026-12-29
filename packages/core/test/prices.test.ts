@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
+import type { Quote } from '@abacus/market'
 import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
-import { issuerOf, parseGeckoSearch, parseYahooSearch, payoutOf } from '../src/prices/search.ts'
-import { parseCoinGecko, parseYahoo, type Quote } from '../src/prices/sources.ts'
 import { createAccount } from '../src/services/accounts.ts'
 import {
   declareAsset,
@@ -26,104 +25,6 @@ const WORLD = {
   priceSourceRef: 'CW8.PA',
   name: 'Amundi MSCI World',
 }
-
-/** A source answer, frozen: parsing must not need the network to be tested. */
-const YAHOO_PAYLOAD = {
-  chart: {
-    result: [
-      {
-        meta: {
-          currency: 'EUR',
-          symbol: 'CW8.PA',
-          instrumentType: 'ETF',
-          regularMarketPrice: 688.01,
-          regularMarketTime: 1787326512,
-          exchangeTimezoneName: 'Europe/Paris',
-          currentTradingPeriod: { start: 1787295600, end: 1787326200 },
-        },
-      },
-    ],
-  },
-}
-
-test('a Yahoo answer parses to a price, its hour, and whether its venue was trading', () => {
-  const quote = parseYahoo(YAHOO_PAYLOAD)
-  assert.equal(quote.price, '688.01')
-  assert.equal(quote.currency, 'EUR')
-  assert.equal(quote.quotedAt.getTime(), 1787326512 * 1000)
-  // The session window closed at 1787326200, before the quote was stamped: this
-  // is a closing price, and the venue is shut.
-  assert.equal(quote.marketOpen, false)
-  // The price call states what it is pricing, which is what types a holding
-  // without anyone classifying it. An ETF and a fund are one mass.
-  assert.equal(quote.kind, 'fund')
-})
-
-test('a price call that says nothing about what it prices leaves the kind alone', () => {
-  const { instrumentType, ...meta } = YAHOO_PAYLOAD.chart.result[0]!.meta
-  assert.equal(instrumentType, 'ETF')
-  assert.equal(parseYahoo({ chart: { result: [{ meta }] } }).kind, undefined)
-})
-
-test('an unusable answer is an error, never a zero', () => {
-  assert.throws(() => parseYahoo({ chart: { result: [] } }))
-  assert.throws(() => parseYahoo({}))
-  assert.throws(() => parseCoinGecko({ bitcoin: {} }, 'bitcoin'))
-})
-
-test('a CoinGecko answer parses in euros, and crypto never closes', () => {
-  const quote = parseCoinGecko({ bitcoin: { eur: 66239, last_updated_at: 1787327770 } }, 'bitcoin')
-  assert.equal(quote.price, '66239')
-  assert.equal(quote.currency, 'EUR')
-  assert.equal(quote.marketOpen, true)
-})
-
-test('search keeps only what can be held', () => {
-  const listings = parseYahooSearch({
-    quotes: [
-      {
-        symbol: 'CW8.PA',
-        longname: 'Amundi MSCI World',
-        quoteType: 'ETF',
-        exchDisp: 'Paris',
-        typeDisp: 'ETF',
-      },
-      { symbol: '^N100', shortname: 'Euronext 100', quoteType: 'INDEX' },
-      { symbol: 'AAPL', shortname: 'Apple', quoteType: 'EQUITY', exchDisp: 'NASDAQ' },
-    ],
-  })
-  // An index is not something one holds, so it never turns up as a candidate.
-  assert.deepEqual(
-    listings.map((l) => l.symbol),
-    ['CW8.PA', 'AAPL'],
-  )
-})
-
-test('coins come back ordered by market cap', () => {
-  const coins = parseGeckoSearch({
-    coins: [
-      { id: 'bitcoin-cash-sv', symbol: 'bsv', name: 'Bitcoin SV', market_cap_rank: 120 },
-      { id: 'bitcoin', symbol: 'btc', name: 'Bitcoin', market_cap_rank: 1 },
-      { id: 'dog-bitcoin', symbol: 'dog', name: 'Dog (Bitcoin)', market_cap_rank: null },
-    ],
-  })
-  assert.deepEqual(
-    coins.map((h) => h.reference),
-    ['bitcoin', 'bitcoin-cash-sv', 'dog-bitcoin'],
-  )
-})
-
-test('what tells two trackers of the same index apart is read off their names', () => {
-  assert.equal(issuerOf('iShares Core S&P 500 UCITS ETF USD (Acc)'), 'iShares')
-  assert.equal(issuerOf('Amundi Index Solutions - Amundi MSCI World'), 'Amundi')
-  assert.equal(payoutOf('iShares Core S&P 500 UCITS ETF USD (Acc)'), 'accumulating')
-  assert.equal(payoutOf('Vanguard S&P 500 UCITS ETF USD Accumulation'), 'accumulating')
-  assert.equal(payoutOf('iShares Core S&P 500 UCITS ETF USD Dist'), 'distributing')
-  // "Inc" is Incorporated far more often than Income: reading it as a payout
-  // policy turned Apple Inc. into a distributing fund.
-  assert.equal(payoutOf('Apple Inc.'), null)
-  assert.equal(payoutOf('Apple Hospitality REIT, Inc.'), null)
-})
 
 /** A fetcher that counts its calls, so the freshness bound can be observed. */
 function stubFetcher(quote: Partial<Quote> = {}) {

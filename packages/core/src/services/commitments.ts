@@ -1,3 +1,4 @@
+import type { HistoryFetcher, Rate } from '@abacus/market'
 import { db, type Executor } from '../db/client.ts'
 import { getAccount } from '../db/datasources/accounts.ts'
 import { getActor } from '../db/datasources/actors.ts'
@@ -47,7 +48,6 @@ import type {
   PeriodUnit,
   ShareState,
 } from '../domain/types.ts'
-import { fetchHistory, type HistoryFetcher } from '../prices/sources.ts'
 import {
   type CommitmentShareInput,
   occurrenceShares,
@@ -69,7 +69,7 @@ async function resolveCurrency(
   tx: Executor,
   currency: string | undefined,
   today: string,
-  history: HistoryFetcher,
+  history: HistoryFetcher | undefined,
 ): Promise<string> {
   const code = (currency ?? 'EUR').toUpperCase()
   if (code !== 'EUR') await eurRateOn(tx, code, today, history)
@@ -181,7 +181,7 @@ export interface SubscriptionInput {
 export async function createSubscription(
   userId: string,
   input: SubscriptionInput,
-  history: HistoryFetcher = fetchHistory,
+  history?: HistoryFetcher,
 ): Promise<Commitment> {
   const sql = db()
   return await sql.begin(async (tx) => {
@@ -304,7 +304,7 @@ export function defaultSchedule(input: {
 export async function createFinancing(
   userId: string,
   input: FinancingInput,
-  history: HistoryFetcher = fetchHistory,
+  history?: HistoryFetcher,
 ): Promise<Commitment> {
   const sql = db()
   return await sql.begin(async (tx) => {
@@ -458,16 +458,16 @@ export type CommitmentWithEur = Commitment & {
 async function latestRates(
   tx: Executor,
   commitments: Commitment[],
-  history: HistoryFetcher,
-): Promise<Map<string, string | null>> {
+  history: HistoryFetcher | undefined,
+): Promise<Map<string, Rate | null>> {
   const codes = [...new Set(commitments.map((c) => c.currency).filter((c) => c !== 'EUR'))]
-  const rates = new Map<string, string | null>()
+  const rates = new Map<string, Rate | null>()
   for (const code of codes) rates.set(code, await eurRateLatest(tx, code, history))
   return rates
 }
 
 /** A stated amount re-said in euros at the latest rate; null when none is known. */
-function eurOf(amount: string, currency: string, rates: Map<string, string | null>): string | null {
+function eurOf(amount: string, currency: string, rates: Map<string, Rate | null>): string | null {
   if (currency === 'EUR') return amount
   const rate = rates.get(currency)
   return rate ? toEur(Number(amount), rate).toFixed(2) : null
@@ -476,7 +476,7 @@ function eurOf(amount: string, currency: string, rates: Map<string, string | nul
 async function withEurAmounts<T extends Commitment>(
   tx: Executor,
   commitments: T[],
-  history: HistoryFetcher,
+  history: HistoryFetcher | undefined,
 ): Promise<(T & { amountEur: string | null; refundEur: string | null; shares: ShareState[] })[]> {
   const rates = await latestRates(tx, commitments, history)
   const shares = await sharesOfCommitments(
@@ -486,7 +486,7 @@ async function withEurAmounts<T extends Commitment>(
   return commitments.map((c) => ({ ...c, ...eurAmounts(c, rates, shares) }))
 }
 
-function eurAmounts(c: Commitment, rates: Map<string, string | null>, shares: ShareState[]) {
+function eurAmounts(c: Commitment, rates: Map<string, Rate | null>, shares: ShareState[]) {
   const own = shares.filter((s) => s.commitmentId === c.id)
   const perOccurrence = own.filter((s) => s.perOccurrence)
   const refund = perOccurrence.reduce((sum, s) => sum + Math.round(Number(s.amount) * 100), 0) / 100
@@ -500,7 +500,7 @@ function eurAmounts(c: Commitment, rates: Map<string, string | null>, shares: Sh
 export async function listCommitments(
   userId: string,
   activeOnly = true,
-  history: HistoryFetcher = fetchHistory,
+  history?: HistoryFetcher,
 ): Promise<CommitmentWithEur[]> {
   const sql = db()
   const on = await currentDayOf(userId, sql)
@@ -537,7 +537,7 @@ export interface MoneyCoverage {
 export async function listCommitmentsWithProgress(
   userId: string,
   activeOnly = true,
-  history: HistoryFetcher = fetchHistory,
+  history?: HistoryFetcher,
 ): Promise<
   (CommitmentWithEur & { progress: FinancingProgress | null; reserve: CommitmentReserve | null })[]
 > {
@@ -616,7 +616,7 @@ export async function changeAmount(
     const currency =
       requested === commitment.currency
         ? requested
-        : await resolveCurrency(tx, requested, today, opts.history ?? fetchHistory)
+        : await resolveCurrency(tx, requested, today, opts.history)
     if (currency !== commitment.currency && commitment.kind === 'financing')
       throw new DomainError(
         'financing_keeps_currency',
@@ -1193,7 +1193,7 @@ export async function confirmNextOccurrence(
      */
     investedAmount?: number
   } = {},
-  history: HistoryFetcher = fetchHistory,
+  history?: HistoryFetcher,
 ): Promise<ConfirmedOccurrence> {
   const sql = db()
   return await sql.begin(async (tx) => {
@@ -1385,7 +1385,7 @@ export async function reviseSchedule(
   userId: string,
   id: string,
   lines: ScheduleRevisionLine[],
-  history: HistoryFetcher = fetchHistory,
+  history?: HistoryFetcher,
 ): Promise<Commitment> {
   const sql = db()
   return await sql.begin(async (tx) => {

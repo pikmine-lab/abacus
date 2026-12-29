@@ -1,0 +1,223 @@
+import assert from 'node:assert/strict'
+import { after, beforeEach, test } from 'node:test'
+import { closeDb, db } from '@abacus/platform'
+import { assertTestDatabase } from '@abacus/test-harness/database'
+import { type Instrument, instruments, type NewInstrument, upsertInstrument } from './instruments.ts'
+import { refreshQuotes } from './quotes.ts'
+import type { Fetcher, HistoricalPrice, HistoryFetcher, Quote } from './sources.ts'
+
+assertTestDatabase(process.env.DATABASE_URL ?? 'postgresql://unset/')
+
+beforeEach(async () => {
+  await db()`delete from market.instrument`
+})
+after(closeDb)
+
+const ACME: NewInstrument = {
+  kind: 'security',
+  priceSource: 'yahoo',
+  priceSourceRef: 'ACME',
+  name: 'Acme Corporation',
+}
+
+/** A source answering one quote and the histories it is given, and what it was asked. */
+function source(given: Partial<Quote> = {}, histories: Record<string, HistoricalPrice[]> = {}) {
+  const asked = { quotes: [] as string[], histories: [] as string[] }
+  const quote: Fetcher = async (_source, reference) => {
+    asked.quotes.push(reference)
+    return {
+      price: '700',
+      currency: 'EUR',
+      quotedAt: new Date('2026-08-21T15:35:00Z'),
+      marketOpen: true,
+      ...given,
+    }
+  }
+  const history: HistoryFetcher = async (_source, reference) => {
+    asked.histories.push(reference)
+    return histories[reference] ?? []
+  }
+  return { asked, quote, history }
+}
+
+const quoteOf = async ({ id }: Instrument) => {
+  const [row] = await db()`
+    select price, currency, quoted_at, market_open from market.instrument_quote where instrument_id = ${id}
+  `
+  return row
+}
+const closesOf = async ({ id }: Instrument) => {
+  const rows = await db()<HistoricalPrice[]>`
+    select quoted_on, price from market.instrument_price where instrument_id = ${id} order by quoted_on
+  `
+  return rows.map(({ quotedOn, price }) => [quotedOn, Number(price)])
+}
+const askedAgo = ({ id }: Instrument, minutes: number) => db()`
+  update market.instrument_quote set fetched_at = now() - make_interval(mins => ${minutes}) where instrument_id = ${id}
+`
+
+test('nothing to refresh asks nothing', async () => {
+  const { asked, quote, history } = source()
+  await upsertInstrument(db(), ACME)
+  await refreshQuotes(db(), [], { quote, history })
+  assert.deepEqual(asked, { quotes: [], histories: [] })
+})
+
+test('only the instruments given are refreshed, each once', async () => {
+  const { asked, quote, history } = source()
+  const acme = await upsertInstrument(db(), ACME)
+  await upsertInstrument(db(), { ...ACME, priceSourceRef: 'OTHER' })
+  await refreshQuotes(db(), [acme.id, acme.id], { quote, history })
+  assert.deepEqual(asked, { quotes: ['ACME'], histories: ['ACME'] })
+})
+
+test('a quote is stored with its market hour, and as the close of its day', async () => {
+  const { quote, history } = source({ marketOpen: false })
+  const acme = await upsertInstrument(db(), ACME)
+  await refreshQuotes(db(), [acme.id], { quote, history })
+  assert.deepEqual(await quoteOf(acme), {
+    price: '700.00000000',
+    currency: 'EUR',
+    quotedAt: new Date('2026-08-21T15:35:00Z'),
+    marketOpen: false,
+  })
+  assert.deepEqual(await closesOf(acme), [['2026-08-21', 700]])
+})
+
+test('a price is asked again after fifteen minutes, and a coin after one', async () => {
+  const { asked, quote, history } = source()
+  const acme = await upsertInstrument(db(), ACME)
+  const coin = await upsertInstrument(db(), { ...ACME, priceSource: 'coingecko', priceSourceRef: 'bitcoin' })
+  const refresh = () => refreshQuotes(db(), [acme.id, coin.id], { quote, history })
+  await refresh()
+  asked.quotes.length = 0
+
+  await refresh()
+  assert.deepEqual(asked.quotes, [])
+
+  await askedAgo(acme, 14)
+  await askedAgo(coin, 2)
+  await refresh()
+  assert.deepEqual(asked.quotes, ['bitcoin'])
+
+  await askedAgo(acme, 16)
+  await refresh()
+  assert.deepEqual(asked.quotes, ['bitcoin', 'ACME'])
+})
+
+test('the price of a closed venue holds for an hour', async () => {
+  const { asked, quote, history } = source({ marketOpen: false })
+  const acme = await upsertInstrument(db(), ACME)
+  const refresh = () => refreshQuotes(db(), [acme.id], { quote, history })
+  await refresh()
+
+  await askedAgo(acme, 59)
+  await refresh()
+  assert.equal(asked.quotes.length, 1)
+
+  await askedAgo(acme, 61)
+  await refresh()
+  assert.equal(asked.quotes.length, 2)
+})
+
+test('a source that is down leaves the stored price, and stops nothing', async () => {
+  const { quote, history } = source()
+  const acme = await upsertInstrument(db(), ACME)
+  await refreshQuotes(db(), [acme.id], { quote, history })
+  const stored = await quoteOf(acme)
+  await askedAgo(acme, 60)
+
+  const down = async () => {
+    throw new Error('Yahoo answered 429')
+  }
+  await refreshQuotes(db(), [acme.id], { quote: down, history: down })
+  assert.deepEqual(await quoteOf(acme), stored)
+})
+
+test('a year of closes is asked for once, and not mistaken for the close of the day', async () => {
+  const { asked, quote, history } = source({}, { ACME: [{ quotedOn: '2026-01-02', price: '600' }] })
+  const acme = await upsertInstrument(db(), ACME)
+  // Only the spot price so far: a single recent close is no history.
+  await db()`
+    insert into market.instrument_price (instrument_id, quoted_on, price) values (${acme.id}, current_date, 700)
+  `
+  await refreshQuotes(db(), [acme.id], { quote, history })
+  await refreshQuotes(db(), [acme.id], { quote, history })
+  assert.deepEqual(asked.histories, ['ACME'])
+  assert.deepEqual((await closesOf(acme))[0], ['2026-01-02', 600])
+})
+
+test('a foreign price converts at the rate of its day, its history close by close', async () => {
+  const { asked, quote, history } = source(
+    { currency: 'usd', price: '300' },
+    {
+      ACME: [
+        { quotedOn: '2026-08-19', price: '200' },
+        { quotedOn: '2026-06-01', price: '100' },
+      ],
+      'USDEUR=X': [
+        { quotedOn: '2026-08-18', price: '0.8' },
+        { quotedOn: '2026-08-21', price: '0.85' },
+      ],
+    },
+  )
+  const acme = await upsertInstrument(db(), ACME)
+  await refreshQuotes(db(), [acme.id], { quote, history })
+
+  assert.deepEqual(await closesOf(acme), [
+    ['2026-08-19', 160],
+    ['2026-08-21', 255],
+  ])
+  const stored = await quoteOf(acme)
+  assert.deepEqual([stored?.price, stored?.currency], ['255.00000000', 'EUR'])
+  // Learnt from the quote: the next history converts without asking for a price.
+  assert.equal((await instruments(db(), [acme.id]))[0]?.currency, 'USD')
+  assert.deepEqual(asked.histories.sort(), ['ACME', 'USDEUR=X'])
+})
+
+test('a foreign price without a rate is not stored', async () => {
+  const { quote, history } = source({ currency: 'USD' }, { ACME: [{ quotedOn: '2026-08-19', price: '200' }] })
+  const acme = await upsertInstrument(db(), ACME)
+  await refreshQuotes(db(), [acme.id], { quote, history })
+  assert.equal(await quoteOf(acme), undefined)
+  assert.deepEqual(await closesOf(acme), [])
+})
+
+test('an instrument takes the kind its source gives, and keeps it when the source says nothing', async () => {
+  const acme = await upsertInstrument(db(), ACME)
+  const typed = source({ kind: 'equity' })
+  await refreshQuotes(db(), [acme.id], typed)
+  assert.equal((await instruments(db(), [acme.id]))[0]?.kind, 'equity')
+
+  await askedAgo(acme, 60)
+  await refreshQuotes(db(), [acme.id], source())
+  assert.equal((await instruments(db(), [acme.id]))[0]?.kind, 'equity')
+})
+
+test('a negative price is ignored, and a history holding one is not stored at all', async () => {
+  const good = source()
+  const acme = await upsertInstrument(db(), ACME)
+  await refreshQuotes(db(), [acme.id], good)
+  const stored = await quoteOf(acme)
+  await askedAgo(acme, 60)
+
+  const wrong = source(
+    { price: '-1' },
+    {
+      ACME: [
+        { quotedOn: '2026-01-02', price: '600' },
+        { quotedOn: '2026-01-05', price: '-600' },
+      ],
+    },
+  )
+  await refreshQuotes(db(), [acme.id], wrong)
+  assert.deepEqual(await quoteOf(acme), stored)
+  assert.deepEqual(await closesOf(acme), [['2026-08-21', 700]])
+})
+
+test('with no source given, prices come from the market itself', async () => {
+  const world = await upsertInstrument(db(), { ...ACME, priceSourceRef: 'WRLD.PA' })
+  await refreshQuotes(db(), [world.id])
+  assert.equal((await quoteOf(world))?.price, '520.00000000')
+  assert.ok((await closesOf(world)).length >= 360)
+})

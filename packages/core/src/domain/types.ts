@@ -75,6 +75,7 @@ export type MovementKind = 'transfer' | 'expense' | 'income'
  * `accrual` is the month the movement is about, declared when the two differ.
  */
 export type { Reading } from '@abacus/identity/vocabulary'
+export type { Instrument, InstrumentKind, PriceSource } from '@abacus/market'
 
 export interface Movement {
   id: string
@@ -338,30 +339,12 @@ export interface BalanceCheck {
 }
 
 /**
- * A quoted thing: public data, owned by nobody, shared by every user. Its
- * identity is where its price comes from and its reference over there.
- */
-export type InstrumentKind = 'security' | 'equity' | 'fund' | 'crypto' | 'currency'
-export type PriceSource = 'yahoo' | 'coingecko'
-
-/**
  * The mass a holding belongs to, which is what an allocation is read by. The
  * first three come from the price source, the others only from whoever declares
  * an asset no source quotes; `other` also takes a quoted thing whose source has
  * not said what it is yet.
  */
 export type AssetNature = 'equity' | 'fund' | 'crypto' | 'bond' | 'real_estate' | 'other'
-
-export interface Instrument {
-  id: string
-  kind: InstrumentKind
-  priceSource: PriceSource
-  priceSourceRef: string
-  name: string
-  symbol: string | null
-  isin: string | null
-  currency: string
-}
 
 /**
  * What a user holds, under the name they give it. An asset without an

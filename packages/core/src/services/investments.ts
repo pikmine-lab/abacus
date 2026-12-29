@@ -1,3 +1,11 @@
+import {
+  type Fetcher,
+  type HistoryFetcher,
+  instruments,
+  type NewInstrument,
+  refreshQuotes as refreshInstrumentQuotes,
+  upsertInstrument,
+} from '@abacus/market'
 import { db, type Executor } from '../db/client.ts'
 import { getAccount, listAccountsWithBalance } from '../db/datasources/accounts.ts'
 import { countPlansForAsset } from '../db/datasources/commitments.ts'
@@ -12,30 +20,21 @@ import {
   getAsset,
   getOperation,
   type HistoryWindow,
-  hasPriceHistory,
+  heldInstrumentIds,
   heldQuantity,
   insertAsset,
   insertOperation,
-  insertPriceHistory,
-  instrumentsToRefresh,
   listAssets as listAssetsDs,
-  listInstruments,
   listOperations as listOperationsDs,
   lowestRunningQuantity,
-  type NewInstrument,
   netContributionsPerAccount,
   type OperationQuery,
   type OperationSortField,
   type PositionSortField,
   positions as positionsDs,
-  setInstrumentCurrency,
-  setInstrumentKind,
   updateAssetRow,
   updateOperationRow,
   upsertAssetPrice,
-  upsertClose,
-  upsertInstrument,
-  upsertQuote,
   type ValuationPoint,
   valuationSeries,
 } from '../db/datasources/investments.ts'
@@ -51,17 +50,7 @@ import type {
   InvestmentOperationType,
   Position,
 } from '../domain/types.ts'
-import {
-  CLOSED_FRESHNESS_MS,
-  type Fetcher,
-  FRESHNESS_MS,
-  fetchHistory,
-  fetchQuote,
-  type HistoryFetcher,
-  type Quote,
-} from '../prices/sources.ts'
 import { currentDayOf } from './day.ts'
-import { eurRateOn, eurRatesFor, toEurSeries } from './fx.ts'
 
 export interface DeclareAssetInput {
   name: string
@@ -131,10 +120,10 @@ export async function listAssets(
 ): Promise<(Omit<Asset, 'nature'> & { instrument: Instrument | null; nature: AssetNature })[]> {
   const sql = db()
   const assets = await listAssetsDs(sql, userId)
-  const instruments = await listInstruments(sql, [
+  const held = await instruments(sql, [
     ...new Set(assets.map((a) => a.instrumentId).filter((id): id is string => id !== null)),
   ])
-  const byId = new Map(instruments.map((i) => [i.id, i]))
+  const byId = new Map(held.map((i) => [i.id, i]))
   return assets.map((a) => {
     const instrument = a.instrumentId ? (byId.get(a.instrumentId) ?? null) : null
     return { ...a, instrument, nature: natureOf(instrument?.kind ?? null, a.nature) }
@@ -331,85 +320,17 @@ export async function firstOperationOn(userId: string): Promise<string | null> {
 }
 
 /**
- * Brings the prices of what this user holds up to date, within the freshness
- * bound of each source, and never gets in the way of the read that called it:
- * a network failure, a rate limit or a source changing its shape all leave the
- * stored price in place. A stale price shown with its hour beats a page that
- * fails, so this function does not throw.
- *
- * There is no scheduler anywhere, on purpose. An hourly job would refresh at
- * night and be an hour stale exactly when a screen opens; refreshing on read
- * is fresh precisely when someone is looking.
+ * Brings the prices of what this user holds or follows up to date. It never
+ * gets in the way of the read that called it: when a source is down, the
+ * stored price stands.
  */
 export async function refreshQuotes(
   userId: string,
-  fetcher: Fetcher = fetchQuote,
-  history: HistoryFetcher = fetchHistory,
+  fetcher?: Fetcher,
+  history?: HistoryFetcher,
 ): Promise<void> {
   const sql = db()
-  const candidates = await instrumentsToRefresh(sql, userId)
-  const now = Date.now()
-  await Promise.all(
-    candidates.map(async (candidate) => {
-      // The spot quote first: it is what names the currency the venue quotes
-      // in, which a foreign backfill needs before it can convert anything.
-      const bound = candidate.marketOpen === false ? CLOSED_FRESHNESS_MS : FRESHNESS_MS[candidate.priceSource]
-      const fresh = candidate.fetchedAt !== null && now - candidate.fetchedAt.getTime() < bound
-      let quote: Quote | null = null
-      if (!fresh) {
-        try {
-          quote = await fetcher(candidate.priceSource, candidate.priceSourceRef)
-        } catch {
-          // Deliberately silent: the caller is a read, and the stored price stands.
-        }
-      }
-      // Within the freshness bound the quote is not refetched, so the venue's
-      // currency is read back from the instrument, where it was learnt.
-      const currency = (quote?.currency ?? candidate.instrumentCurrency).toUpperCase()
-
-      // The backfill is checked outside the freshness bound: a fresh spot
-      // price says nothing about whether the year behind it was ever fetched.
-      // (Today's close cannot fake a backfill: hasPriceHistory looks a month
-      // back.) A foreign history converts close by close, each day at its own
-      // rate: the whole year at today's rate would draw the currency's curve.
-      try {
-        if (!(await hasPriceHistory(sql, candidate.instrumentId))) {
-          const past = await history(candidate.priceSource, candidate.priceSourceRef)
-          const stored =
-            currency === 'EUR' ? past : toEurSeries(past, await eurRatesFor(sql, currency, history))
-          await insertPriceHistory(sql, candidate.instrumentId, stored)
-        }
-      } catch {
-        // No history is a missing curve, not a broken page.
-      }
-
-      if (!quote) return
-      try {
-        // What the source says it is, before anything can go wrong with the
-        // price: this is how an instrument stored before the nature existed
-        // gets typed, and how a source correcting itself is followed.
-        if (quote.kind && quote.kind !== candidate.instrumentKind)
-          await setInstrumentKind(sql, candidate.instrumentId, quote.kind)
-        const day = quote.quotedAt.toISOString().slice(0, 10)
-        // Stored prices are EUR counter-values by construction, whatever the
-        // venue quotes in: every read below (positions, curve) stays a plain
-        // multiplication. No rate for the day leaves the stored price standing.
-        const price =
-          currency === 'EUR'
-            ? quote.price
-            : String(Number(quote.price) * Number(await eurRateOn(sql, currency, day, history)))
-        await upsertQuote(sql, candidate.instrumentId, { ...quote, price, currency: 'EUR' })
-        await upsertClose(sql, candidate.instrumentId, day, price)
-        // The venue's own currency, learnt from the quote: what lets the next
-        // pass convert a backfill without refetching, and a screen say
-        // "quoted in USD".
-        if (currency !== candidate.instrumentCurrency)
-          await setInstrumentCurrency(sql, candidate.instrumentId, currency)
-      } catch {
-        // Deliberately silent: the caller is a read, and the stored price stands.
-      }
-    }),
-  )
+  await refreshInstrumentQuotes(sql, await heldInstrumentIds(sql, userId), { quote: fetcher, history })
 }
 
 /** A hand-typed price, for what no source quotes. Dated, because a price is. */
