@@ -30,6 +30,16 @@ on:
   merge_group:
     types: [checks_requested]
 
+# On main, one run at a time, from its tests to its deployment. Two deployments
+# never overlap, and an older commit whose build took longer never lands on top
+# of a newer one. A commit pushed while a run is going waits for it; only the
+# latest one waits, since it holds the others. A run started again by hand
+# queues like a new one: that of an older commit takes the place of the one
+# waiting, then puts the older images back. Everywhere else, a group of its own:
+# nothing waits.
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'ci-main' || github.run_id }}
+
 jobs:
   migrations:
     runs-on: ubuntu-latest
@@ -127,8 +137,8 @@ jobs:
       - run: pnpm typecheck
       # The web driver of the use case suite plays its cases in Chromium.
       - run: pnpm --filter @abacus/web exec playwright install --with-deps chromium --only-shell
-      # The tests of the repository's own scripts and of the Spec Kit
-      # extensions, which belong to no package: always run, they take seconds.
+      # The tests of the repository's own scripts, of the Spec Kit extensions and
+      # of the provisioner, which belong to no package: always run, they take seconds.
       - run: pnpm run test:repo
       # The package tests and the use cases go through pnpm pipeline. On a pull
       # request, only the projects touched since main and those depending on

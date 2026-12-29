@@ -11,10 +11,13 @@
  *   IMAGE_TAG: the immutable sha-… tag produced by the build job.
  *
  * Safe to re-run: every step reads the current state first and acts only on a
- * real difference. Nothing is ever deleted. No value is ever printed.
+ * real difference, and a run stopped halfway is finished by the next. It waits
+ * for the end of the deployment (deploy.ts) and fails with it. Nothing is ever
+ * deleted. No value is ever printed.
  */
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { commands, deployInTwoSteps, unfinished } from './deploy.ts'
 import { type ComposeRef, compose, domains, findEnvironment, type Project, projects } from './dokploy.ts'
 import { required } from './env.ts'
 import { SPEC } from './specs.ts'
@@ -89,39 +92,33 @@ async function ensureDomains(composeId: string): Promise<boolean> {
 }
 
 async function ensureCompose(refs: ComposeRef[], environmentId: string, secrets: Map<string, string>) {
-  // Normalised to LF so a CRLF checkout never reads as drift.
-  const wantedFile = readFileSync(join(ROOT, SPEC.composeFile), 'utf8').replace(/\r\n/g, '\n')
-  const wantedEnv = [
-    `IMAGE_TAG=${imageTag}`,
-    ...Object.entries(SPEC.env).map(([k, v]) => `${k}=${v}`),
-    ...SPEC.secrets.filter((x) => x.for !== 'ci').map((x) => `${x.name}=${secrets.get(x.name)}`),
-  ].join('\n')
+  const wanted = {
+    sourceType: 'raw',
+    // Normalised to LF so a CRLF checkout never reads as drift.
+    composeFile: readFileSync(join(ROOT, SPEC.composeFile), 'utf8').replace(/\r\n/g, '\n'),
+    env: [
+      `IMAGE_TAG=${imageTag}`,
+      ...Object.entries(SPEC.env).map(([k, v]) => `${k}=${v}`),
+      ...SPEC.secrets.filter((x) => x.for !== 'ci').map((x) => `${x.name}=${secrets.get(x.name)}`),
+    ].join('\n'),
+  }
 
-  const ref = refs.find((c) => c.name === SPEC.service)
+  let ref = refs.find((c) => c.name === SPEC.service)
 
   if (!ref) {
     if (DRY_RUN) return planned(`compose ${SPEC.service}`, `create, upload and deploy (${imageTag})`)
-    const c = await compose.create({
+    ref = await compose.create({
       name: SPEC.service,
       description: SPEC.serviceDescription,
       environmentId,
       // Not "stack": swarm mode ignores depends_on and reworks published ports.
       composeType: 'docker-compose',
     })
-    await compose.update({
-      composeId: c.composeId,
-      sourceType: 'raw',
-      composeFile: wantedFile,
-      env: wantedEnv,
-    })
-    await ensureDomains(c.composeId)
-    await compose.deploy(c.composeId)
-    return created(`compose ${SPEC.service} (${imageTag}, deployment queued)`)
+    created(`compose ${SPEC.service}`)
   }
 
-  const current = await compose.one(ref.composeId)
-  const fileDrift = current.composeFile.trim() !== wantedFile.trim()
-  const sourceDrift = current.sourceType !== 'raw'
+  const { composeId } = ref
+  const current = await compose.one(composeId)
   // Compare as sets of lines: Dokploy may reorder.
   const norm = (s: string) =>
     s
@@ -130,41 +127,36 @@ async function ensureCompose(refs: ComposeRef[], environmentId: string, secrets:
       .filter(Boolean)
       .sort()
       .join('\n')
-  const envDrift = norm(current.env ?? '') !== norm(wantedEnv)
-
-  // Domains changed -> Traefik config is only regenerated at deploy time.
-  const domainsChanged = await ensureDomains(ref.composeId)
 
   const status = ref.composeStatus ?? ''
-  const neverDeployed = !['done', 'running'].includes(status)
+  const leftover = unfinished(await compose.deployments(composeId))
+  const why = [
+    current.composeFile.trim() !== wanted.composeFile.trim() && 'compose file',
+    norm(current.env ?? '') !== norm(wanted.env) && `environment (${imageTag})`,
+    current.sourceType !== wanted.sourceType && 'sourceType',
+    current.command !== commands(current.appName).stack && 'command',
+    // Domains changed -> Traefik config is only regenerated at deploy time.
+    (await ensureDomains(composeId)) && 'domains',
+    leftover,
+    // Stopped from Dokploy, which leaves no deployment behind.
+    !['done', 'running'].includes(status) && `status "${status || 'unknown'}"`,
+  ]
+    .filter(Boolean)
+    .join(' + ')
 
-  if (fileDrift || sourceDrift || envDrift) {
-    const why = [
-      fileDrift && 'compose file',
-      envDrift && `environment (${imageTag})`,
-      sourceDrift && 'sourceType',
-    ]
-      .filter(Boolean)
-      .join(' + ')
-    if (DRY_RUN) return planned(`compose ${SPEC.service}`, `update ${why} and redeploy`)
-    await compose.update({
-      composeId: ref.composeId,
-      sourceType: 'raw',
-      composeFile: wantedFile,
-      env: wantedEnv,
-    })
-    await compose.deploy(ref.composeId)
-    return updated(`compose ${SPEC.service}`, `${why} changed, redeployed`)
-  }
+  if (!why) return same(`compose ${SPEC.service} (${status}, ${imageTag})`)
+  if (DRY_RUN) return planned(`compose ${SPEC.service}`, `deploy in two steps: ${why}`)
 
-  if (domainsChanged || neverDeployed) {
-    const why = domainsChanged ? 'domains changed' : `status was "${status || 'unknown'}"`
-    if (DRY_RUN) return planned(`compose ${SPEC.service}`, `deploy (${why})`)
-    await compose.deploy(ref.composeId)
-    return updated(`compose ${SPEC.service}`, `${why}, deployment queued`)
-  }
-
-  same(`compose ${SPEC.service} (${status}, ${imageTag})`)
+  console.log(`  > deploying compose ${SPEC.service} in two steps: ${why}`)
+  await deployInTwoSteps({
+    dokploy: compose,
+    composeId,
+    appName: current.appName,
+    previous: { sourceType: current.sourceType, composeFile: current.composeFile, env: current.env ?? '' },
+    wanted,
+    release: imageTag,
+  })
+  updated(`compose ${SPEC.service}`, `${imageTag} deployed`)
 }
 
 const secrets = await loadSecrets()
