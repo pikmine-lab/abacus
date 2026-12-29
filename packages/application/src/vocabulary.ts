@@ -1,0 +1,2 @@
+/** The closed values of the entries, without the database: a component running in the browser can import it. */
+export * from '@abacus/identity/vocabulary'
