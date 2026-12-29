@@ -9,7 +9,8 @@
     "./setup": "./src/setup.ts"
   },
   "scripts": {
-    "test": "node --env-file-if-exists=../../.env.test --import ./src/preload.ts --test"
+    "test": "node --env-file-if-exists=../../.env.test --import ./src/preload.ts --test",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "postgres": "3.4.9"

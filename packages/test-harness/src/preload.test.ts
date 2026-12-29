@@ -247,8 +247,8 @@ test('a process started with NODE_OPTIONS, as the suite starts its servers, refu
 
 test('the refusal carries the code outside_network_blocked on the error itself', async () => {
   const { results } = await probe([sentinel()])
-  assert.equal(results[0].outcome, 'refused', 'the connection went through')
-  assert.equal(results[0].errors[0].code, 'outside_network_blocked')
+  assert.equal(results[0]?.outcome, 'refused', 'the connection went through')
+  assert.equal(results[0]?.errors[0]?.code, 'outside_network_blocked')
 })
 
 test('a positional connect(port, host) to an outside host is refused, as pg opens its socket', async () => {

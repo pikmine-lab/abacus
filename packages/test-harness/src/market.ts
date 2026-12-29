@@ -154,11 +154,11 @@ function answer(url: URL): Answer {
   const params = url.searchParams
   const path = url.pathname
   let found = path.match(/^\/v8\/finance\/chart\/([^/]+)$/)
-  if (found) return yahooChart(decodeURIComponent(found[1]))
+  if (found?.[1]) return yahooChart(decodeURIComponent(found[1]))
   if (path === '/v1/finance/search') return yahooSearch(params.get('q') ?? '')
   if (path === '/api/v3/simple/price') return geckoPrice(params.get('ids') ?? '')
   found = path.match(/^\/api\/v3\/coins\/([^/]+)\/market_chart$/)
-  if (found) return geckoChart(decodeURIComponent(found[1]))
+  if (found?.[1]) return geckoChart(decodeURIComponent(found[1]))
   if (path === '/api/v3/search') return geckoSearch(params.get('query') ?? '')
   return [404, { error: `the local market does not serve ${path}` }]
 }
