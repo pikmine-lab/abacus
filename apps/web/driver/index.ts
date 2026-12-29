@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { type CaseUser, type Driver, recordExercised, type Steps } from '@abacus/use-case-language'
-import { type Browser, type BrowserContext, chromium } from 'playwright'
+import { type Browser, type BrowserContext, chromium, errors, type Page } from 'playwright'
 import { accountsSteps } from './accounts.ts'
 import { advancesSteps } from './advances.ts'
 import { balanceHistorySteps } from './balance-history.ts'
@@ -12,6 +12,7 @@ import { type WebEnvironment, webContext } from './context.ts'
 import { identitySteps } from './identity.ts'
 import { investmentsSteps } from './investments.ts'
 import { ledgerSteps } from './ledger.ts'
+import { pulseOf } from './pulse.ts'
 import { actionNames, actionOf, screenOf } from './record.ts'
 import { reportingSteps } from './reporting.ts'
 import { venuesSteps } from './venues.ts'
@@ -33,55 +34,65 @@ export { webSurface } from './surface.ts'
 
 const LOCAL = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
+async function signedIn(browser: Browser, env: WebEnvironment, user: CaseUser): Promise<BrowserContext> {
+  // A client address of its own per case: the auth server limits sign-ins
+  // and sign-ups per address, read from x-forwarded-for.
+  const [a, b, c] = randomBytes(3)
+  const context = await browser.newContext({
+    locale: 'fr-FR',
+    timezoneId: 'Europe/Paris',
+    extraHTTPHeaders: { 'x-forwarded-for': `10.${a}.${b}.${c}` },
+  })
+  context.setDefaultTimeout(env.timeoutMs)
+  // The page's clock moves by the same offset as this process's, which the
+  // preloaded module shifted to the suite's day: performance does not move.
+  // Playwright's own clock is not used: driven from a process whose Date is
+  // shifted, it stops firing the page's timers.
+  const offset = Date.now() - (performance.timeOrigin + performance.now())
+  await context.addInitScript((shift: number) => {
+    const RealDate = Date
+    function ShiftedDate(this: unknown, ...args: unknown[]) {
+      if (new.target === undefined) return new RealDate(RealDate.now() + shift).toString()
+      return Reflect.construct(RealDate, args.length === 0 ? [RealDate.now() + shift] : args, new.target)
+    }
+    ShiftedDate.prototype = RealDate.prototype
+    ShiftedDate.now = () => RealDate.now() + shift
+    ShiftedDate.parse = RealDate.parse
+    ShiftedDate.UTC = RealDate.UTC
+    globalThis.Date = ShiftedDate as unknown as DateConstructor
+  }, offset)
+  await context.route('**/*', (route) =>
+    LOCAL.has(new URL(route.request().url()).hostname) ? route.continue() : route.abort(),
+  )
+  const host = new URL(env.webUrl).hostname
+  await context.addCookies(
+    user.cookie.split('; ').map((pair) => {
+      const at = pair.indexOf('=')
+      return { name: pair.slice(0, at), value: pair.slice(at + 1), domain: host, path: '/' }
+    }),
+  )
+  return context
+}
+
+/** A page signed in as a user, in a browser of its own: for a test that looks at the page itself. */
+export async function signedInPage(
+  env: WebEnvironment,
+  user: CaseUser,
+): Promise<{ page: Page; close(): Promise<void> }> {
+  const browser = await chromium.launch()
+  const context = await signedIn(browser, env, user)
+  return { page: await context.newPage(), close: () => browser.close() }
+}
+
 export function webDriver(env: WebEnvironment): Driver {
   let browser: Browser | undefined
   let actions: Map<string, string> | undefined
 
-  async function signedIn(user: CaseUser): Promise<BrowserContext> {
-    browser ??= await chromium.launch()
-    // A client address of its own per case: the auth server limits sign-ins
-    // and sign-ups per address, read from x-forwarded-for.
-    const [a, b, c] = randomBytes(3)
-    const context = await browser.newContext({
-      locale: 'fr-FR',
-      timezoneId: 'Europe/Paris',
-      extraHTTPHeaders: { 'x-forwarded-for': `10.${a}.${b}.${c}` },
-    })
-    context.setDefaultTimeout(env.timeoutMs)
-    // The page's clock moves by the same offset as this process's, which the
-    // preloaded module shifted to the suite's day: performance does not move.
-    // Playwright's own clock is not used: driven from a process whose Date is
-    // shifted, it stops firing the page's timers.
-    const offset = Date.now() - (performance.timeOrigin + performance.now())
-    await context.addInitScript((shift: number) => {
-      const RealDate = Date
-      function ShiftedDate(this: unknown, ...args: unknown[]) {
-        if (new.target === undefined) return new RealDate(RealDate.now() + shift).toString()
-        return Reflect.construct(RealDate, args.length === 0 ? [RealDate.now() + shift] : args, new.target)
-      }
-      ShiftedDate.prototype = RealDate.prototype
-      ShiftedDate.now = () => RealDate.now() + shift
-      ShiftedDate.parse = RealDate.parse
-      ShiftedDate.UTC = RealDate.UTC
-      globalThis.Date = ShiftedDate as unknown as DateConstructor
-    }, offset)
-    await context.route('**/*', (route) =>
-      LOCAL.has(new URL(route.request().url()).hostname) ? route.continue() : route.abort(),
-    )
-    const host = new URL(env.webUrl).hostname
-    await context.addCookies(
-      user.cookie.split('; ').map((pair) => {
-        const at = pair.indexOf('=')
-        return { name: pair.slice(0, at), value: pair.slice(at + 1), domain: host, path: '/' }
-      }),
-    )
-    return context
-  }
-
   return {
     name: 'web',
     async open(user) {
-      const context = await signedIn(user)
+      browser ??= await chromium.launch()
+      const context = await signedIn(browser, env, user)
       const page = await context.newPage()
       actions ??= actionNames(
         fileURLToPath(new URL('../.next/server/server-reference-manifest.json', import.meta.url)),
@@ -96,6 +107,8 @@ export function webDriver(env: WebEnvironment): Driver {
       page.on('framenavigated', (frame) => {
         if (frame === page.mainFrame()) note(screenOf(frame.url()))
       })
+      const thrown: string[] = []
+      page.on('pageerror', (error) => thrown.push(error.message))
       const ctx = webContext(page, env)
       const steps: Partial<Steps> = {
         ...ledgerSteps(ctx),
@@ -112,7 +125,8 @@ export function webDriver(env: WebEnvironment): Driver {
       }
 
       // A failed step leaves a picture of the screen it failed on, when the
-      // suite names a folder for them.
+      // suite names a folder for them. One that timed out says whether the page
+      // still lived.
       const shots = process.env.ABACUS_CASES_ARTIFACTS
       const pictured = Object.fromEntries(
         Object.entries(steps).map(([name, step]) => [
@@ -125,6 +139,8 @@ export function webDriver(env: WebEnvironment): Driver {
                 await page
                   .screenshot({ path: `${shots}/${user.id}-${name}.png`, fullPage: true })
                   .catch(() => {})
+              if (error instanceof errors.TimeoutError)
+                error.message += `\nThe page after the timeout: ${await pulseOf(page, thrown)}`
               throw error
             }
           },
