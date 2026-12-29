@@ -12,7 +12,8 @@ import {
 import { DomainError, rethrowUnique } from '../domain/errors.ts'
 import type { Activity, Invoice, Movement } from '../domain/types.ts'
 import { currentDayOf } from './day.ts'
-import { declareMovementIn } from './movements.ts'
+import { readRates } from './fx.ts'
+import { declareMovementIn, rateNeedsOf } from './movements.ts'
 
 /**
  * An invoice is what was asked of a client, recorded here after the invoicing
@@ -332,6 +333,10 @@ export async function settleInvoice(
   { amount, date, accountId }: { amount?: number; date?: string; accountId: string },
 ): Promise<{ movement: Movement; invoice: InvoiceView }> {
   const sql = db()
+  const today = await currentDayOf(userId, sql)
+  const happenedOn = date ?? today
+  const billed = await getInvoice(sql, userId, id)
+  const rates = await readRates(billed ? rateNeedsOf({ happenedOn, currency: billed.currency }) : [])
   return await sql.begin(async (tx) => {
     const invoice = await getInvoice(tx, userId, id)
     if (!invoice) throw new DomainError('invoice_not_found', `No invoice ${id} for this user`)
@@ -341,16 +346,20 @@ export async function settleInvoice(
     if (!(remaining > 0)) throw new DomainError('invoice_settled', 'This invoice is already paid in full')
     const received = amount ?? remaining
     if (!(received > 0)) throw new DomainError('bad_amount', 'An amount is always positive')
-    const today = await currentDayOf(userId, tx)
-    const movement = await declareMovementIn(tx, userId, {
-      happenedOn: date ?? today,
-      amount: received,
-      currency: invoice.currency,
-      sourceActorId: invoice.actorId,
-      targetAccountId: accountId,
-      activityId: invoice.activityId,
-      invoiceId: invoice.id,
-    })
+    const movement = await declareMovementIn(
+      tx,
+      userId,
+      {
+        happenedOn,
+        amount: received,
+        currency: invoice.currency,
+        sourceActorId: invoice.actorId,
+        targetAccountId: accountId,
+        activityId: invoice.activityId,
+        invoiceId: invoice.id,
+      },
+      rates,
+    )
     return { movement, invoice: withState(invoice, await paidSoFar(tx, id), today) }
   })
 }
