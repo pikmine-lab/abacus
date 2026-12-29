@@ -77,7 +77,7 @@ function serve(args: string[], env: NodeJS.ProcessEnv): ChildProcess {
  * they link the current address again as they come up.
  */
 async function forgetFormerServers(databaseUrl: string): Promise<void> {
-  const postgres = createRequire(`${root}packages/core/package.json`)('postgres')
+  const postgres = createRequire(`${root}packages/platform/package.json`)('postgres')
   const sql = postgres(databaseUrl, { onnotice: () => {} })
   try {
     await sql`delete from auth_oauth_client_resource`

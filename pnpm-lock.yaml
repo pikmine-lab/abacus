@@ -340,9 +340,18 @@ importers:
         specifier: ^4.4.3
         version: 4.6.5
     devDependencies:
+      '@abacus/auth':
+        specifier: workspace:*
+        version: link:../auth
+      '@abacus/core':
+        specifier: workspace:*
+        version: link:../core
       '@abacus/test-harness':
         specifier: workspace:*
         version: link:../test-harness
+      '@abacus/use-case-language':
+        specifier: workspace:*
+        version: link:../use-case-language
 
   packages/auth:
     dependencies:
@@ -380,22 +389,13 @@ importers:
       '@abacus/platform':
         specifier: workspace:*
         version: link:../platform
-      postgres:
-        specifier: ^3.4.9
-        version: 3.4.9
       zod:
         specifier: ^4.4.3
         version: 4.4.3
     devDependencies:
-      '@abacus/auth':
-        specifier: workspace:*
-        version: link:../auth
       '@abacus/test-harness':
         specifier: workspace:*
         version: link:../test-harness
-      '@abacus/use-case-language':
-        specifier: workspace:*
-        version: link:../use-case-language
 
   packages/data-seed:
     dependencies:
@@ -465,9 +465,6 @@ importers:
       '@abacus/auth':
         specifier: workspace:*
         version: link:../auth
-      '@abacus/core':
-        specifier: workspace:*
-        version: link:../core
       '@abacus/mcp':
         specifier: workspace:*
         version: link:../../apps/mcp

@@ -1,18 +1,18 @@
-import { eur, type Steps } from '@abacus/use-case-language'
-import { listAccounts } from '../src/services/accounts.ts'
-import { listActors } from '../src/services/actors.ts'
-import { listActivities, listCategories } from '../src/services/catalog.ts'
-import { listCommitments } from '../src/services/commitments.ts'
-import { listInvoices } from '../src/services/invoices.ts'
+import { listAccounts } from '@abacus/core/services/accounts'
+import { listActors } from '@abacus/core/services/actors'
+import { listActivities, listCategories } from '@abacus/core/services/catalog'
+import { listCommitments } from '@abacus/core/services/commitments'
+import { listInvoices } from '@abacus/core/services/invoices'
 import {
   correctMovement,
   declareMovement,
   deleteMovement,
   listMovements,
   readMovement,
-} from '../src/services/movements.ts'
-import { readingPreference } from '../src/services/preferences.ts'
-import { spendingBreakdown } from '../src/services/reports.ts'
+} from '@abacus/core/services/movements'
+import { spendingBreakdown } from '@abacus/core/services/reports'
+import { eur, type Steps } from '@abacus/use-case-language'
+import { contextFor, preferences } from '../src/index.ts'
 import { amountOf, type PreparationContext } from './context.ts'
 
 type MovementRef = Parameters<Steps['deleteMovement']>[0]
@@ -104,15 +104,10 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
       const actor = (await listActors(user.id)).find((a) => a.name === payee)
       if (!actor) return eur('0.00')
       const { from, to } = monthBounds(month)
-      const rows = await spendingBreakdown(
-        user.id,
-        from,
-        to,
-        'actor',
-        'expense',
-        await readingPreference(user.id),
-        { actorId: actor.id },
-      )
+      const { reading } = await preferences(await contextFor(user.id), {})
+      const rows = await spendingBreakdown(user.id, from, to, 'actor', 'expense', reading, {
+        actorId: actor.id,
+      })
       return eur(Number(rows[0]?.net ?? 0).toFixed(2))
     },
     async fileMovement({ movement, category }) {

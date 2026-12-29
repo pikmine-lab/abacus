@@ -1,6 +1,5 @@
-import { eur, type OperationRef, type Steps } from '@abacus/use-case-language'
-import { searchInstruments } from '../src/prices/search.ts'
-import { createAccount } from '../src/services/accounts.ts'
+import { searchInstruments } from '@abacus/core/prices/search'
+import { createAccount } from '@abacus/core/services/accounts'
 import {
   assetHistory,
   assetPrices,
@@ -17,7 +16,8 @@ import {
   setManualPrice,
   stopFollowing,
   valuationHistory,
-} from '../src/services/investments.ts'
+} from '@abacus/core/services/investments'
+import { eur, type OperationRef, type Steps } from '@abacus/use-case-language'
 import { amountOf, type PreparationContext } from './context.ts'
 
 const money = (value: string | number) => eur(Number(value).toFixed(2))

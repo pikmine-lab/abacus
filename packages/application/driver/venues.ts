@@ -1,5 +1,5 @@
+import { listVenues, searchInstruments } from '@abacus/core/prices/search'
 import type { Steps } from '@abacus/use-case-language'
-import { listVenues, searchInstruments } from '../src/prices/search.ts'
 import type { PreparationContext } from './context.ts'
 
 export function venuesSteps(_ctx: PreparationContext): Partial<Steps> {

@@ -1,21 +1,20 @@
-import { eur, type Steps } from '@abacus/use-case-language'
-import { listAccounts } from '../src/services/accounts.ts'
-import { activityAlerts } from '../src/services/activityAlerts.ts'
+import { listAccounts } from '@abacus/core/services/accounts'
+import { activityAlerts } from '@abacus/core/services/activityAlerts'
 import {
   listCommitmentsWithProgress,
   monthlyEquivalentEur,
   pendingOccurrences,
-} from '../src/services/commitments.ts'
-import { holdingsValue } from '../src/services/investments.ts'
+} from '@abacus/core/services/commitments'
+import { holdingsValue } from '@abacus/core/services/investments'
+import { spendingBreakdown, spendingByCategoryGroup } from '@abacus/core/services/reports'
+import { eur, type Steps } from '@abacus/use-case-language'
 import {
-  languagePreference,
-  rankingViewPreference,
-  readingPreference,
-  setLanguagePreference,
-  setRankingViewPreference,
-  setReadingPreference,
-} from '../src/services/preferences.ts'
-import { spendingBreakdown, spendingByCategoryGroup } from '../src/services/reports.ts'
+  contextFor,
+  preferences,
+  setLanguage,
+  setRankingView,
+  setReading,
+} from '../src/index.ts'
 import type { PreparationContext } from './context.ts'
 import { monthBounds } from './ledger.ts'
 
@@ -25,7 +24,7 @@ export function reportingSteps({ user }: PreparationContext): Partial<Steps> {
   return {
     async readFlows({ kind, by, month }) {
       const { from, to } = monthBounds(month)
-      const reading = await readingPreference(user.id)
+      const { reading } = await preferences(await contextFor(user.id), {})
       const rows =
         by === 'categoryGroup'
           ? await spendingByCategoryGroup(user.id, from, to, kind, reading)
@@ -56,20 +55,16 @@ export function reportingSteps({ user }: PreparationContext): Partial<Steps> {
       )
     },
     async readPreferences() {
-      return {
-        reading: await readingPreference(user.id),
-        rankingView: await rankingViewPreference(user.id),
-        language: await languagePreference(user.id),
-      }
+      return preferences(await contextFor(user.id), {})
     },
     async setReadingPreference(reading) {
-      await setReadingPreference(user.id, reading)
+      await setReading(await contextFor(user.id), { reading })
     },
-    async setRankingViewPreference(view) {
-      await setRankingViewPreference(user.id, view)
+    async setRankingViewPreference(rankingView) {
+      await setRankingView(await contextFor(user.id), { rankingView })
     },
     async setLanguagePreference(language) {
-      await setLanguagePreference(user.id, language)
+      await setLanguage(await contextFor(user.id), { language })
     },
   }
 }

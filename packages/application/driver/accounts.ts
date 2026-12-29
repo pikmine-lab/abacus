@@ -1,18 +1,17 @@
-import { eur, type Steps } from '@abacus/use-case-language'
 import {
   closeAccount,
   createAccount,
   editAccount,
   listAccounts,
   reopenAccount,
-} from '../src/services/accounts.ts'
+} from '@abacus/core/services/accounts'
 import {
   correctBalanceCheck,
   createAdjustment,
   deleteBalanceCheck,
   listChecks,
   recordBalanceCheck,
-} from '../src/services/balanceChecks.ts'
+} from '@abacus/core/services/balanceChecks'
 import {
   cardStatements,
   confirmStatement,
@@ -20,8 +19,9 @@ import {
   deleteCard,
   editCard,
   listCards,
-} from '../src/services/cards.ts'
-import { declareMovement } from '../src/services/movements.ts'
+} from '@abacus/core/services/cards'
+import { declareMovement } from '@abacus/core/services/movements'
+import { eur, type Steps } from '@abacus/use-case-language'
 import { amountOf, type PreparationContext } from './context.ts'
 
 const money = (value: string | number) => eur(Number(value).toFixed(2))

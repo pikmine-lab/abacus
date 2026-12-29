@@ -1,7 +1,6 @@
-import { eur, type Steps } from '@abacus/use-case-language'
-import { listAccounts } from '../src/services/accounts.ts'
-import { listActors } from '../src/services/actors.ts'
-import { listActivities, listCategories } from '../src/services/catalog.ts'
+import { listAccounts } from '@abacus/core/services/accounts'
+import { listActors } from '@abacus/core/services/actors'
+import { listActivities, listCategories } from '@abacus/core/services/catalog'
 import {
   cancelCommitment,
   changeAmount,
@@ -17,9 +16,10 @@ import {
   reviseSchedule,
   setJudgment,
   skipNextOccurrence,
-} from '../src/services/commitments.ts'
-import { listAssets } from '../src/services/investments.ts'
-import { declareMovement } from '../src/services/movements.ts'
+} from '@abacus/core/services/commitments'
+import { listAssets } from '@abacus/core/services/investments'
+import { declareMovement } from '@abacus/core/services/movements'
+import { eur, type Steps } from '@abacus/use-case-language'
 import { amountOf, type PreparationContext } from './context.ts'
 
 const money = (value: string | number) => eur(Number(value).toFixed(2))

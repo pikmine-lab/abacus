@@ -1,12 +1,11 @@
-import { eur, type Steps } from '@abacus/use-case-language'
-import { listAccounts } from '../src/services/accounts.ts'
+import { listAccounts } from '@abacus/core/services/accounts'
 import {
   activityStatement,
   confirmLevyPayment,
   confirmNilReturn,
   withdrawNilReturn,
-} from '../src/services/activityStatement.ts'
-import { listActors } from '../src/services/actors.ts'
+} from '@abacus/core/services/activityStatement'
+import { listActors } from '@abacus/core/services/actors'
 import {
   closeActivity,
   createActivity,
@@ -18,7 +17,7 @@ import {
   reopenActivity,
   setActivityAccounts,
   setActivityCategoryExceptions,
-} from '../src/services/catalog.ts'
+} from '@abacus/core/services/catalog'
 import {
   cancelInvoice,
   correctInvoice,
@@ -26,7 +25,7 @@ import {
   listInvoices,
   remindInvoice,
   settleInvoice,
-} from '../src/services/invoices.ts'
+} from '@abacus/core/services/invoices'
 import {
   addModifier,
   closeLevy,
@@ -43,8 +42,9 @@ import {
   removeThreshold,
   setInput,
   supersedeLevy,
-} from '../src/services/levies.ts'
-import { applyRegime, listJurisdictions, previewRegime, questionnaire } from '../src/services/regimes.ts'
+} from '@abacus/core/services/levies'
+import { applyRegime, listJurisdictions, previewRegime, questionnaire } from '@abacus/core/services/regimes'
+import { eur, type Steps } from '@abacus/use-case-language'
 import { amountOf, type PreparationContext } from './context.ts'
 
 const money = (value: string | number) => eur(Number(value).toFixed(2))

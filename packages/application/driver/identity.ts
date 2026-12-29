@@ -1,11 +1,16 @@
 import { randomBytes } from 'node:crypto'
 import { authIssuer, PREREGISTERED_CLIENT_IDS } from '@abacus/auth/oauth'
+import { DomainError } from '@abacus/core/domain/errors'
+import { createAccount, listAccounts } from '@abacus/core/services/accounts'
+import { createActor, listActors } from '@abacus/core/services/actors'
+import { createSubscription, editCommitment, listCommitments } from '@abacus/core/services/commitments'
+import {
+  correctMovement,
+  declareMovement,
+  listMovements,
+  readMovement,
+} from '@abacus/core/services/movements'
 import { directsToSignIn, eur, type Steps } from '@abacus/use-case-language'
-import { DomainError } from '../src/domain/errors.ts'
-import { createAccount, listAccounts } from '../src/services/accounts.ts'
-import { createActor, listActors } from '../src/services/actors.ts'
-import { createSubscription, editCommitment, listCommitments } from '../src/services/commitments.ts'
-import { correctMovement, declareMovement, listMovements, readMovement } from '../src/services/movements.ts'
 import { amountOf, type PreparationContext } from './context.ts'
 
 /** A refusal of the back, as the case reads it; anything else is not one. */

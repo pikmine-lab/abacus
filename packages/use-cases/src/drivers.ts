@@ -1,4 +1,4 @@
-import { preparationDriver as preparationOf } from '@abacus/core/driver'
+import { preparationDriver as preparationOf } from '@abacus/application/driver'
 import { mcpDriver, mcpSurface } from '@abacus/mcp/driver'
 import type { Driver } from '@abacus/use-case-language'
 import { webDriver, webSurface } from '@abacus/web/driver'

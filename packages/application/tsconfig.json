@@ -1,5 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "include": ["**/*.ts"],
-  "exclude": ["node_modules"]
+  // The preparation driver imports packages/core, which does not pass the strict options: the root
+  // project checks it.
+  "exclude": ["node_modules", "driver"]
 }

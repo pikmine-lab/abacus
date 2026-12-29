@@ -9,8 +9,8 @@ sur chaque interface déclarée, le web dans un vrai navigateur et le MCP par se
   `useCase('<domaine>.<objet>.<variante>', …)`. L'identifiant ne change plus.
 - **Termes du domaine seulement** : ni écran, ni outil, ni table, ni fonction du back, ni
   texte affiché. Un cas n'importe que Node, `@abacus/use-case-language` et `src/play.ts`.
-- **`arrange` prépare par le pilote de préparation**, qui passe par les services du back ;
-  jamais par l'interface testée, jamais en base. `act` fait le geste et lit le résultat.
+- **`arrange` prépare par le pilote de préparation**, qui passe par la couche application et
+  les services de `packages/core` ; jamais par l'interface testée, jamais en base. `act` fait le geste et lit le résultat.
 - **Une lecture compare des valeurs** (`Money` en chaîne décimale), pas un format. Le web
   arrondit plusieurs montants à l'euro : les cas prennent des montants ronds.
 - **Un cas couvre le chemin nominal.** Les refus entrent dans la suite avec #192.
@@ -19,7 +19,7 @@ sur chaque interface déclarée, le web dans un vrai navigateur et le MCP par se
 
 - Une étape se déclare dans `packages/use-case-language/src/steps/<domaine>.ts`. Appelée
   sous `act`, elle s'implémente dans les trois pilotes : `apps/web/driver`,
-  `apps/mcp/driver`, `packages/core/driver`.
+  `apps/mcp/driver`, `packages/application/driver`.
 - Un geste ou une information qui naît entre dans `src/inventory/index.ts`, avec ce qui
   l'offre sur chaque interface, ou la raison pour laquelle une interface ne l'offre pas.
 - Ajouter une interface : son pilote dans son dossier, sa déclaration dans `src/drivers.ts`,

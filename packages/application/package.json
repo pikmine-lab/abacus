@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./vocabulary": "./src/vocabulary.ts"
+    "./vocabulary": "./src/vocabulary.ts",
+    "./driver": "./driver/index.ts"
   },
   "dependencies": {
     "@abacus/identity": "workspace:*",
@@ -12,7 +13,10 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@abacus/test-harness": "workspace:*"
+    "@abacus/auth": "workspace:*",
+    "@abacus/core": "workspace:*",
+    "@abacus/test-harness": "workspace:*",
+    "@abacus/use-case-language": "workspace:*"
   },
   "scripts": {
     "test": "mkdir -p coverage && node --env-file-if-exists=../../.env.test --import @abacus/test-harness/preload --test-global-setup=./node_modules/@abacus/test-harness/src/setup.ts --experimental-test-coverage --test-coverage-include-all --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info --test --test-concurrency=1",

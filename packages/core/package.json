@@ -6,20 +6,16 @@
     "./db": "./src/db/client.ts",
     "./domain": "./src/domain/types.ts",
     "./domain/*": "./src/domain/*.ts",
-    "./driver": "./driver/index.ts",
     "./prices/*": "./src/prices/*.ts",
     "./services/*": "./src/services/*.ts"
   },
   "dependencies": {
     "@abacus/identity": "workspace:*",
     "@abacus/platform": "workspace:*",
-    "postgres": "^3.4.9",
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@abacus/auth": "workspace:*",
-    "@abacus/test-harness": "workspace:*",
-    "@abacus/use-case-language": "workspace:*"
+    "@abacus/test-harness": "workspace:*"
   },
   "scripts": {
     "test": "mkdir -p coverage && node --env-file-if-exists=../../.env.test --import @abacus/test-harness/preload --test-global-setup=./node_modules/@abacus/test-harness/src/setup.ts --experimental-test-coverage --test-coverage-include-all --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info --test --test-concurrency=1"

@@ -1,4 +1,3 @@
-import type { Steps } from '@abacus/use-case-language'
 import {
   addAlias,
   countReattachableMovements,
@@ -8,7 +7,7 @@ import {
   listActorsWithAliases,
   mergeActors,
   reattachActorHistory,
-} from '../src/services/actors.ts'
+} from '@abacus/core/services/actors'
 import {
   createCategory,
   editCategory,
@@ -16,8 +15,9 @@ import {
   listCategories,
   sortByName,
   sortCategories,
-} from '../src/services/catalog.ts'
-import { declareMovement } from '../src/services/movements.ts'
+} from '@abacus/core/services/catalog'
+import { declareMovement } from '@abacus/core/services/movements'
+import type { Steps } from '@abacus/use-case-language'
 import { amountOf, type PreparationContext } from './context.ts'
 
 export function catalogSteps({ user, accountId }: PreparationContext): Partial<Steps> {

@@ -1,6 +1,6 @@
+import { listAccounts } from '@abacus/core/services/accounts'
+import { createActor, listActors } from '@abacus/core/services/actors'
 import type { CaseUser, Money } from '@abacus/use-case-language'
-import { listAccounts } from '../src/services/accounts.ts'
-import { createActor, listActors } from '../src/services/actors.ts'
 
 /** What every preparation step module gets: the case user, and lookups by the names a case uses. */
 export interface PreparationContext {

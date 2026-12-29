@@ -1,5 +1,5 @@
+import { closeDb } from '@abacus/core/db'
 import type { Driver, Steps } from '@abacus/use-case-language'
-import { closeDb } from '../src/db/client.ts'
 import { accountsSteps } from './accounts.ts'
 import { advancesSteps } from './advances.ts'
 import { balanceHistorySteps } from './balance-history.ts'
@@ -15,10 +15,10 @@ import { venuesSteps } from './venues.ts'
 
 /**
  * The preparation driver: builds the starting state of a case through the
- * services of the back, as the demo seed does, never through an interface
- * under test nor straight into the tables. When a gesture moves to the API
- * (#192), its step here calls the API instead, and no case changes. It also
- * plays every step, so a case can be checked against the back alone.
+ * back, as the demo seed does, never through an interface under test nor
+ * straight into the tables. A step calls the entry of the application layer,
+ * or the service of packages/core for what has no entry yet. It also plays
+ * every step, so a case can be checked against the back alone.
  */
 export function preparationDriver(env: { mcpUrl: string; webUrl: string }): Driver {
   return {

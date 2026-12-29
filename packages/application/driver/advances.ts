@@ -1,7 +1,7 @@
+import { listActors } from '@abacus/core/services/actors'
+import { closeShare, openClaims, removeShare, setShareSchedule } from '@abacus/core/services/advances'
+import { readMovement, refundShare } from '@abacus/core/services/movements'
 import { eur, type Steps } from '@abacus/use-case-language'
-import { listActors } from '../src/services/actors.ts'
-import { closeShare, openClaims, removeShare, setShareSchedule } from '../src/services/advances.ts'
-import { readMovement, refundShare } from '../src/services/movements.ts'
 import type { PreparationContext } from './context.ts'
 import { movementOf } from './ledger.ts'
 

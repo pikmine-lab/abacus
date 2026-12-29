@@ -1,13 +1,13 @@
+import { balanceSeries, firstDeclaredDay } from '@abacus/core/services/reports'
 import { eur, type Steps } from '@abacus/use-case-language'
-import { today } from '../src/domain/period.ts'
-import { balanceSeries, firstDeclaredDay } from '../src/services/reports.ts'
+import { contextFor } from '../src/index.ts'
 import type { PreparationContext } from './context.ts'
 
 export function balanceHistorySteps({ user, accountId }: PreparationContext): Partial<Steps> {
   return {
     async readBalanceAcrossTheMonth(account) {
       const id = await accountId(account)
-      const now = today()
+      const { today: now } = await contextFor(user.id)
       const [y, m] = now.split('-').map(Number) as [number, number]
       const start = `${now.slice(0, 7)}-01`
       const first = await firstDeclaredDay(user.id)
