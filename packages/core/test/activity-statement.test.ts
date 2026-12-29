@@ -12,7 +12,7 @@ import {
 } from '../src/services/activityStatement.ts'
 import { createActor } from '../src/services/actors.ts'
 import { createActivity, createCategory, setActivityAccounts } from '../src/services/catalog.ts'
-import { deleteLevy } from '../src/services/levies.ts'
+import { createLevy, deleteLevy } from '../src/services/levies.ts'
 import { declareMovement } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 
@@ -458,6 +458,60 @@ function periodStarting(statement: Awaited<ReturnType<typeof activityStatement>>
   return entry
 }
 
+/** A monthly rule its collector rounds to the euro, on one July of 2001.60. */
+async function roundedRegime(userId: string) {
+  const activityId = await businessActivity(userId, 'Freelance', { startedOn: '2026-01-01' })
+  const account = await activityAccount(userId, 'Pro', activityId)
+  const client = await createActor(userId, { name: 'ACME', activityId })
+  const collector = await createActor(userId, { name: 'Collector' })
+  const social = await createCategory(userId, 'Social contributions')
+  const levy = await createLevy(userId, {
+    activityId,
+    name: 'Contributions',
+    kind: 'social',
+    validFrom: '2026-01-01',
+    baseMeasure: 'revenue',
+    amountForm: 'rate',
+    rate: 25.6,
+    period: 'month',
+    due: { type: 'end_of_next_month' },
+    settlementCategoryId: social.id,
+    rounding: 'unit',
+  })
+  await declareMovement(userId, {
+    happenedOn: '2026-07-15',
+    amount: 2001.6,
+    sourceActorId: client.id,
+    targetAccountId: account,
+  })
+  return { activityId, account, collector, levy }
+}
+
+// The base is rounded first (2002), then the amount (512.51 gives 513; on the cents, 512.41).
+for (const [paid, reserve] of [
+  [513, 0],
+  [400, 113],
+] as const) {
+  test(`a rounded rule paid ${paid} of 513 keeps ${reserve}, and nothing from the cents`, async () => {
+    const user = await seedUser()
+    const { activityId, account, collector, levy } = await roundedRegime(user)
+    await confirmLevyPayment(user, {
+      levyId: levy.id,
+      periodStart: '2026-07-01',
+      amount: paid,
+      date: '2026-08-10',
+      accountId: account,
+      actorId: collector.id,
+    })
+    const statement = await activityStatement(user, activityId, 2026, '2026-08-20')
+    assert.equal(periodStarting(statement, '2026-07-01').amount, 513)
+    const contributions = levyNamed(statement, 'Contributions')
+    assert.equal(contributions.accrued, 513)
+    assert.equal(contributions.reserve, reserve)
+    assert.equal(contributions.overpaid, 0)
+  })
+}
+
 test('a payment early in its window settles the period it names, not the one that just closed', async () => {
   const user = await seedUser()
   const { activityId, account, collector, levy } = await monthlyRegime(user)
@@ -601,6 +655,42 @@ test('a period paid in instalments is settled one instalment at a time', async (
       [1, 'overdue', null],
       [2, 'paid', '2026-06-10'],
     ],
+  )
+})
+
+test('instalments rounded to the euro still add up to the period', async () => {
+  const user = await seedUser()
+  const activityId = await businessActivity(user, 'Freelance', { startedOn: '2026-01-01' })
+  await createLevy(user, {
+    activityId,
+    name: 'Local business tax',
+    kind: 'other',
+    validFrom: '2026-01-01',
+    baseMeasure: 'none',
+    amountForm: 'fixed',
+    fixedAmount: 601,
+    period: 'year',
+    due: {
+      type: 'fixed_dates',
+      dates: [
+        { month: 6, day: 15, yearOffset: 0 },
+        { month: 12, day: 15, yearOffset: 0 },
+      ],
+    },
+    rounding: 'unit',
+  })
+  const statement = await activityStatement(user, activityId, 2026, '2026-07-01')
+  assert.deepEqual(
+    statement.schedule.map((e) => e.amount),
+    [301, 300],
+  )
+
+  // A stated amount keeps its cents, on one date or several.
+  await db()`update levy set fixed_amount = 123.45 where activity_id = ${activityId}`
+  const stated = await activityStatement(user, activityId, 2026, '2026-07-01')
+  assert.deepEqual(
+    stated.schedule.map((e) => e.amount),
+    [62, 61.45],
   )
 })
 
@@ -1157,6 +1247,21 @@ test('a provisional rule settles the year it ran ahead of, as a dated entry of t
       [2027, 2400, '2028-06-01', 'upcoming'],
     ],
   )
+
+  // Rounded to the euro, the closed year is rounded once: 36005 at 20 % is
+  // 7201, not twelve times a month whose base was rounded (3000 for 3000.42).
+  await db()`update levy set rounding = 'unit' where activity_id = ${activityId}`
+  await declareMovement(user, {
+    happenedOn: '2027-06-16',
+    amount: 5,
+    sourceActorId: client.id,
+    targetAccountId: account,
+  })
+  const rounded = await activityStatement(user, activityId, 2027, '2028-03-01')
+  assert.equal(
+    rounded.schedule.find((e) => e.entry === 'regularization' && e.forFiscalYear === 2027)?.amount,
+    2401,
+  )
 })
 
 // ---------------------------------------------------------------------------
@@ -1227,6 +1332,14 @@ test('a settling rule provisions the base as declared, and the closed year bills
   // months at the row's minimum. Bounding the provision as well would bill
   // that same gap a second time.
   assert.equal(2880 + 1440, (12 * 1200 * 30) / 100)
+
+  // Rounded to the euro, so is the gap of the year: twelve times 120.15.
+  const bounds = { ...BOUNDS, rows: [BOUNDS.rows[0]!, { upTo: null, minBase: 1200.5, maxBase: 3000 }] }
+  await db()`
+    update levy set rounding = 'unit', elective = ${db().json(bounds)} where activity_id = ${activityId}
+  `
+  const rounded = await activityStatement(user, activityId, 2027, '2028-03-01')
+  assert.equal(rounded.schedule.find((e) => e.entry === 'regularization')?.amount, 1442)
 })
 
 test('a quarterly instalment on a yearly measure takes its quarter, the rate staying the rate', async () => {

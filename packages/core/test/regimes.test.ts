@@ -200,6 +200,13 @@ test('an answer lets an optional block of rules in, or leaves it out', () => {
   )
 })
 
+test('French rules round to the euro, Spanish ones keep the cent', () => {
+  const french = previewRegime('fr-micro-flat', { ...FR_BNC, vat: 'charged', vat_rate: 'standard' })
+  assert.deepEqual([...new Set(french.levies.map((entry) => entry.levy.rounding))], ['unit'])
+  const spanish = previewRegime('es-bizkaia-start', answersFor('es', 'es-bizkaia-start'))
+  assert.deepEqual([...new Set(spanish.levies.map((entry) => entry.levy.rounding))], [undefined])
+})
+
 test('a Spanish preview carries the elective table, and a value no text confirms says so', () => {
   const answers = answersFor('es', 'es-bizkaia-start')
   const preview = previewRegime('es-bizkaia-start', { ...answers, tarifa_plana: 'yes' })

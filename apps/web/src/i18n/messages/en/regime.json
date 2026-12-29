@@ -321,6 +321,8 @@
     "deductibleHint": "often a social contribution, never income tax",
     "passThrough": "Collected on behalf of the state",
     "passThroughHint": "VAT is neither income nor an expense, it leaves the net",
+    "roundToUnit": "Rounded to the unit",
+    "roundToUnitHint": "The collector rounds the base, then the amount, to the whole unit.",
     "note": "Note (optional)",
     "create": "Create the rule",
     "supersede": "Replace the rule"

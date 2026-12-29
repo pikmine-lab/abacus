@@ -376,6 +376,7 @@ export function previewRegime(modelId: string, answers: Answers = {}): RegimePre
       regularizationParams: template.regularizationParams,
       deductible: template.deductible,
       passThrough: template.passThrough,
+      rounding: template.rounding,
       note: template.note,
     }
   }

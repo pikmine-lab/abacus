@@ -1,6 +1,13 @@
 import type { Abatement, Brackets, Credit, Due, Elective, SkipPeriods } from './levy.ts'
 import { addPeriod, endOfMonth } from './period.ts'
-import type { ActivityInput, BaseScale, LevyPeriod, ModifierEffect, PeriodRef } from './types.ts'
+import type {
+  ActivityInput,
+  BaseScale,
+  LevyPeriod,
+  LevyRounding,
+  ModifierEffect,
+  PeriodRef,
+} from './types.ts'
 
 /**
  * The arithmetic of a levy, on numbers alone: no database, no regime, no rate
@@ -546,6 +553,7 @@ export interface LevyComputation {
   credits?: CreditValue[]
   fixedCredit?: number | null
   inputCredit?: number | null
+  rounding?: LevyRounding
 }
 
 export interface LevyResult {
@@ -567,10 +575,17 @@ export interface LevyResult {
  */
 export function evaluateLevy(computation: LevyComputation): LevyResult {
   const effects = computation.modifiers ?? effectsOf([])
-  const base = resolveBase({ ...computation.base, coefficientModifiers: effects.coefficients })
-  if (effects.exempt) return { base, gross: 0, credits: 0, net: 0, exempt: true, replaced: false }
-  const computed = computeAmount(computation.amount, base.base)
+  const amount = computation.amount
   const replaced = effects.replaceAmount !== null
+  // A stated amount is what the collector asked for: nothing of it is rounded.
+  const rounding = amount.form === 'fixed' || replaced ? 'cent' : (computation.rounding ?? 'cent')
+  const resolved = resolveBase({ ...computation.base, coefficientModifiers: effects.coefficients })
+  // An elective rule reads its base only to name a row; what it taxes is a
+  // bound of the table or the user's choice, both taken as stated.
+  const base =
+    amount.form === 'elective_base' ? resolved : { ...resolved, base: roundAs(resolved.base, rounding) }
+  if (effects.exempt) return { base, gross: 0, credits: 0, net: 0, exempt: true, replaced: false }
+  const computed = computeAmount(amount, base.base)
   const gross = replaced ? effects.replaceAmount! : computed.gross * effects.rateFactor
   const { credits, net } = applyCredits(
     gross,
@@ -578,7 +593,15 @@ export function evaluateLevy(computation: LevyComputation): LevyResult {
     computation.fixedCredit,
     computation.inputCredit,
   )
-  return { base, gross, credits, net, elective: computed.elective, exempt: false, replaced }
+  return {
+    base,
+    gross,
+    credits,
+    net: roundAs(net, rounding),
+    elective: computed.elective,
+    exempt: false,
+    replaced,
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -748,4 +771,16 @@ export function proratedAnnual(annualAmount: number, monthsElapsedInYear: number
 
 export function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100
+}
+
+/**
+ * An amount as the collector rounds it. `unit`: to the whole unit of currency,
+ * the half going away from zero. `cent` leaves it as computed, the edge
+ * rounding it once.
+ */
+export function roundAs(value: number, rounding: LevyRounding): number {
+  if (rounding === 'cent') return value
+  // Six decimals only clear the floating-point noise: rounding to the cent
+  // first would carry 522.496 up to 523.
+  return Math.sign(value) * Math.round(Number(Math.abs(value).toFixed(6)))
 }

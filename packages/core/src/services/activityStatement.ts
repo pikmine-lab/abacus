@@ -63,6 +63,7 @@ import {
   regularizationWindow,
   resolvePeriodRef,
   round2,
+  roundAs,
   settlementDifference,
   widened,
 } from '../domain/levy-engine.ts'
@@ -690,6 +691,7 @@ class StatementEngine {
       credits,
       fixedCredit: row.fixedCredit === null ? null : Number(row.fixedCredit),
       inputCredit: this.input(row.creditInputName, period.to),
+      rounding: row.rounding,
     })
     // A period still running owes what it has lived through: the figures were
     // read scaled to the whole period just above (a schedule has to be read on
@@ -724,16 +726,18 @@ class StatementEngine {
         if (chosen === null) continue
         total += deadzoneAdjustment(levy.elective, definitive.result.base.base, chosen).amount
       }
-      return total
+      return roundAs(total, row.rounding)
     }
     // The periods ran on an older year or on a stated figure; the definitive
     // amount is the same rule read on the closed year itself, which is what
     // `ytd` names on its last period. That gives one period's worth at the
-    // definitive figures, so the year is that many periods.
-    const definitive = await this.evaluate(levy, last, new Set(), 'ytd')
+    // definitive figures, so the year is that many periods. It is read to the
+    // cent: a rounding made on one period would be multiplied by their number.
+    const exact = { ...levy, row: { ...levy.row, rounding: 'cent' as const } }
+    const definitive = await this.evaluate(exact, last, new Set(), 'ytd')
     let provisional = 0
     for (const period of periods) provisional += (await this.evaluate(levy, period)).amount
-    return settlementDifference(definitive.result.net * periods.length, provisional)
+    return roundAs(settlementDifference(definitive.result.net * periods.length, provisional), row.rounding)
   }
 }
 
@@ -1016,8 +1020,13 @@ async function buildStatement(
         const paidBy = answer(due, window.payment)
         // A period whose figures are not in yet estimates nothing; the window
         // is still worth listing, because the return is owed either way.
-        const share = window.instalments > 1 ? 1 / window.instalments : 1
-        const amount = round2(evaluated.result.net * share)
+        // Each is what the instalments so far come to less what the ones before
+        // came to, so that rounded instalments still add up to the period.
+        const upTo = (n: number) =>
+          n === window.instalments
+            ? evaluated.result.net
+            : roundAs((evaluated.result.net * n) / window.instalments, row.rounding)
+        const amount = round2(upTo(window.instalment) - upTo(window.instalment - 1))
         const nilReturn = nilReturns.some((n) => sameDue(n, due))
         // A zero resting on a figure never stated is unknown, and nothing
         // answers it but that figure, or a payment.
@@ -1362,7 +1371,9 @@ async function requireLevyRow(userId: string, levyId: string): Promise<Levy> {
  * still running, whose figures are not in; an estimate resting on a figure
  * never stated, which is unknown rather than zero; and an estimate that is not
  * zero, because declaring nothing over receipts the facts record is a mistake
- * on one side or the other, to be found rather than written over.
+ * on one side or the other, to be found rather than written over. Receipts so
+ * small that the collector rounds their amount to zero are not refused:
+ * nothing is asked, so no payment could ever answer that due date.
  */
 export async function confirmNilReturn(
   userId: string,

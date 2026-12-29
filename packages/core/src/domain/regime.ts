@@ -151,6 +151,7 @@ const levyTemplateSchema = z.object({
   regularizationParams: regularizationParamsSchema.optional(),
   deductible: z.boolean().optional(),
   passThrough: z.boolean().optional(),
+  rounding: z.enum(['cent', 'unit']).optional(),
   /**
    * French: the category the user's payments of this rule are filed under.
    * Applying the model reuses the category of that name when the user already

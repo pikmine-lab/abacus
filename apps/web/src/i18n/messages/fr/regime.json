@@ -321,6 +321,8 @@
     "deductibleHint": "une cotisation sociale souvent, un impôt sur le revenu jamais",
     "passThrough": "Collectée pour le compte de l’État",
     "passThroughHint": "la TVA n’est ni une recette ni une charge, elle sort du net",
+    "roundToUnit": "Arrondi à l’unité",
+    "roundToUnitHint": "L’organisme arrondit la base, puis le montant, à l’unité entière.",
     "note": "Note (optionnelle)",
     "create": "Créer la règle",
     "supersede": "Remplacer la règle"

@@ -2150,6 +2150,7 @@ function levyFrom(formData: FormData, n: Numbers): Omit<NewLevy, 'activityId'> {
     settlementCategoryId: opt(formData, 'settlementCategoryId') ?? null,
     deductible: formData.get('deductible') !== null,
     passThrough: formData.get('passThrough') !== null,
+    rounding: formData.get('roundToUnit') !== null ? 'unit' : 'cent',
     note: opt(formData, 'note') ?? null,
   }
 }
