@@ -152,6 +152,37 @@ export interface Measures {
 }
 
 /**
+ * The activity's receipts as the cash basis reads them, one row per income,
+ * each split into base, VAT and withholding in whole cents. A payment of an
+ * invoice takes what the payments so far cover of each figure, less what the
+ * earlier ones already took: months, clients and years then add up to the
+ * cent, and an invoice paid in full comes to exactly its own figures. The
+ * split is computed over every payment, so filter on the date outside.
+ */
+function cashReceipts(tx: Executor, scope: ActivityScope) {
+  const share = (column: 'base_amount' | 'total_amount' | 'vat_amount' | 'withholding_amount') => tx`
+    round(sum(m.amount) over paid * i.${tx(column)} / i.receivable_amount, 2)
+    - round((sum(m.amount) over paid - m.amount) * i.${tx(column)} / i.receivable_amount, 2)
+  `
+  return tx`
+    select m.happened_on, m.source_actor_id, m.amount, m.vat_amount,
+           i.id as invoice_id, i.withholding_amount as invoice_withholding,
+           case when i.id is not null then ${share('base_amount')}
+                else m.amount - coalesce(m.vat_amount, 0) end as base,
+           case when i.id is not null then ${share('total_amount')} else m.amount end as total,
+           case when i.id is not null then ${share('vat_amount')} else coalesce(m.vat_amount, 0) end as vat,
+           case when i.id is not null then ${share('withholding_amount')} else 0 end as withholding
+    from movement m
+    left join invoice i
+      on i.id = m.invoice_id and i.cancelled_on is null and i.receivable_amount > 0
+    where m.user_id = ${scope.userId} and m.activity_id = ${scope.activityId}
+      and m.kind = 'income' and m.ghost = false and m.refunds_share_id is null
+      and m.reserves_commitment_id is null
+    window paid as (partition by i.id order by m.happened_on, m.id)
+  `
+}
+
+/**
  * Revenue and the VAT collected on it, in one reading.
  *
  * On the `cash` side an income that pays an invoice carries the invoice's
@@ -188,22 +219,12 @@ async function receipts(
     }
   }
   const [row] = await tx<{ base: string; total: string; vat: string; withholding: string }[]>`
-    select
-      coalesce(sum(case when i.id is not null then m.amount * i.base_amount / i.receivable_amount
-                        else m.amount - coalesce(m.vat_amount, 0) end), 0) as base,
-      coalesce(sum(case when i.id is not null then m.amount * i.total_amount / i.receivable_amount
-                        else m.amount end), 0) as total,
-      coalesce(sum(case when i.id is not null then m.amount * i.vat_amount / i.receivable_amount
-                        else coalesce(m.vat_amount, 0) end), 0) as vat,
-      coalesce(sum(case when i.id is not null then m.amount * i.withholding_amount / i.receivable_amount
-                        else 0 end), 0) as withholding
-    from movement m
-    left join invoice i
-      on i.id = m.invoice_id and i.cancelled_on is null and i.receivable_amount > 0
-    where m.user_id = ${scope.userId} and m.activity_id = ${scope.activityId}
-      and m.kind = 'income' and m.ghost = false and m.refunds_share_id is null
-      and m.reserves_commitment_id is null
-      and m.happened_on >= ${range.from} and m.happened_on <= ${range.to}
+    select coalesce(sum(base), 0) as base,
+           coalesce(sum(total), 0) as total,
+           coalesce(sum(vat), 0) as vat,
+           coalesce(sum(withholding), 0) as withholding
+    from (${cashReceipts(tx, scope)}) r
+    where r.happened_on >= ${range.from} and r.happened_on <= ${range.to}
   `
   return {
     revenue: Number(row!.base),
@@ -449,17 +470,10 @@ export async function revenueByClient(
           order by amount desc
         `
       : await tx<{ key: string | null; label: string | null; amount: string }[]>`
-          select a.id::text as key, a.name as label,
-                 sum(case when i.id is not null then m.amount * i.base_amount / i.receivable_amount
-                          else m.amount - coalesce(m.vat_amount, 0) end)::numeric(14,2) as amount
-          from movement m
-          left join actor a on a.id = m.source_actor_id
-          left join invoice i
-            on i.id = m.invoice_id and i.cancelled_on is null and i.receivable_amount > 0
-          where m.user_id = ${scope.userId} and m.activity_id = ${scope.activityId}
-            and m.kind = 'income' and m.ghost = false and m.refunds_share_id is null
-            and m.reserves_commitment_id is null
-            and m.happened_on >= ${range.from} and m.happened_on <= ${range.to}
+          select a.id::text as key, a.name as label, sum(r.base)::numeric(14,2) as amount
+          from (${cashReceipts(tx, scope)}) r
+          left join actor a on a.id = r.source_actor_id
+          where r.happened_on >= ${range.from} and r.happened_on <= ${range.to}
           group by 1, 2
           order by amount desc
         `
@@ -586,18 +600,10 @@ export async function withholdingShare(
             and issued_on >= ${range.from} and issued_on <= ${range.to}
         `
       : await tx<{ withheld: string; total: string }[]>`
-          select
-            coalesce(sum(m.amount * i.base_amount / i.receivable_amount)
-                     filter (where i.withholding_amount > 0), 0) as withheld,
-            coalesce(sum(case when i.id is not null then m.amount * i.base_amount / i.receivable_amount
-                              else m.amount - coalesce(m.vat_amount, 0) end), 0) as total
-          from movement m
-          left join invoice i
-            on i.id = m.invoice_id and i.cancelled_on is null and i.receivable_amount > 0
-          where m.user_id = ${scope.userId} and m.activity_id = ${scope.activityId}
-            and m.kind = 'income' and m.ghost = false and m.refunds_share_id is null
-            and m.reserves_commitment_id is null
-            and m.happened_on >= ${range.from} and m.happened_on <= ${range.to}
+          select coalesce(sum(base) filter (where invoice_withholding > 0), 0) as withheld,
+                 coalesce(sum(base), 0) as total
+          from (${cashReceipts(tx, scope)}) r
+          where r.happened_on >= ${range.from} and r.happened_on <= ${range.to}
         `
   const total = Number(row!.total)
   return total === 0 ? 0 : (Number(row!.withheld) / total) * 100

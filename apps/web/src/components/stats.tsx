@@ -91,7 +91,9 @@ export function StatTile({
       <p
         className={cn(
           'mt-1.5 font-semibold tracking-tight tabular',
-          hero ? 'text-[30px] leading-none' : 'text-[22px] leading-none',
+          // The headline number shrinks with its tile rather than running into the
+          // next one (cents make it long), never below the size of the other figures.
+          hero ? 'text-[length:clamp(22px,14.5cqi,30px)] leading-none' : 'text-[22px] leading-none',
         )}
       >
         {value}
@@ -106,7 +108,7 @@ export function StatTile({
     </>
   )
 
-  const shell = 'group relative flex min-w-0 flex-col px-4 py-3.5 first:pl-0 sm:px-5'
+  const shell = '@container group relative flex min-w-0 flex-col px-4 py-3.5 first:pl-0 sm:px-5'
   return href ? (
     <Link href={href} className={cn(shell, 'rounded-md hover:bg-secondary/40')}>
       {body}

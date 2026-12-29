@@ -60,7 +60,7 @@ export function ActivityRanks({
               />
             </span>
             <span className="text-right font-mono text-[12.5px] font-semibold tabular">
-              {format.eur(row.amount)}
+              {format.eur(row.amount, 2)}
             </span>
           </>
         )

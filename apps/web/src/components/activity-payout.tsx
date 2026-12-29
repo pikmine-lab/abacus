@@ -60,7 +60,7 @@ export function ActivityPayout({
   return (
     <div className="flex flex-wrap items-center gap-3">
       <Button size="sm" onClick={() => setOpen(true)}>
-        {payable ? t('button', { amount: format.eur(amount) }) : t('buttonEmpty')}
+        {payable ? t('button', { amount: format.eur(amount, 2) }) : t('buttonEmpty')}
       </Button>
       <p className="text-[11.5px] text-faint">{payable ? t('hint') : t('hintEmpty')}</p>
 

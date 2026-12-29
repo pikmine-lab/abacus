@@ -55,7 +55,7 @@ export function levyWords(t: LevyWordsT, format: Format): LevyWords {
       return variant ? { label: word('status', value), variant } : undefined
     },
     thresholdValue: (measure, value) =>
-      measure === 'withholding_share' ? `${format.number(value)} %` : format.eur(Number(value)),
+      measure === 'withholding_share' ? `${format.number(value)} %` : format.eur(Number(value), 2),
   }
 }
 
