@@ -3,7 +3,13 @@
  * wording. Each interface has a text of its own for each code: adding one here
  * fails its tests until the text is written.
  */
-export const REFUSAL_CODES = ['unauthenticated', 'invalid_input', 'invalid_time_zone'] as const
+export const REFUSAL_CODES = [
+  'unauthenticated',
+  'invalid_input',
+  'invalid_time_zone',
+  'bad_currency',
+  'no_exchange_rate',
+] as const
 
 export type RefusalCode = (typeof REFUSAL_CODES)[number]
 

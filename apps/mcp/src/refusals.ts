@@ -12,6 +12,9 @@ export const REFUSALS: Readonly<Record<RefusalCode, string>> = {
     "A value is missing, too long or not one of those accepted. Check each parameter against this tool's description, then retry.",
   invalid_time_zone:
     'That is not a time zone. Pass an IANA name, a region and a city such as Europe/Paris or America/New_York, or UTC: an offset such as UTC+2 is refused, since it follows the clock changes of no place. Ask the user which city they live by rather than guessing. Nothing was changed.',
+  bad_currency: 'A currency is a three-letter ISO 4217 code other than EUR: USD, GBP, CHF…',
+  no_exchange_rate:
+    'No rate is known for that currency on that date. Check the ISO code (USD, GBP…); if it is right, ask the user for the euros the bank moved and pass them as eurAmount.',
 }
 
 /** Actionable guidance for domain errors raised below the MCP layer. */
@@ -107,9 +110,8 @@ export const GUIDANCE: Record<string, string> = {
     'A transfer between two owned accounts moves euros: declare it in euros, without a currency.',
   needless_eur_amount:
     'eurAmount only goes with a foreign currency: the amount is already in euros, so drop one of the two.',
-  no_exchange_rate:
-    'No rate is known for that currency on that date. Check the ISO code (USD, GBP…); if it is right, ask the user for the euros the bank moved and pass them as eurAmount.',
-  bad_currency: 'A currency is a three-letter ISO 4217 code other than EUR: USD, GBP, CHF…',
+  no_exchange_rate: REFUSALS.no_exchange_rate,
+  bad_currency: REFUSALS.bad_currency,
   financing_keeps_currency:
     'A financing plan is written in its currency for its whole life. To change it, the honest way is to close this financing and declare the new plan.',
   financing_settled: 'Every installment of this financing is already paid: it is settled.',
