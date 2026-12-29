@@ -1,7 +1,5 @@
 {
-  "tables": {
-    "identity.user_preference": ["packages/core/src/db/datasources/preferences.ts"]
-  },
+  "tables": {},
   "columns": [],
   "entries": [
     "movement.declare",
