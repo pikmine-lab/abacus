@@ -1,0 +1,6 @@
+{
+  "tables": {},
+  "columns": [],
+  "entries": [],
+  "looseTsconfigs": ["tsconfig.json", "apps/web/tsconfig.json", "packages/use-cases/tsconfig.json"]
+}

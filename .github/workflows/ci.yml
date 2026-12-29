@@ -106,6 +106,7 @@ jobs:
       - run: pnpm exec agent-browser --version
       - run: pnpm lint
       - run: node scripts/checks/test-placement.mjs
+      - run: node scripts/checks/architecture/check.mjs
       - run: pnpm typecheck
       # The web driver of the use case suite plays its cases in Chromium.
       - run: pnpm --filter @abacus/web exec playwright install --with-deps chromium --only-shell

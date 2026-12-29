@@ -1,0 +1,21 @@
+{
+  "modules": {
+    "ledger": [],
+    "market": [],
+    "identity": [],
+    "commitments": ["ledger", "market"],
+    "recoveries": ["ledger", "commitments"],
+    "investments": ["ledger", "commitments", "market"],
+    "business": ["ledger", "recoveries"],
+    "reporting": ["ledger", "commitments", "recoveries", "investments", "business", "identity"]
+  },
+  "layers": {
+    "kernel": [],
+    "auth": [],
+    "platform": ["kernel"],
+    "modules": ["kernel", "platform"],
+    "application": ["modules", "platform", "core"],
+    "core": ["modules", "platform"],
+    "interfaces": ["application", "auth", "core"]
+  }
+}
