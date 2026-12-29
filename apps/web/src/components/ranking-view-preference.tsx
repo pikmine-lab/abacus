@@ -5,7 +5,8 @@ import { useTranslations } from 'next-intl'
 import { useOptimistic, useState, useTransition } from 'react'
 import { PreferenceRefusal, PreferenceRow } from '@/components/preference-row'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { type Refused, setRankingViewPreferenceAction } from '@/lib/actions'
+import { setRankingViewPreferenceAction } from '@/lib/actions'
+import type { Refused } from '@/lib/actions/shared'
 
 /** Shares of an illustrative ranking, largest first, as the Analyse draws one. */
 const SHARES = [36, 22, 15, 10, 7]

@@ -1,4 +1,4 @@
-import type { Refused } from '@/lib/actions'
+import type { Refused } from '@/lib/actions/shared'
 
 /** Why the last choice was refused, beside its control. The code says it to whoever reads the page by program. */
 export function PreferenceRefusal({ refused }: { refused: Refused | null }) {

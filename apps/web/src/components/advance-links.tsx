@@ -19,7 +19,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { removeShareAction, unlinkRefundAction } from '@/lib/actions'
+import { removeShareAction, unlinkRefundAction } from '@/lib/actions/movements'
 import { useFormat } from '@/lib/format'
 
 /** A share as a panel shows it: who, how much, and what already came back on it. */

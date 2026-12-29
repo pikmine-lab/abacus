@@ -19,7 +19,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { CALENDAR_LOCALE } from '@/i18n/calendar'
-import type { FormState } from '@/lib/actions'
+import type { FormState } from '@/lib/actions/shared'
 import { useFormat } from '@/lib/format'
 import { cn } from '@/lib/utils'
 

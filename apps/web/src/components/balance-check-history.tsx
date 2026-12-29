@@ -20,7 +20,11 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Label } from '@/components/ui/label'
-import { correctBalanceCheckAction, deleteBalanceCheckAction, settleCheckGapAction } from '@/lib/actions'
+import {
+  correctBalanceCheckAction,
+  deleteBalanceCheckAction,
+  settleCheckGapAction,
+} from '@/lib/actions/movements'
 import { useFormat } from '@/lib/format'
 
 export interface CheckEntry {

@@ -36,7 +36,7 @@ import {
   deleteCardAction,
   editCardAction,
   undoStatementAction,
-} from '@/lib/actions'
+} from '@/lib/actions/accounts'
 import { useFormat } from '@/lib/format'
 
 /** A card as the forms that pay with it need it: whose account, and when it debits. */

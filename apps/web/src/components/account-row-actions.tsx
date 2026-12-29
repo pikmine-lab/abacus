@@ -37,12 +37,8 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import {
-  closeAccountAction,
-  editAccountAction,
-  recordBalanceCheckAction,
-  reopenAccountAction,
-} from '@/lib/actions'
+import { closeAccountAction, editAccountAction, reopenAccountAction } from '@/lib/actions/accounts'
+import { recordBalanceCheckAction } from '@/lib/actions/movements'
 import { useFormat } from '@/lib/format'
 
 /** The kinds of account, in the order the choice lists them. */

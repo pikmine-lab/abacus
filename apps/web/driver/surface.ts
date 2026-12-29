@@ -8,9 +8,11 @@ import { fileURLToPath } from 'node:url'
  */
 export function webSurface(): { elements: string[] } {
   const src = fileURLToPath(new URL('../src/', import.meta.url))
-  const actions = [
-    ...readFileSync(`${src}lib/actions.ts`, 'utf8').matchAll(/^export async function (\w+Action)\b/gm),
-  ].map(([, name]) => name as string)
+  const actions = ['actions.ts', 'actions/accounts.ts', 'actions/movements.ts', 'actions/actors.ts']
+    .flatMap((file) => [
+      ...readFileSync(`${src}lib/${file}`, 'utf8').matchAll(/^export async function (\w+Action)\b/gm),
+    ])
+    .map(([, name]) => name as string)
   const screens = (readdirSync(`${src}app`, { recursive: true }) as string[])
     .filter((path) => /(^|\/)page\.tsx$/.test(path) && !path.startsWith('api/'))
     .map((path) => {

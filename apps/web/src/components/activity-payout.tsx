@@ -6,7 +6,7 @@ import { AmountInput } from '@/components/amount-input'
 import { ActionForm, DateField, Field, FormSelect, SubmitButton } from '@/components/forms'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { declareMovementAction } from '@/lib/actions'
+import { declareMovementAction } from '@/lib/actions/movements'
 import { useFormat } from '@/lib/format'
 
 interface Option {
