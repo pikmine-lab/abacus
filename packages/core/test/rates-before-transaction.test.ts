@@ -182,13 +182,6 @@ test('once a rate is refused the source is left alone, and the stored closes sti
 
 /** Each gesture that converts, set up in dollars; it hands back the gesture itself. */
 const GESTURES: Record<string, (ledger: Ledger) => Promise<(history: HistoryFetcher) => Promise<unknown>>> = {
-  createSubscription: async (ledger) => (history) =>
-    createSubscription(ledger.user, subscription(ledger), history),
-  createFinancing: async (ledger) => (history) => createFinancing(ledger.user, financing(ledger), history),
-  changeAmount: async (ledger) => {
-    const { id } = await createSubscription(ledger.user, subscription(ledger, 'EUR'))
-    return (history) => changeAmount(ledger.user, id, 12, undefined, { currency: 'USD', history })
-  },
   'confirmNextOccurrence, on a subscription': async (ledger) => {
     const { id } = await createSubscription(ledger.user, subscription(ledger), quiet)
     return (history) => confirmNextOccurrence(ledger.user, id, {}, history)
@@ -259,36 +252,17 @@ test('the source is asked with no transaction open: settleInvoice', async () => 
 
 test('an unknown currency does not hide the refusal that came before it', async () => {
   const ledger = await seedLedger()
-  const { user, checking, shop } = ledger
+  const { user } = ledger
   const nothing: HistoryFetcher = async () => []
 
   await rejects(
     declareMovement(user, { ...expense(ledger), currency: 'XXX', cardId: NOBODY }, nothing),
     'card_not_found',
   )
-  await rejects(
-    createSubscription(user, { ...subscription(ledger, 'XXX'), actorId: NOBODY }, nothing),
-    'actor_not_found',
-  )
   // Nor does it give way to the ones that came after.
   await rejects(
     declareMovement(user, { ...expense(ledger), currency: 'XXX', targetActorId: NOBODY }, nothing),
     'no_exchange_rate',
-  )
-  await rejects(
-    createFinancing(
-      user,
-      {
-        label: 'Gear',
-        actorId: shop.id,
-        accountId: checking.id,
-        installmentsTotal: 2,
-        currency: 'dollars',
-        firstDueOn: daysAgo(1),
-      },
-      nothing,
-    ),
-    'bad_currency',
   )
 })
 

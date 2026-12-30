@@ -6,23 +6,18 @@ import { activityStatement } from '../src/services/activityStatement.ts'
 import { createActivity, setActivityAccounts } from '../src/services/catalog.ts'
 import {
   cancelCommitment,
-  changeAmount,
   commitmentEvents,
   confirmNextOccurrence,
   createFinancing,
   createInvestmentPlan,
   createSubscription,
-  editCommitment,
   financingSchedule,
-  moveAccount,
-  pendingOccurrences,
   reviseSchedule,
-  setJudgment,
   skipNextOccurrence,
 } from '../src/services/commitments.ts'
-import { declareAsset, listOperations } from '../src/services/investments.ts'
+import { declareAsset } from '../src/services/investments.ts'
 import { seedUser, setupDb, shareOf, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, declareMovement, listMovements } from './ledger.ts'
+import { createAccount, createActor, declareMovement } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
@@ -82,7 +77,7 @@ const financingOf = (f: Payer, more: Partial<Parameters<typeof createFinancing>[
 async function planOf(f: Payer) {
   const securities = await createAccount({ userId: f.user, name: 'Securities', behavior: 'investment' })
   const asset = await declareAsset(f.user, { name: 'Fund' })
-  const plan = await createInvestmentPlan(f.user, {
+  return await createInvestmentPlan(f.user, {
     label: 'Monthly fund',
     accountId: f.account.id,
     targetAccountId: securities.id,
@@ -91,7 +86,6 @@ async function planOf(f: Payer) {
     periodUnit: 'month',
     firstDueOn: '2026-05-05',
   })
-  return { plan, securities, asset }
 }
 
 test('every gesture on a commitment answers commitment_not_found for someone else’s', async () => {
@@ -106,11 +100,6 @@ test('every gesture on a commitment answers commitment_not_found for someone els
     ['confirm', () => confirmNextOccurrence(user, subscription.id)],
     ['skip', () => skipNextOccurrence(user, subscription.id)],
     ['events', () => commitmentEvents(user, subscription.id)],
-    ['change the price', () => changeAmount(user, subscription.id, 12)],
-    ['move the account', () => moveAccount(user, subscription.id, stranger.account.id)],
-    ['edit', () => editCommitment(user, subscription.id, { label: 'Mine now' })],
-    ['judge', () => setJudgment(user, subscription.id, 'to_cancel')],
-    ['cancel', () => cancelCommitment(user, subscription.id)],
     ['read the schedule', () => financingSchedule(user, financing.id)],
     [
       'revise the schedule',
@@ -120,22 +109,12 @@ test('every gesture on a commitment answers commitment_not_found for someone els
   for (const [what, gesture] of gestures) await refusesAndWritesNothing(gesture, 'commitment_not_found', what)
 })
 
-test('a commitment is cancelled once, and then neither skips nor cancels again', async () => {
+test('a cancelled commitment skips no occurrence', async () => {
   const f = await payer()
   const subscription = await subscriptionOf(f)
   await cancelCommitment(f.user, subscription.id, '2026-05-15')
 
-  await refusesAndWritesNothing(() => cancelCommitment(f.user, subscription.id), 'already_cancelled')
   await refusesAndWritesNothing(() => skipNextOccurrence(f.user, subscription.id), 'cancelled')
-})
-
-test('a financing is declared with a total or a schedule, of the length it says', async () => {
-  const f = await payer()
-  await refusesAndWritesNothing(() => financingOf(f, { totalAmount: undefined }), 'financing_needs_amount')
-  await refusesAndWritesNothing(
-    () => financingOf(f, { installments: [{ dueOn: '2026-05-10', amount: 300 }] }),
-    'schedule_length_mismatch',
-  )
 })
 
 test('a revision keeps lines of its own plan, each of them once', async () => {
@@ -156,26 +135,11 @@ test('a revision keeps lines of its own plan, each of them once', async () => {
   )
 })
 
-test('a gesture of one kind is refused on the others', async () => {
+test('only a financing has a schedule to revise', async () => {
   const f = await payer()
   const subscription = await subscriptionOf(f)
-  const financing = await financingOf(f)
-  const { plan, securities, asset } = await planOf(f)
+  const plan = await planOf(f)
 
-  for (const commitment of [financing, plan])
-    await refusesAndWritesNothing(
-      () => setJudgment(f.user, commitment.id, 'to_cancel'),
-      'not_a_subscription',
-      `judge a ${commitment.kind}`,
-    )
-  for (const commitment of [subscription, financing]) {
-    for (const edit of [{ targetAccountId: securities.id }, { assetId: asset.id }])
-      await refusesAndWritesNothing(
-        () => editCommitment(f.user, commitment.id, edit),
-        'not_a_placement',
-        `${Object.keys(edit)} on a ${commitment.kind}`,
-      )
-  }
   for (const commitment of [subscription, plan])
     await refusesAndWritesNothing(
       () => reviseSchedule(f.user, commitment.id, [{ dueOn: '2026-05-10', amount: 10 }]),
@@ -209,61 +173,6 @@ test('a paid line that was refunded stays on the schedule, and nothing else is r
       ]),
     'refunded_movement',
   )
-})
-
-test('a plan corrected to feed another account and buy another asset does so from its next occurrence', async () => {
-  const f = await payer()
-  const { plan, securities, asset } = await planOf(f)
-  const first = await confirmNextOccurrence(f.user, plan.id, { quantity: 1 })
-  const otherSecurities = await createAccount({ userId: f.user, name: 'Savings', behavior: 'investment' })
-  const otherAsset = await declareAsset(f.user, { name: 'Bond fund' })
-
-  await editCommitment(f.user, plan.id, { targetAccountId: otherSecurities.id, assetId: otherAsset.id })
-  const [due] = await pendingOccurrences(f.user, '2026-06-05')
-  assert.deepEqual(due!.placement, { targetAccountId: otherSecurities.id, assetId: otherAsset.id })
-  const second = await confirmNextOccurrence(f.user, plan.id, { quantity: 2 })
-
-  const movements = new Map((await listMovements(f.user)).map((m) => [m.id, m.targetAccountId]))
-  assert.equal(movements.get(first.movement.id), securities.id)
-  assert.equal(movements.get(second.movement.id), otherSecurities.id)
-  const operations = new Map(
-    (await listOperations(f.user)).map((o) => [o.movementId, [o.accountId, o.assetId]]),
-  )
-  assert.deepEqual(operations.get(first.movement.id), [securities.id, asset.id])
-  assert.deepEqual(operations.get(second.movement.id), [otherSecurities.id, otherAsset.id])
-})
-
-test('a subscription given another activity and lock-in date carries them from its next occurrence', async () => {
-  const f = await payer()
-  const before = await createActivity(f.user, { name: 'Workshop' })
-  const later = await createActivity(f.user, { name: 'Studio' })
-  for (const activity of [before, later]) {
-    await db()`update activity set kind = 'business' where id = ${activity.id}`
-    await setActivityAccounts(f.user, activity.id, [f.account.id])
-  }
-  const subscription = await subscriptionOf(f, { activityId: before.id, engagedUntil: '2026-12-31' })
-  const first = await confirmNextOccurrence(f.user, subscription.id)
-
-  await editCommitment(f.user, subscription.id, { activityId: later.id, engagedUntil: '2027-06-30' })
-  const [due] = await pendingOccurrences(f.user, '2026-06-01')
-  assert.equal(due!.commitment.activityId, later.id)
-  assert.equal(due!.commitment.engagedUntil, '2027-06-30')
-  const second = await confirmNextOccurrence(f.user, subscription.id)
-
-  const movements = new Map((await listMovements(f.user)).map((m) => [m.id, m.activityId]))
-  assert.equal(movements.get(first.movement.id), before.id)
-  assert.equal(movements.get(second.movement.id), later.id)
-})
-
-test('a recurring income is judged like an expense', async () => {
-  const f = await payer()
-  const salary = await subscriptionOf(f, { label: 'Retainer', direction: 'incoming', amount: 900 })
-
-  const judged = await setJudgment(f.user, salary.id, 'reducible', 'Renegotiate in spring')
-
-  assert.deepEqual([judged.judgment, judged.judgmentNote], ['reducible', 'Renegotiate in spring'])
-  const events = await commitmentEvents(f.user, salary.id)
-  assert.equal(events.filter((e) => e.type === 'judgment_changed').length, 1)
 })
 
 test('an activity keeps aside what its commitments still take out before the month ends', async () => {

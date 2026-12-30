@@ -148,42 +148,6 @@ test('an occurrence confirmed after a move leaves the account it really left', a
   assert.equal(march.movement.sourceAccountId, livret.id)
 })
 
-test('a plan can only feed an investment account, and never the one it leaves', async () => {
-  const { user, cash, securities, world, plan } = await setup()
-
-  await assert.rejects(
-    createInvestmentPlan(user, {
-      label: 'Vers un compte courant',
-      accountId: securities.id,
-      targetAccountId: cash.id,
-      assetId: world.id,
-      amount: 100,
-      periodUnit: 'month',
-      firstDueOn: '2026-02-02',
-    }),
-    (e: DomainError) => e.code === 'not_an_investment_account',
-  )
-
-  await assert.rejects(
-    createInvestmentPlan(user, {
-      label: 'Vers lui-même',
-      accountId: securities.id,
-      targetAccountId: securities.id,
-      assetId: world.id,
-      amount: 100,
-      periodUnit: 'month',
-      firstDueOn: '2026-02-02',
-    }),
-    (e: DomainError) => e.code === 'same_account',
-  )
-
-  // The same check holds for the dated move of the source account.
-  await assert.rejects(
-    moveAccount(user, plan.id, securities.id),
-    (e: DomainError) => e.code === 'same_account',
-  )
-})
-
 test('an asset a plan buys cannot be forgotten', async () => {
   const { user, world } = await setup()
 

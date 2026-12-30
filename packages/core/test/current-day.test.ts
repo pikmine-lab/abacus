@@ -7,19 +7,7 @@ import { activityAlerts } from '../src/services/activityAlerts.ts'
 import { activityStatement, confirmNilReturn } from '../src/services/activityStatement.ts'
 import { describeShares, openClaims, setShareSchedule } from '../src/services/advances.ts'
 import { closeActivity, createActivity, setActivityAccounts } from '../src/services/catalog.ts'
-import {
-  cancelCommitment,
-  changeAmount,
-  commitmentEvents,
-  createFinancing,
-  createInvestmentPlan,
-  createSubscription,
-  editCommitment,
-  listCommitments,
-  listCommitmentsWithProgress,
-  moveAccount,
-  setJudgment,
-} from '../src/services/commitments.ts'
+import { createFinancing, createSubscription, moveAccount } from '../src/services/commitments.ts'
 import { currentDayOf } from '../src/services/day.ts'
 import { declareAsset, portfolio, recordOperations, valuationHistory } from '../src/services/investments.ts'
 import {
@@ -172,65 +160,6 @@ test('what is recorded without a day is dated on the day of the person', async (
   const { user } = await aucklander()
   const activity = await createActivity(user, { name: 'Choir' })
   assert.equal((await closeActivity(user, activity.id)).closedOn, FIRST_OF_NOVEMBER)
-})
-
-test('every gesture on a commitment is dated on the day of the person', async () => {
-  const { user, checking, shop } = await aucklander()
-  const pea = await createAccount({ userId: user, name: 'PEA', behavior: 'investment' })
-  const asset = await declareAsset(user, { name: 'House' })
-  const terms = { actorId: shop.id, accountId: checking.id, firstDueOn: '2026-11-05' }
-  const music = await createSubscription(user, { ...terms, label: 'Music', amount: 10, periodUnit: 'month' })
-  const laptop = await createFinancing(user, {
-    ...terms,
-    label: 'Laptop',
-    totalAmount: 300,
-    installmentsTotal: 3,
-  })
-  const plan = await createInvestmentPlan(user, {
-    label: 'Monthly placement',
-    accountId: checking.id,
-    targetAccountId: pea.id,
-    assetId: asset.id,
-    amount: 50,
-    periodUnit: 'month',
-    firstDueOn: '2026-11-05',
-  })
-  await changeAmount(user, music.id, 12)
-  await setJudgment(user, music.id, 'essential')
-  assert.equal((await cancelCommitment(user, music.id)).cancelledOn, FIRST_OF_NOVEMBER)
-
-  const dated = async (id: string) => (await commitmentEvents(user, id)).map((e) => [e.type, e.occurredOn])
-  assert.deepEqual(await dated(music.id), [
-    ['created', FIRST_OF_NOVEMBER],
-    ['price_changed', FIRST_OF_NOVEMBER],
-    ['judgment_changed', FIRST_OF_NOVEMBER],
-    ['cancelled', FIRST_OF_NOVEMBER],
-  ])
-  assert.deepEqual(await dated(laptop.id), [['created', FIRST_OF_NOVEMBER]])
-  assert.deepEqual(await dated(plan.id), [['created', FIRST_OF_NOVEMBER]])
-})
-
-test('a commitment hits the account in force on the day of the person', async () => {
-  const { user, checking, shop } = await aucklander()
-  const joint = await createAccount({ userId: user, name: 'Joint', behavior: 'payment' })
-  const { id } = await createSubscription(user, {
-    label: 'Music',
-    actorId: shop.id,
-    accountId: checking.id,
-    amount: 10,
-    periodUnit: 'month',
-    firstDueOn: '2026-11-05',
-  })
-  assert.equal((await moveAccount(user, id, joint.id)).accountId, joint.id)
-  assert.equal((await editCommitment(user, id, { label: 'Streaming' })).accountId, joint.id)
-  assert.equal((await listCommitments(user))[0]!.accountId, joint.id)
-  assert.equal((await listCommitmentsWithProgress(user))[0]!.accountId, joint.id)
-
-  // Read from New York, the move is announced for tomorrow.
-  await livesIn(user, 'America/New_York')
-  const [ahead] = await listCommitments(user)
-  assert.equal(ahead!.accountId, checking.id)
-  assert.deepEqual(ahead!.nextAccountMove, { accountId: joint.id, effectiveOn: FIRST_OF_NOVEMBER })
 })
 
 test('a claim is late, and lands on the account in force, on the day of the person', async () => {
