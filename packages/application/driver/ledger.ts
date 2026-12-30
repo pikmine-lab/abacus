@@ -2,13 +2,7 @@ import { resolveSort } from '@abacus/core/domain/sort'
 import { listActivities } from '@abacus/core/services/catalog'
 import { listCommitments } from '@abacus/core/services/commitments'
 import { listInvoices } from '@abacus/core/services/invoices'
-import {
-  DEFAULT_MOVEMENT_SORT,
-  listMovements,
-  MOVEMENT_SORTS,
-  readMovement,
-  correctMovement as unlinkRefund,
-} from '@abacus/core/services/movements'
+import { correctMovement as unlinkRefund } from '@abacus/core/services/movements'
 import { spendingBreakdown } from '@abacus/core/services/reports'
 import { eur, type Steps } from '@abacus/use-case-language'
 import {
@@ -19,8 +13,10 @@ import {
   declareMovement,
   deleteMovement,
   listActors,
+  movements as movementsOf,
   preferences,
 } from '../src/index.ts'
+import { DEFAULT_MOVEMENT_SORT, MOVEMENT_SORTS } from '../src/vocabulary.ts'
 import type { PreparationContext } from './context.ts'
 
 type MovementRef = Parameters<Steps['deleteMovement']>[0]
@@ -35,8 +31,8 @@ export function monthBounds(month: string): { from: string; to: string } {
 /** The movement a case points at: the one of that day whose counterparty bears that name. */
 export async function movementOf(userId: string, { counterparty, on }: MovementRef) {
   const context = await contextFor(userId)
-  const [movements, { actors }, accounts] = await Promise.all([
-    listMovements(userId, { from: on, to: on }),
+  const [{ movements }, { actors }, accounts] = await Promise.all([
+    movementsOf(context, { from: on, to: on }),
     listActors(context, {}),
     accountsOf(context, {}),
   ])
@@ -162,7 +158,7 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
         listActivities(user.id),
         preferences(context, {}),
       ])
-      const movements = await listMovements(user.id, {
+      const { movements } = await movementsOf(context, {
         reading,
         ...stated,
         ...(account ? { accountId: idOf(accounts, account) } : {}),
@@ -178,12 +174,13 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
           name.get(
             (m.kind === 'transfer' ? m.targetAccountId : (m.sourceActorId ?? m.targetActorId)) ?? '',
           ) ?? '?',
-        amount: eur(m.amount),
+        amount: m.amount,
       }))
     },
     async readMovementLinks(movement) {
       const m = await movementOf(user.id, movement)
-      const expense = m.refundsMovementId ? await readMovement(user.id, m.refundsMovementId) : null
+      const ids = m.refundsMovementId ? [m.refundsMovementId] : []
+      const [expense] = (await movementsOf(await contextFor(user.id), { ids })).movements
       const commitmentId =
         m.commitmentId ?? m.reservesCommitmentId ?? m.refundsCommitmentId ?? expense?.commitmentId ?? null
       const [activities, commitments, invoices] = await Promise.all([

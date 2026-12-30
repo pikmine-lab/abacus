@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
 import { openClaims } from '@abacus/core/services/advances'
 import { confirmNextOccurrence, createFinancing, financingSchedule } from '@abacus/core/services/commitments'
-import { listMovements } from '@abacus/core/services/movements'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
@@ -12,6 +11,7 @@ import {
   createActor,
   declareMovement,
   deleteMovement,
+  movements,
   Refusal,
   type RefusalCode,
 } from '../index.ts'
@@ -75,7 +75,7 @@ test('a movement can be deleted unless a refund points at it', async () => {
   // Removing the refund first frees the advance.
   await deleteMovement(person, { id: refund.id })
   await deleteMovement(person, { id: movement.id })
-  assert.equal((await listMovements(userId)).length, 0)
+  assert.equal((await movements(person, {})).movements.length, 0)
 })
 
 test('what the deleted movement was owed goes with it', async () => {
@@ -112,6 +112,6 @@ test('what is not a movement of the person is not found, and stays', async () =>
     refusal('movement_not_found'),
   )
   await assert.rejects(deleteMovement(person, { id: 'not an id' }), refusal('invalid_input'))
-  assert.equal((await listMovements(userId)).length, 1)
+  assert.equal((await movements(person, {})).movements.length, 1)
   assert.equal((await openClaims(userId)).length, 1)
 })

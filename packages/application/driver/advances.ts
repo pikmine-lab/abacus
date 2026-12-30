@@ -1,5 +1,5 @@
 import { closeShare, openClaims, removeShare, setShareSchedule } from '@abacus/core/services/advances'
-import { readMovement, refundShare } from '@abacus/core/services/movements'
+import { refundShare } from '@abacus/core/services/movements'
 import { eur, type Steps } from '@abacus/use-case-language'
 import { contextFor, listActors } from '../src/index.ts'
 import type { PreparationContext } from './context.ts'
@@ -10,9 +10,9 @@ type ShareRef = Parameters<Steps['removeShare']>[0]
 export function advancesSteps({ user }: PreparationContext): Partial<Steps> {
   /** The share that person owes on that expense. */
   async function shareId({ expense, debtor }: ShareRef): Promise<string> {
-    const movement = await readMovement(user.id, (await movementOf(user.id, expense)).id)
+    const { shares } = await movementOf(user.id, expense)
     const actor = (await listActors(await contextFor(user.id), {})).actors.find((a) => a.name === debtor)
-    const share = movement?.shares?.find((s) => s.debtorActorId === actor?.id)
+    const share = shares.find((s) => s.debtorActorId === actor?.id)
     if (!share) throw new Error(`${debtor} owes nothing on "${expense.counterparty}" of ${expense.on}`)
     return share.id
   }

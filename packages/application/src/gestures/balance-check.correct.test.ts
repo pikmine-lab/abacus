@@ -3,7 +3,7 @@ import { after, beforeEach, test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createActivity } from '@abacus/core/services/catalog'
 import { declareInvoice } from '@abacus/core/services/invoices'
-import { readMovement, refundShare } from '@abacus/core/services/movements'
+import { refundShare } from '@abacus/core/services/movements'
 import * as ledger from '@abacus/ledger'
 import { type CalendarDate, closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
@@ -16,6 +16,7 @@ import {
   createAccount,
   createActor,
   deleteBalanceCheck,
+  movements,
   Refusal,
   type RefusalCode,
   recordBalanceCheck,
@@ -134,21 +135,21 @@ test('an adjustment keeps what is tied to it when its check is corrected', async
     [corrected.adjustment, corrected.check.gap, corrected.check.openGap, corrected.check.adjustmentId],
     ['realigned', eur('-120.00'), eur('0.00'), adjustmentId],
   )
-  const adjustment = await readMovement('first', adjustmentId)
-  assert.equal(adjustment?.amount, '120.00')
+  const [adjustment] = (await movements(me, { ids: [adjustmentId] })).movements
+  assert.deepEqual(adjustment?.amount, eur('120.00'))
   assert.equal(adjustment.activityId, consulting.activityId)
-  assert.equal(adjustment.vatAmount, '10.00')
-  assert.equal(adjustment.shares?.[0]?.amount, '40.00')
+  assert.deepEqual(adjustment.vat, eur('10.00'))
+  assert.deepEqual(adjustment.shares[0]?.amount, eur('40.00'))
 })
 
 test('an adjustment whose gap changed sign keeps its activity and its VAT', async () => {
   const consulting = await business()
   const { check, adjustmentId } = await settled('-60', vat(consulting))
   await correctBalanceCheck(me, { id: check.id, declaredBalance: '80' })
-  const adjustment = await readMovement('first', adjustmentId)
+  const [adjustment] = (await movements(me, { ids: [adjustmentId] })).movements
   assert.deepEqual(
-    [adjustment?.kind, adjustment?.amount, adjustment?.activityId, adjustment?.vatAmount],
-    ['income', '80.00', consulting.activityId, '10.00'],
+    [adjustment?.kind, adjustment?.amount, adjustment?.activityId, adjustment?.vat],
+    ['income', eur('80.00'), consulting.activityId, eur('10.00')],
   )
 })
 

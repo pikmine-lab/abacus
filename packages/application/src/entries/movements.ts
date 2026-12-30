@@ -7,6 +7,7 @@ import { correctMovement } from '../gestures/movement.correct.ts'
 import { declareMovement } from '../gestures/movement.declare.ts'
 import { deleteMovement } from '../gestures/movement.delete.ts'
 import { balanceChecks } from '../queries/balance-checks.ts'
+import { movements } from '../queries/movements.ts'
 
 export {
   balanceChecks,
@@ -15,6 +16,7 @@ export {
   declareMovement,
   deleteBalanceCheck,
   deleteMovement,
+  movements,
   recordBalanceCheck,
   settleCheckGap,
 }
@@ -33,4 +35,5 @@ export const movementEntries: readonly Entry[] = [
   deleteBalanceCheck,
   settleCheckGap,
   balanceChecks,
+  movements,
 ]

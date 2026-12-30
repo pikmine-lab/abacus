@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
 import { createActivity } from '@abacus/core/services/catalog'
-import { listMovements } from '@abacus/core/services/movements'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
@@ -12,6 +11,7 @@ import {
   declareMovement,
   editActor,
   listActors,
+  movements,
   Refusal,
   type RefusalCode,
 } from '../index.ts'
@@ -65,7 +65,7 @@ test('an actor corrects its name and its activity, and the history stays put', a
   // was already written under it.
   assert.equal((await listActors(person, { name: 'ACME Corp' })).actors[0]?.id, actor.id)
   assert.deepEqual((await listActors(person, { name: 'ACME Crop' })).actors, [])
-  assert.equal((await listMovements(userId))[0]?.activityId, null)
+  assert.equal((await movements(person, {})).movements[0]?.activityId, null)
 
   // Once nothing changes any more, nothing new is left behind.
   assert.equal((await editActor(person, { id: actor.id, note: 'client' })).leftBehind, 0)

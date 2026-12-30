@@ -2,8 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { authIssuer, PREREGISTERED_CLIENT_IDS } from '@abacus/auth/oauth'
 import { DomainError } from '@abacus/core/domain/errors'
 import { createSubscription, editCommitment, listCommitments } from '@abacus/core/services/commitments'
-import { listMovements, readMovement } from '@abacus/core/services/movements'
-import { directsToSignIn, eur, type Steps } from '@abacus/use-case-language'
+import { directsToSignIn, type Steps } from '@abacus/use-case-language'
 import {
   accounts as accountsOf,
   contextFor,
@@ -12,6 +11,7 @@ import {
   createActor,
   declareMovement,
   listActors,
+  movements,
   Refusal,
 } from '../src/index.ts'
 import type { PreparationContext } from './context.ts'
@@ -66,16 +66,16 @@ export function identitySteps({ user, mcpUrl, webUrl }: PreparationContext): Par
     async readSomeoneElses({ movementId, commitmentId }) {
       const other = owners.get(movementId)
       if (!other) throw new Error(`no other person declared the movement ${movementId}`)
-      const movement = await readMovement(other, movementId)
+      const [movement] = (await movements(await contextFor(other), { ids: [movementId] })).movements
       const commitment = (await listCommitments(other, false)).find((c) => c.id === commitmentId)
       if (!movement || !commitment) throw new Error('the other person lost what they declared')
-      return { amount: eur(movement.amount), commitment: commitment.label }
+      return { amount: movement.amount, commitment: commitment.label }
     },
     async readMovementCounterparties() {
       const context = await contextFor(user.id)
       const names = new Map((await listActors(context, {})).actors.map((a) => [a.id, a.name]))
       const accounts = new Map((await accountsOf(context, {})).map((a) => [a.id, a.name]))
-      return (await listMovements(user.id)).map((m) =>
+      return (await movements(context, {})).movements.map((m) =>
         m.kind === 'transfer'
           ? (accounts.get(m.targetAccountId as string) as string)
           : (names.get((m.sourceActorId ?? m.targetActorId) as string) as string),
