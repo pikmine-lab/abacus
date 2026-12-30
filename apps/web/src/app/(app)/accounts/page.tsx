@@ -8,7 +8,6 @@ import {
   sortAccounts,
 } from '@abacus/application/vocabulary'
 import { listActors } from '@abacus/core/services/actors'
-import { type BalanceCheckEntry, listChecks } from '@abacus/core/services/balanceChecks'
 import { holdingsValue } from '@abacus/core/services/investments'
 import { ArrowUpRightIcon, ChevronRightIcon, CreditCardIcon } from 'lucide-react'
 import Link from 'next/link'
@@ -17,7 +16,6 @@ import { getTranslations } from 'next-intl/server'
 import { AccountFold } from '@/components/account-fold'
 import { AccountRowActions, PendingCheck } from '@/components/account-row-actions'
 import { AmountInput } from '@/components/amount-input'
-import type { CheckEntry } from '@/components/balance-check-history'
 import { BankCard } from '@/components/bank-card'
 import { CardActions } from '@/components/card-forms'
 import { CheckRail, CheckRailAxis } from '@/components/check-rail'
@@ -27,6 +25,7 @@ import { ActionForm, DateField, Field, FormSelect, SubmitButton, TextField } fro
 import { EmptyLine, PageBody, PageHeader } from '@/components/page-shell'
 import { SortMenu } from '@/components/sort'
 import { createAccountAction } from '@/lib/actions/accounts'
+import { checkPage } from '@/lib/balance-checks'
 import { useFormat } from '@/lib/format'
 import { getFormat } from '@/lib/format-server'
 import { requestContext } from '@/lib/request-context'
@@ -60,19 +59,6 @@ const MENU_CELL = 'col-start-3 row-start-1 @xl:col-start-4'
  * are, the order behind it is one.
  */
 const SORT_FIELDS: AccountSortField[] = ['name', 'balance', 'checked']
-
-/** What the correction panel needs of a check, and nothing more. */
-function checkEntries(entries: BalanceCheckEntry[]): CheckEntry[] {
-  return entries.map((entry) => ({
-    id: entry.check.id,
-    checkedOn: entry.check.checkedOn,
-    declared: Number(entry.check.declaredBalance),
-    computed: Number(entry.check.computedBalance),
-    gap: entry.gap,
-    settled: entry.adjustmentId !== null,
-    note: entry.check.note,
-  }))
-}
 
 export default async function AccountsPage({
   searchParams,
@@ -122,9 +108,9 @@ export default async function AccountsPage({
     actors: actors.map((a) => ({ id: a.id, name: a.name })),
     categories: categories.map((c) => ({ id: c.id, name: c.name })),
   }
-  // The whole pointing history per account: the row shows the latest, and its
-  // panel repairs any of them.
-  const histories = await Promise.all(accounts.map((a) => listChecks(userId, a.id, 100)))
+  // The pointing history of each account: the row draws the latest checks, and
+  // its panel repairs any of them, the older ones read when it asks for them.
+  const histories = await Promise.all(accounts.map((a) => checkPage(context, a.id)))
   const state = sortAccounts(
     accounts.map((account, i) => ({
       account: { ...account, balance: account.balance.amount },
@@ -207,7 +193,7 @@ export default async function AccountsPage({
       openedOn={account.openedOn}
       computedBalance={Number(account.balance)}
       closed={isClosed}
-      checks={checkEntries(checks)}
+      checks={checks}
       settleOptions={settleOptions}
       newCard={
         account.behavior === 'payment' && !isClosed ? { accounts: cardAccounts, today: now } : undefined
@@ -248,7 +234,7 @@ export default async function AccountsPage({
                       accountId={account.id}
                       name={account.name}
                       computedBalance={Number(account.balance)}
-                      checks={checkEntries(checks)}
+                      checks={checks}
                       settleOptions={settleOptions}
                       gap={openGap !== 0}
                       today={now}
@@ -311,7 +297,7 @@ export default async function AccountsPage({
                             <div data-keeps-fold className={RAIL_CELL}>
                               <CheckRail
                                 name={account.name}
-                                checks={checkEntries(checks)}
+                                checks={checks.checks}
                                 today={now}
                                 staleDays={STALE_AFTER_DAYS}
                               />

@@ -103,7 +103,10 @@
     "deleteTitle": "Supprimer le pointage du {date} ?",
     "deleteSettled": "L’ajustement qui soldait son écart est supprimé avec lui : il n’existait que pour ce pointage.",
     "deleteUnsettled": "Les mouvements du compte ne sont pas touchés : un pointage ne fait que les confronter à la réalité.",
-    "note": "« {note} »"
+    "note": "« {note} »",
+    "more": "Afficher plus",
+    "loadingMore": "Chargement…",
+    "moreFailed": "Les pointages plus anciens ne se sont pas chargés. Réessaie."
   },
   "settle": {
     "title": "Solder l’écart",

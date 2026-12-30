@@ -37,7 +37,7 @@ export function accountsSteps({ call, batch }: McpContext): Partial<Steps> {
     return found
   }
   async function checks(name: string): Promise<ListedCheck[]> {
-    return await call<ListedCheck[]>('manage_balance_checks', { action: 'list', account: name })
+    return await call<ListedCheck[]>('manage_balance_checks', { action: 'list', account: name, limit: 200 })
   }
   async function checkId(name: string, on: string): Promise<string> {
     const found = (await checks(name)).find((c) => c.on === on)

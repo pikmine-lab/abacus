@@ -12,7 +12,7 @@ import {
 import { useTranslations } from 'next-intl'
 import { useActionState, useEffect, useState } from 'react'
 import { AmountInput } from '@/components/amount-input'
-import { BalanceCheckHistory, type CheckEntry, type SettleOptions } from '@/components/balance-check-history'
+import { BalanceCheckHistory, type CheckPage, type SettleOptions } from '@/components/balance-check-history'
 import { NewCardForm } from '@/components/card-forms'
 import {
   ActionForm,
@@ -74,7 +74,7 @@ export function AccountRowActions({
   computedBalance: number
   closed?: boolean
   /** What was already pointed on this account, repairable from the panel. */
-  checks: CheckEntry[]
+  checks: CheckPage
   /** References a gap can be settled against, from that same panel. */
   settleOptions: SettleOptions
   /**
@@ -188,6 +188,7 @@ export function AccountRowActions({
       </Dialog>
 
       <CheckHistorySheet
+        accountId={accountId}
         name={name}
         checks={checks}
         settleOptions={settleOptions}
@@ -311,6 +312,7 @@ function CheckDialog({
 
 /** A history has as many rows as the account was pointed: it needs the panel's height. */
 function CheckHistorySheet({
+  accountId,
   name,
   checks,
   settleOptions,
@@ -318,8 +320,9 @@ function CheckHistorySheet({
   open,
   onOpenChange,
 }: {
+  accountId: string
   name: string
-  checks: CheckEntry[]
+  checks: CheckPage
   settleOptions: SettleOptions
   today: string
   open: boolean
@@ -334,7 +337,7 @@ function CheckHistorySheet({
           <SheetDescription className="text-[12px]">{t('description')}</SheetDescription>
         </SheetHeader>
         <div className="p-4">
-          <BalanceCheckHistory checks={checks} options={settleOptions} today={today} />
+          <BalanceCheckHistory accountId={accountId} checks={checks} options={settleOptions} today={today} />
         </div>
       </SheetContent>
     </Sheet>
@@ -362,7 +365,7 @@ export function PendingCheck({
   name: string
   computedBalance: number
   today: string
-  checks: CheckEntry[]
+  checks: CheckPage
   settleOptions: SettleOptions
   /** What is wrong with it, in a few words: the gap, or the age of the last check. */
   detail: string
@@ -387,6 +390,7 @@ export function PendingCheck({
       </Button>
       {gap ? (
         <CheckHistorySheet
+          accountId={accountId}
           name={name}
           checks={checks}
           settleOptions={settleOptions}

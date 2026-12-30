@@ -39,34 +39,111 @@ export interface CheckEntry {
   note: string | null
 }
 
+/** Checks of one account, most recent first, and where the older ones start; null when there are none. */
+export interface CheckPage {
+  checks: CheckEntry[]
+  next: string | null
+}
+
 /** What the settling form offers to attribute and file the adjustment. */
 export interface SettleOptions {
   actors: { id: string; name: string }[]
   categories: { id: string; name: string }[]
 }
 
+/** Reads that many pages of the history of an account, the first starting at `after`. */
+async function readPages(accountId: string, after: string, pages: number, signal: AbortSignal) {
+  const read: CheckPage = { checks: [], next: after }
+  for (let page = 0; page < pages && read.next; page++) {
+    const query = new URLSearchParams({ account: accountId, after: read.next })
+    const response = await fetch(`/api/balance-checks?${query}`, { signal })
+    if (!response.ok) throw new Error(`balance checks: ${response.status}`)
+    const { checks, next }: CheckPage = await response.json()
+    read.checks.push(...checks)
+    read.next = next
+  }
+  return read
+}
+
+/**
+ * The checks older than those the page came with, read when they are asked
+ * for. A gesture on any check gives the page a new first part: what was read
+ * after it is then read again, so that a corrected check never shows its
+ * former figures.
+ */
+function useOlderChecks(accountId: string, recent: CheckPage) {
+  const [asked, setAsked] = useState({ pages: 0 })
+  const [older, setOlder] = useState<CheckPage & { pages: number }>({ checks: [], next: null, pages: 0 })
+  const [status, setStatus] = useState<'idle' | 'reading' | 'failed'>('idle')
+
+  useEffect(() => {
+    const { pages } = asked
+    if (pages === 0 || !recent.next) return
+    const controller = new AbortController()
+    setStatus('reading')
+    readPages(accountId, recent.next, pages, controller.signal)
+      .then((read) => {
+        if (controller.signal.aborted) return
+        setOlder({ ...read, pages })
+        setStatus('idle')
+      })
+      // Aborted, the newer reading owns the state.
+      .catch(() => controller.signal.aborted || setStatus('failed'))
+    return () => controller.abort()
+  }, [accountId, recent, asked])
+
+  const read = recent.next !== null && older.pages > 0
+  // Until they are read again, the older ones may hold a check that moved up.
+  const shown = new Set(recent.checks.map(({ id }) => id))
+  return {
+    checks: read ? [...recent.checks, ...older.checks.filter(({ id }) => !shown.has(id))] : recent.checks,
+    more: (read ? older.next : recent.next) !== null,
+    status,
+    /** One page further than what is read, which tries again after a failure. */
+    readMore: () => setAsked({ pages: older.pages + 1 }),
+  }
+}
+
 /**
  * What was pointed on an account, and how to repair it. A check is a claim
  * about reality ("the balance was this, that day"), so it is mistypable like
- * any other declaration: the amount, and the day it was read.
+ * any other declaration: the amount, and the day it was read. The history
+ * opens on the most recent ones, and says when there are older ones to show.
  */
 export function BalanceCheckHistory({
-  checks,
+  accountId,
+  checks: recent,
   options,
   today,
 }: {
-  checks: CheckEntry[]
+  accountId: string
+  checks: CheckPage
   options: SettleOptions
   today: string
 }) {
   const t = useTranslations('accounts.history')
+  const { checks, more, status, readMore } = useOlderChecks(accountId, recent)
   if (checks.length === 0) return <p className="text-[13px] text-faint">{t('never')}</p>
 
   return (
-    <div className="flex flex-col divide-y divide-border/70 border-y border-border">
-      {checks.map((check) => (
-        <CheckRow key={check.id} check={check} options={options} today={today} />
-      ))}
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col divide-y divide-border/70 border-y border-border">
+        {checks.map((check) => (
+          <CheckRow key={check.id} check={check} options={options} today={today} />
+        ))}
+      </div>
+      {status === 'failed' && <p className="text-[12.5px] text-destructive">{t('moreFailed')}</p>}
+      {more && (
+        <Button
+          variant="link"
+          className="h-auto self-start p-0 text-[12.5px] font-normal text-muted-foreground underline-offset-2 hover:text-primary"
+          // Not disabled while it reads: it would lose the focus of whoever pressed it.
+          aria-disabled={status === 'reading'}
+          onClick={() => status !== 'reading' && readMore()}
+        >
+          {status === 'reading' ? t('loadingMore') : t('more')}
+        </Button>
+      )}
     </div>
   )
 }

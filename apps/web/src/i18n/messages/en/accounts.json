@@ -103,7 +103,10 @@
     "deleteTitle": "Delete the balance check of {date}?",
     "deleteSettled": "The adjustment that settled its gap is deleted with it: it existed only for this balance check.",
     "deleteUnsettled": "The account’s movements are not touched: a balance check only sets them against reality.",
-    "note": "“{note}”"
+    "note": "“{note}”",
+    "more": "Show more",
+    "loadingMore": "Loading…",
+    "moreFailed": "The older balance checks did not load. Try again."
   },
   "settle": {
     "title": "Settle the gap",
