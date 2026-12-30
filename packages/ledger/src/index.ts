@@ -11,6 +11,15 @@
  *   `defaultWindow` and `firstDeclaredDay` give the days worth drawing.
  * - `accountOf`, `actorOf`, `categoryOf` and `cardOf` read one row by its id,
  *   and refuse with `<what>_not_found` what is missing or someone else's.
+ * - `findActor` says who answers to a name, or who comes close. `resolveActor`
+ *   gives the actor of a gesture and creates it when allowed to, refusing with
+ *   `actor_unknown` otherwise. `createActor`, `editActor`, `addAlias` and
+ *   `mergeActors` keep one actor per person or shop: a name already taken is
+ *   refused with `actor_exists`, an alias with `alias_taken`, an actor merged
+ *   into itself with `merge_self`. `listActors` reads them all.
+ * - `createCategory`, `editCategory` and `findOrCreateCategory` keep the
+ *   categories, and refuse a name already taken with `category_exists`.
+ *   `listCategories` reads them all.
  * - `recordCashEntry`, `correctCashEntry` and `deleteCashEntry` keep the money
  *   that moves inside an investment account (a purchase, a fee, a sale, a
  *   dividend): it changes the balance and is neither an expense nor an income.
@@ -30,6 +39,18 @@ export {
   reopenAccount,
 } from './accounts.ts'
 export {
+  type ActorEdit,
+  type ActorRef,
+  addAlias,
+  createActor,
+  editActor,
+  findActor,
+  listActors,
+  mergeActors,
+  type NewActor,
+  resolveActor,
+} from './actors.ts'
+export {
   balanceOf,
   balanceSeries,
   balancesOn,
@@ -48,6 +69,14 @@ export {
 } from './cards.ts'
 export { type CashEntryInput, correctCashEntry, deleteCashEntry, recordCashEntry } from './cash.ts'
 export {
+  type CategoryEdit,
+  createCategory,
+  editCategory,
+  findOrCreateCategory,
+  listCategories,
+  type NewCategory,
+} from './categories.ts'
+export {
   type Account,
   type Actor,
   accountOf,
@@ -64,15 +93,23 @@ export {
   ACCOUNT_SORTS,
   type AccountBehavior,
   type AccountSortField,
+  CATEGORY_SORTS,
+  type CategorySortField,
   type CheckedAccount,
   DAY_SHIFTS,
   type DayShift,
   DEBIT_MODES,
   DEFAULT_ACCOUNT_SORT,
+  DEFAULT_CATEGORY_SORT,
   type DebitMode,
   debitDateOf,
   isValidOn,
+  MAX_SEARCH_TERMS,
   MOVEMENT_KINDS,
   type MovementKind,
+  matchesSearch,
+  type SearchTerm,
+  searchTerms,
   sortAccounts,
+  sortCategories,
 } from './vocabulary.ts'

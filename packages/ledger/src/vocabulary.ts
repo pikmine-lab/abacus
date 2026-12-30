@@ -1,10 +1,18 @@
 import { type SortChoice, type SortFields, sortBy } from '@abacus/platform/sort'
 
 /**
- * The closed values of the ledger, and how its short lists are ordered. Nothing
- * here reaches the database, so a component running in the browser can import it.
+ * The closed values of the ledger, how its short lists are ordered and how a search
+ * is read. Nothing here reaches the database, so a component running in the
+ * browser can import it.
  */
 export { type CardSchedule, debitDateOf, isValidOn } from './calendar.ts'
+export {
+  CATEGORY_SORTS,
+  type CategorySortField,
+  DEFAULT_CATEGORY_SORT,
+  sortCategories,
+} from './category-order.ts'
+export { MAX_SEARCH_TERMS, matchesSearch, type SearchTerm, searchTerms } from './search.ts'
 
 /** What an account is for. Only an `investment` one carries operations. */
 export const ACCOUNT_BEHAVIORS = ['payment', 'savings', 'investment'] as const
