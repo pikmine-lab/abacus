@@ -10,17 +10,21 @@ import {
   createAccount,
   createFinancing,
   declareMovement,
+  deleteBalanceCheck,
   deleteMovement,
   financingSchedule,
   movements,
   Refusal,
+  recordBalanceCheck,
   reviseSchedule,
+  settleCheckGap,
 } from '../index.ts'
 
 /*
  * A movement that paid a line of a financing, and the schedule it belongs to,
  * changed at the same time from both sides: each waits for the other to end,
- * and neither is cancelled for the other to go on.
+ * and neither is cancelled for the other to go on. Each gesture is held at a
+ * point where taking its locks in another order would cancel one of the two.
  */
 
 assertTestDatabase(process.env.DATABASE_URL ?? 'postgresql://unset/')
@@ -150,4 +154,64 @@ test('a movement whose line a revision drops meanwhile is not found by its corre
     )
   assert.deepEqual((await movements(person, {})).movements, [])
   assert.equal((await lines()).length, 2)
+})
+
+test('a movement being deleted leaves its payment alone while the catch-up holds it', async () => {
+  const { id, movement } = await paidOnce()
+  let late: Promise<unknown> | undefined
+  // As the catch-up of the payments does: the movement first, then its payment.
+  await inTransaction(async (tx) => {
+    await tx`select from ledger.movement where id = ${movement} for key share`
+    late = deleteMovement(person, { id: movement })
+    late.catch(() => {})
+    await waiting()
+    await tx`
+      insert into commitments.payment (movement_id, commitment_id) values (${movement}, ${id})
+      on conflict (movement_id) do nothing
+    `
+  })
+  await late
+  assert.deepEqual((await movements(person, {})).movements, [])
+})
+
+test('a revision that drops several paid lines takes their movements by ascending id', async () => {
+  const { id, lines } = await paidOnce()
+  await confirmOccurrence(person, { id })
+  const paid = async () =>
+    (await financingSchedule(person, { id })).installments.flatMap(({ movementId }) => movementId ?? [])
+  const [low, high] = (await paid()).toSorted()
+  const [first, second, last] = await lines()
+  // The contract in the other order than the ids.
+  if ((await paid())[0] === low) await reviseSchedule(person, { id, installments: [second!, first!, last!] })
+  assert.deepEqual(await paid(), [high, low])
+
+  let late: Promise<unknown> | undefined
+  await inTransaction(async (tx) => {
+    await tx`select from ledger.movement where id = ${low!} for no key update`
+    late = reviseSchedule(person, { id, installments: [last!] })
+    late.catch(() => {})
+    await waiting()
+    await tx`select from ledger.movement where id = ${high!} for no key update nowait`
+  })
+  await late
+})
+
+test('a balance check being deleted waits for whoever holds it, without holding its adjustment', async () => {
+  const { checking } = await paidOnce()
+  const check = await recordBalanceCheck(person, {
+    accountId: checking,
+    checkedOn: '2026-02-10',
+    declaredBalance: '-90',
+  })
+  await settleCheckGap(person, { checkId: check.id, actor: { name: 'Unknown', create: true } })
+  let late: Promise<unknown> | undefined
+  // As its correction does: the check first, then the movement that settles it.
+  await inTransaction(async (tx) => {
+    await tx`select from ledger.balance_check where id = ${check.id} for update`
+    late = deleteBalanceCheck(person, { id: check.id })
+    late.catch(() => {})
+    await waiting()
+    await tx`select from ledger.movement where balance_check_id = ${check.id} for update nowait`
+  })
+  await late
 })

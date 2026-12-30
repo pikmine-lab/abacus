@@ -12,6 +12,7 @@ import {
   detachFromMovement,
   getMovement,
   hasRefunds,
+  holdMovement,
   type LinkFilters,
   type ListedLinks,
   linkedIds,
@@ -413,7 +414,8 @@ export async function relinkMovement(
 /**
  * Frees what is tied to a movement about to be deleted, so that nothing is left
  * to the foreign keys: its shares go with it, the investment operation it paid
- * for stands without it, and the commitment it paid no longer counts it.
+ * for stands without it, and the commitment it paid no longer counts it. The
+ * caller holds that commitment, and deletes several movements by ascending id.
  *
  * Refused while another movement refunds one of its shares: the refund would be
  * left pointing at nothing, and the person has to decide which of the two is
@@ -422,6 +424,10 @@ export async function relinkMovement(
 export async function releaseMovement(tx: Executor, userId: string, id: string): Promise<void> {
   const movement = await getMovement(tx, userId, id)
   if (!movement) throw new DomainError('movement_not_found', `No movement ${id} for this user`)
+  // The movement before its payment, as the catch-up of the payments takes them.
+  // Only one that paid a commitment: whoever deletes the adjustment of a balance
+  // check holds that check first, and may not hold it yet.
+  if (movement.commitmentId) await holdMovement(tx, id)
   if (await hasRefunds(tx, id))
     throw new DomainError('refunded_movement', 'A refund is linked to this movement: delete the refund first')
   await detachFromMovement(tx, id)

@@ -160,6 +160,11 @@ export async function hasRefunds(tx: Executor, movementId: string): Promise<bool
   return row.refunded
 }
 
+/** Holds a movement that is about to be deleted, until the transaction ends. */
+export async function holdMovement(tx: Executor, movementId: string): Promise<void> {
+  await tx`select from ledger.movement where id = ${movementId} for update`
+}
+
 /** Takes away what points at a movement: its shares go, the operation it paid for stands without it. */
 export async function detachFromMovement(tx: Executor, movementId: string): Promise<void> {
   await tx`delete from advance_share where movement_id = ${movementId}`

@@ -50,7 +50,8 @@ export const reviseSchedule = defineGestureAtRates({
     commitments.revisionRateNeeds(sql, userId, id, installments, today),
   async run({ sql, context: { userId, today }, rates }, { id, installments }) {
     const revision = await commitments.planRevision(sql, userId, id, installments, today)
-    for (const movementId of revision.removed) {
+    // By ascending id, as whoever holds several movements takes them.
+    for (const movementId of revision.removed.toSorted()) {
       await releaseMovement(sql, userId, movementId)
       await ledger.deleteMovement(sql, userId, movementId)
     }

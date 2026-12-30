@@ -19,7 +19,8 @@
  * What a gesture reads before it writes, it holds first, in one order
  * everywhere, which starts before the one of the ledger: the commitment, then
  * its installments, then the account or the balance check, the card, the
- * movement and the statement. Several commitments are held by ascending id.
+ * movement, the payment and the statement. Several commitments are held by
+ * ascending id, and so are several movements to delete.
  *
  * This module names no table but its own. It reads the ledger through
  * `@abacus/ledger` and the rates through `@abacus/market`. Whoever calls it
