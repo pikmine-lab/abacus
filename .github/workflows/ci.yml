@@ -138,7 +138,8 @@ jobs:
       # The web driver of the use case suite plays its cases in Chromium.
       - run: pnpm --filter @abacus/web exec playwright install --with-deps chromium --only-shell
       # The tests of the repository's own scripts, of the Spec Kit extensions and
-      # of the provisioner, which belong to no package: always run, they take seconds.
+      # of the provisioner, which belong to no package: always run. The rehearsal
+      # of the migration takes about 40 seconds, the others a few.
       - run: pnpm run test:repo
       # The package tests and the use cases go through pnpm pipeline. On a pull
       # request, only the projects touched since main and those depending on
