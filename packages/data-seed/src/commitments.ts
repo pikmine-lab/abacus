@@ -1,4 +1,5 @@
-import { contextFor, declareMovement } from '@abacus/application'
+import { contextFor, createActor, declareMovement } from '@abacus/application'
+import { DomainError } from '@abacus/core/domain/errors'
 import { addPeriod } from '@abacus/core/domain/period'
 import { openClaims, setShareSchedule } from '@abacus/core/services/advances'
 import {
@@ -6,13 +7,14 @@ import {
   createFinancing,
   createSubscription,
   defaultSchedule,
+  moveAccount,
   setJudgment,
 } from '@abacus/core/services/commitments'
 import { refundShare } from '@abacus/core/services/movements'
 import { addDays, dayOfMonthAgo, daysAgo, firstMonthlyDue, TODAY } from './calendar.ts'
 import type { Cards } from './cards.ts'
 import type { Ledger } from './ledger.ts'
-import { confirmEach, dueDates } from './schedule.ts'
+import { confirmEach, dueDates, unevenPlan } from './schedule.ts'
 
 /**
  * What the person has signed up for, each confirmed up to yesterday so the
@@ -23,10 +25,12 @@ export async function commitments(userId: string, { accounts, categories, actors
   const yesterday = daysAgo(1)
   const person = await contextFor(userId)
 
+  const actor = async (name: string) => (await createActor(person, { name })).id
+
   const subscription = async (
     input: Omit<Parameters<typeof createSubscription>[1], 'accountId' | 'periodUnit' | 'firstDueOn'> & {
       accountId?: string
-      periodUnit?: 'month' | 'year'
+      periodUnit?: 'week' | 'month' | 'year'
       firstDueOn: string
     },
   ) =>
@@ -195,6 +199,42 @@ export async function commitments(userId: string, { accounts, categories, actors
     firstDueOn: parkingFirst,
   })
   await confirmEach(userId, parking, dueDates(parkingFirst, 'month', 1, yesterday))
+  // Announced today: from next month the parking rent is paid into the savings account.
+  const nextMonth = addPeriod(`${TODAY.slice(0, 8)}01`, 'month', 1)
+  await moveAccount(userId, parking, accounts.savings, nextMonth)
+
+  // Every two weeks, so neither monthly nor yearly.
+  const basketFirst = daysAgo(109)
+  const basket = await subscription({
+    label: 'Panier de légumes',
+    actorId: await actor('Le Panier des Lilas'),
+    categoryId: categories.groceries,
+    amount: 18.5,
+    periodUnit: 'week',
+    periodCount: 2,
+    firstDueOn: basketFirst,
+  })
+  await confirmEach(userId, basket, dueDates(basketFirst, 'week', 2, yesterday))
+
+  // Billed in dollars, each debit stating the euros the statement shows. Declaring
+  // it still needs a rate, which a machine that is offline may not have.
+  const hostingFirst = dayOfMonthAgo(5, 7)
+  try {
+    const hosting = await subscription({
+      label: 'Hébergement photo',
+      actorId: await actor('Pixel Harbor'),
+      categoryId: categories.software,
+      amount: 12,
+      currency: 'USD',
+      firstDueOn: hostingFirst,
+    })
+    await confirmEach(userId, hosting, dueDates(hostingFirst, 'month', 1, yesterday), () => ({
+      eurAmount: 11.08,
+    }))
+  } catch (e) {
+    if (!(e instanceof DomainError && e.code === 'no_exchange_rate')) throw e
+    console.warn('demo data: no dollar rate (offline?), the subscription billed in dollars is left out')
+  }
 
   // A financing under way, and one already paid off.
   const bikeFirst = dayOfMonthAgo(8, 8)
@@ -295,4 +335,21 @@ export async function commitments(userId: string, { accounts, categories, actors
   const indemnity = (await openClaims(userId)).find((c) => c.commitment?.id === computer.id)!
   await refundShare(userId, indemnity.share.id, { on: dayOfMonthAgo(1, 2) })
   await confirmEach(userId, computer.id, dueDates(computerFirst, 'month', 1, yesterday))
+
+  // An uneven plan written line by line, its first payment made. Jules owes a
+  // fixed share of each payment, and has paid the first one back.
+  const kitchenPlan = unevenPlan(TODAY)
+  const kitchen = await createFinancing(userId, {
+    label: 'Cuisine équipée',
+    actorId: actors.applianceStore,
+    accountId: accounts.checking,
+    categoryId: categories.appliances,
+    installmentsTotal: kitchenPlan.length,
+    installments: kitchenPlan,
+    firstDueOn: kitchenPlan[0]!.dueOn,
+    refundShares: [{ debtorActorId: actors.jules, amount: 90, perOccurrence: true }],
+  })
+  await confirmEach(userId, kitchen.id, [kitchenPlan[0]!.dueOn])
+  const share = (await openClaims(userId)).find((c) => c.movement?.commitmentId === kitchen.id)!
+  await refundShare(userId, share.share.id, { on: daysAgo(20) })
 }
