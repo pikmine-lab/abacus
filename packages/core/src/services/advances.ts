@@ -7,6 +7,7 @@ import {
   deleteShare,
   detachRefunds,
   getShareForUpdate,
+  holdRefunds,
   insertShare,
   installmentsOfShares,
   listOpenShares,
@@ -428,6 +429,8 @@ export async function closeShare(userId: string, shareId: string): Promise<Advan
 export async function removeShare(userId: string, shareId: string): Promise<string[]> {
   const sql = db()
   return await sql.begin(async (tx) => {
+    // The incomes before the share, as the correction of one of them takes both.
+    await holdRefunds(tx, userId, shareId)
     const share = await getShareForUpdate(tx, userId, shareId)
     if (!share) throw new DomainError('claim_not_found', `No share ${shareId} for this user`)
     const detached = await detachRefunds(tx, share.id)

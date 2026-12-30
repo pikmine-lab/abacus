@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
+import { removeShare } from '@abacus/core/services/advances'
 import { correctMovement as correctMovementOfCore } from '@abacus/core/services/movements'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
@@ -213,6 +214,22 @@ test('an expense declared with what paid it back holds the commitments of those 
     await tx`select from commitments.commitment where id = ${high!.id} for update nowait`
   })
   await late
+})
+
+test('a share being removed waits for whoever corrects what paid it back, without holding it', async () => {
+  const { movement, checking } = await paidOnce()
+  const { movement: income } = await declareMovement(person, refund(checking, movement))
+  const share = income.refundsShareId as string
+  let late: Promise<unknown> | undefined
+  // As the correction of the income does: the income, then the share it pays back.
+  await inTransaction(async (tx) => {
+    await tx`select from ledger.movement where id = ${income.id} for no key update`
+    late = removeShare('first', share)
+    late.catch(() => {})
+    await waiting()
+    await tx`select from advance_share where id = ${share} for update nowait`
+  })
+  assert.deepEqual(await late, [income.id])
 })
 
 test('a movement whose line a revision drops meanwhile is not found by its correction', async () => {

@@ -111,6 +111,14 @@ export async function refundedOnShare(tx: Executor, shareId: string, except?: st
   return Number(row!.total)
 }
 
+/** Holds the incomes that pay a share back until the transaction ends, by ascending id. */
+export async function holdRefunds(tx: Executor, userId: string, shareId: string): Promise<void> {
+  await tx`
+    select from movement where user_id = ${userId} and refunds_share_id = ${shareId}
+    order by id for no key update
+  `
+}
+
 /** Turns the refunds of a share back into plain incomes. */
 export async function detachRefunds(tx: Executor, shareId: string): Promise<string[]> {
   const rows = await tx<{ id: string }[]>`
