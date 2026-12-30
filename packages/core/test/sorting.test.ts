@@ -2,10 +2,6 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import { today } from '../src/domain/period.ts'
 import { resolveSort } from '../src/domain/sort.ts'
-import { createAccount } from '../src/services/accounts.ts'
-import { createActor } from '../src/services/actors.ts'
-import { createCard } from '../src/services/cards.ts'
-import { createCategory } from '../src/services/catalog.ts'
 import {
   COMMITMENT_SORTS,
   createFinancing,
@@ -22,13 +18,9 @@ import {
   recordOperations,
   setManualPrice,
 } from '../src/services/investments.ts'
-import {
-  DEFAULT_MOVEMENT_SORT,
-  declareMovement,
-  listMovements,
-  MOVEMENT_SORTS,
-} from '../src/services/movements.ts'
+import { DEFAULT_MOVEMENT_SORT, listMovements, MOVEMENT_SORTS } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor, createCard, createCategory, declareMovement } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
+import { balanceSeries } from '@abacus/ledger'
+import type { CalendarDate } from '@abacus/platform'
+import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
-import { createAccount } from '../src/services/accounts.ts'
-import { createActor } from '../src/services/actors.ts'
 import { closeShare, openClaims } from '../src/services/advances.ts'
-import { createCategory } from '../src/services/catalog.ts'
-import { declareMovement, listMovements, refundShare } from '../src/services/movements.ts'
-import { balanceSeries, spendingBreakdown } from '../src/services/reports.ts'
+import { listMovements, refundShare } from '../src/services/movements.ts'
+import { spendingBreakdown } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor, createCategory, declareMovement } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
@@ -159,7 +160,8 @@ test('an advance refunded on the spot writes both movements at once', async () =
 
   // Nothing is owed any more, and the account only really lost the other half.
   assert.deepEqual(await openClaims(user), [])
-  const [balance] = await balanceSeries(user, '2026-08-18', '2026-08-18')
+  const day = '2026-08-18' as CalendarDate
+  const [balance] = await balanceSeries(db(), user, { from: day, to: day })
   assert.equal(balance!.balance, '-25.00')
   const movements = await listMovements(user)
   assert.equal(movements.length, 2)

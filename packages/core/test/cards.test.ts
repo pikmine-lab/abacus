@@ -2,10 +2,6 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import type { DomainError } from '../src/domain/errors.ts'
 import type { DayShift } from '../src/domain/types.ts'
-import { createAccount } from '../src/services/accounts.ts'
-import { createActor } from '../src/services/actors.ts'
-import { recordBalanceCheck } from '../src/services/balanceChecks.ts'
-import { confirmStatement, createCard } from '../src/services/cards.ts'
 import {
   confirmNextOccurrence,
   createFinancing,
@@ -14,9 +10,16 @@ import {
   financingSchedule,
   moveAccount,
 } from '../src/services/commitments.ts'
-import { declareMovement } from '../src/services/movements.ts'
 import { flowTotals } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import {
+  confirmStatement,
+  createAccount,
+  createActor,
+  createCard,
+  declareMovement,
+  recordBalanceCheck,
+} from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

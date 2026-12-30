@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
+import { listActors } from '@abacus/ledger'
 import { db } from '../src/db/client.ts'
 import { DomainError } from '../src/domain/errors.ts'
-import { createActor, listActors } from '../src/services/actors.ts'
 import { createActivity } from '../src/services/catalog.ts'
 import { clientTermsOf, reassignActor, setClientTerms } from '../src/services/clientTerms.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createActor } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
@@ -33,7 +34,7 @@ test('a merge names two actors of the person', async () => {
     ])
       await assert.rejects(reassignActor(db(), user, input), refused('actor_not_found'))
   assert.deepEqual(
-    (await listActors(other)).map((a) => a.name),
+    (await listActors(db(), other)).map((a) => a.name),
     ['Theirs'],
   )
 })

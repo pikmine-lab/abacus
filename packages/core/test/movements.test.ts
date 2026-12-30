@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { createAccount } from '../src/services/accounts.ts'
-import { createActor } from '../src/services/actors.ts'
-import { createActivity, createCategory } from '../src/services/catalog.ts'
-import { declareMovement, listMovements, readMovement } from '../src/services/movements.ts'
+import { createActivity } from '../src/services/catalog.ts'
+import { listMovements, readMovement } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor, createCategory, declareMovement } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

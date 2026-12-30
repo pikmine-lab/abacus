@@ -3,7 +3,6 @@ import { after, before, beforeEach, test } from 'node:test'
 import type { Quote } from '@abacus/market'
 import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
-import { createAccount } from '../src/services/accounts.ts'
 import {
   declareAsset,
   portfolio,
@@ -12,8 +11,8 @@ import {
   refreshQuotes,
   setManualPrice,
 } from '../src/services/investments.ts'
-import { declareMovement } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, declareMovement } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

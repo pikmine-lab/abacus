@@ -3,12 +3,9 @@ import { after, afterEach, before, beforeEach, mock, test } from 'node:test'
 import { setTimeZone } from '@abacus/identity'
 import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
-import { createAccount } from '../src/services/accounts.ts'
 import { activityAlerts } from '../src/services/activityAlerts.ts'
 import { activityStatement, confirmNilReturn } from '../src/services/activityStatement.ts'
-import { createActor } from '../src/services/actors.ts'
 import { describeShares, openClaims, setShareSchedule } from '../src/services/advances.ts'
-import { recordBalanceCheck } from '../src/services/balanceChecks.ts'
 import { closeActivity, createActivity, setActivityAccounts } from '../src/services/catalog.ts'
 import {
   cancelCommitment,
@@ -34,8 +31,9 @@ import {
   remindInvoice,
   settleInvoice,
 } from '../src/services/invoices.ts'
-import { declareMovement, refundShare } from '../src/services/movements.ts'
+import { refundShare } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor, declareMovement, recordBalanceCheck } from './ledger.ts'
 
 /**
  * At this instant it is already November 1st in Auckland and still October

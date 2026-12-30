@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { createAccount } from '../src/services/accounts.ts'
-import { addAlias, createActor } from '../src/services/actors.ts'
 import { linkCandidates } from '../src/services/advances.ts'
-import { createCategory } from '../src/services/catalog.ts'
-import { declareMovement, listMovements } from '../src/services/movements.ts'
+import { listMovements } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor, createCategory, declareMovement } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
@@ -14,8 +12,7 @@ after(teardownDb)
 async function ledger(user: string) {
   const checking = await createAccount({ userId: user, name: 'Compte joint', behavior: 'payment' })
   const food = await createCategory(user, 'Restaurants', 'Sorties')
-  const resto = await createActor(user, { name: 'Le Petit Café' })
-  await addAlias(user, resto.id, 'Chez Momo')
+  const resto = await createActor(user, { name: 'Le Petit Café', aliases: ['Chez Momo'] })
   const shop = await createActor(user, { name: 'Bricoshop' })
   const resto86 = await declareMovement(user, {
     happenedOn: '2025-01-10',

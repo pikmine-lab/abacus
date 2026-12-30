@@ -3,8 +3,6 @@ import { after, before, beforeEach, test } from 'node:test'
 import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
 import { fiscalYearOf } from '../src/domain/period.ts'
-import { createAccount } from '../src/services/accounts.ts'
-import { createActor } from '../src/services/actors.ts'
 import { createActivity } from '../src/services/catalog.ts'
 import {
   cancelInvoice,
@@ -15,8 +13,9 @@ import {
   remindInvoice,
   settleInvoice,
 } from '../src/services/invoices.ts'
-import { correctMovement, declareMovement, deleteMovement, listMovements } from '../src/services/movements.ts'
+import { correctMovement, listMovements } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor, declareMovement, deleteMovement } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

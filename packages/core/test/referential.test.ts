@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
+import { listActors } from '@abacus/ledger'
+import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
-import { listActors } from '../src/services/actors.ts'
 import { createActivity, editActivity, listActivities } from '../src/services/catalog.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 
@@ -24,7 +25,7 @@ test('an activity renames, and a taken name is refused', async () => {
     (await listActivities(user)).map((a) => a.name),
     ['Freelance', 'Rental'],
   )
-  assert.equal((await listActors(user)).length, 0)
+  assert.equal((await listActors(db(), user)).length, 0)
 })
 
 test('correcting something that is not yours fails as missing', async () => {

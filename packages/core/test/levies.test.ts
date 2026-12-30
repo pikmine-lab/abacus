@@ -2,10 +2,8 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
-import { createAccount } from '../src/services/accounts.ts'
 import { confirmLevyPayment } from '../src/services/activityStatement.ts'
-import { createActor } from '../src/services/actors.ts'
-import { createActivity, createCategory } from '../src/services/catalog.ts'
+import { createActivity } from '../src/services/catalog.ts'
 import {
   addModifier,
   closeLevy,
@@ -26,8 +24,8 @@ import {
   setInput,
   supersedeLevy,
 } from '../src/services/levies.ts'
-import { declareMovement } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor, createCategory, declareMovement } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { createAccount } from '../src/services/accounts.ts'
-import { createActor } from '../src/services/actors.ts'
-import { createActivity, createCategory } from '../src/services/catalog.ts'
+import { createActivity } from '../src/services/catalog.ts'
 import { createLevy } from '../src/services/levies.ts'
-import { declareMovement } from '../src/services/movements.ts'
 import {
   flowLeaves,
   flowMovements,
@@ -16,6 +13,7 @@ import {
   spendingByCategoryGroup,
 } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor, createCategory, declareMovement } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

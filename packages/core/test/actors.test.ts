@@ -1,16 +1,11 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import type { DomainError } from '../src/domain/errors.ts'
-import { createAccount } from '../src/services/accounts.ts'
-import {
-  countReattachableMovements,
-  createActor,
-  editActor,
-  reattachActorHistory,
-} from '../src/services/actors.ts'
+import { countReattachableMovements, reattachActorHistory } from '../src/services/actors.ts'
 import { createActivity } from '../src/services/catalog.ts'
-import { declareMovement, listMovements } from '../src/services/movements.ts'
+import { listMovements } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor, declareMovement, editActor } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

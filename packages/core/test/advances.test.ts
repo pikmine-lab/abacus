@@ -2,8 +2,6 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import { claimState } from '../src/domain/advance.ts'
 import type { DomainError } from '../src/domain/errors.ts'
-import { createAccount } from '../src/services/accounts.ts'
-import { createActor } from '../src/services/actors.ts'
 import {
   closeShare,
   commitmentShares,
@@ -17,15 +15,10 @@ import {
   editCommitment,
   reviseSchedule,
 } from '../src/services/commitments.ts'
-import {
-  correctMovement,
-  declareMovement,
-  deleteMovement,
-  listMovements,
-  refundShare,
-} from '../src/services/movements.ts'
+import { correctMovement, listMovements, refundShare } from '../src/services/movements.ts'
 import { flowTotals } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor, declareMovement, deleteMovement } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
@@ -39,7 +32,6 @@ async function fixture() {
   const restaurant = await createActor(user, { name: 'Restaurant' })
   const lea = await createActor(user, { name: 'Lea' })
   const marc = await createActor(user, { name: 'Marc' })
-  const sam = await createActor(user, { name: 'Sam' })
   const bill = (
     amount: number,
     shares: { debtorActorId: string; amount: number }[] = [],
@@ -60,7 +52,7 @@ async function fixture() {
       targetAccountId: account.id,
       ...link,
     })
-  return { user, account, restaurant, lea, marc, sam, bill, income }
+  return { user, account, restaurant, lea, marc, bill, income }
 }
 
 test('a bill shared by several people is one expense with one share each, paid back separately', async () => {

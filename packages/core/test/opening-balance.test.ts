@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { createAccount } from '../src/services/accounts.ts'
 import {
   declareAsset,
   portfolio,
@@ -9,6 +8,7 @@ import {
   valuationHistory,
 } from '../src/services/investments.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

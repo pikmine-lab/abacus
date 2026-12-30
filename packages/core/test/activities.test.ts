@@ -2,11 +2,9 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
-import { closeAccount, createAccount } from '../src/services/accounts.ts'
 import {
   closeActivity,
   createActivity,
-  createCategory,
   editActivity,
   listActivities,
   listActivityAccounts,
@@ -16,6 +14,7 @@ import {
   setActivityCategoryExceptions,
 } from '../src/services/catalog.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { closeAccount, createAccount, createCategory } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

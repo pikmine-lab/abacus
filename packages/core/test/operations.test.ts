@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import type { DomainError } from '../src/domain/errors.ts'
-import { createAccount } from '../src/services/accounts.ts'
-import { recordBalanceCheck } from '../src/services/balanceChecks.ts'
 import {
   correctOperation,
   declareAsset,
@@ -13,8 +11,8 @@ import {
   setManualPrice,
   valuation,
 } from '../src/services/investments.ts'
-import { declareMovement } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, declareMovement, recordBalanceCheck } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

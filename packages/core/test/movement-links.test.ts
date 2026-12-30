@@ -2,9 +2,6 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
-import { createAccount } from '../src/services/accounts.ts'
-import { createActor } from '../src/services/actors.ts'
-import { createCard } from '../src/services/cards.ts'
 import { createActivity } from '../src/services/catalog.ts'
 import {
   confirmNextOccurrence,
@@ -18,11 +15,10 @@ import {
   type CorrectMovementInput,
   correctMovement,
   type DeclareMovementInput,
-  declareMovement,
-  deleteMovement,
   listMovements,
 } from '../src/services/movements.ts'
 import { seedUser, setupDb, shareOf, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor, createCard, declareMovement, deleteMovement } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

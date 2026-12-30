@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import { db } from '../src/db/client.ts'
 import { DomainError } from '../src/domain/errors.ts'
-import { createAccount } from '../src/services/accounts.ts'
 import { confirmNextOccurrence, createInvestmentPlan } from '../src/services/commitments.ts'
 import {
   correctOperation,
@@ -12,6 +11,7 @@ import {
   recordOperations,
 } from '../src/services/investments.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount } from './ledger.ts'
 
 // Each operation keeps, in the ledger, the entry of the cash it moved.
 
