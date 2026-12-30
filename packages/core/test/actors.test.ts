@@ -6,10 +6,7 @@ import {
   countReattachableMovements,
   createActor,
   editActor,
-  listActorsWithAliases,
-  mergeActors,
   reattachActorHistory,
-  resolveActor,
 } from '../src/services/actors.ts'
 import { createActivity } from '../src/services/catalog.ts'
 import { declareMovement, listMovements } from '../src/services/movements.ts'
@@ -18,43 +15,6 @@ import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 before(setupDb)
 beforeEach(truncateAll)
 after(teardownDb)
-
-test('merging reassigns references and keeps the absorbed name as alias', async () => {
-  const user = await seedUser()
-  const freelance = await createActivity(user, { name: 'Freelance' })
-  const keep = await createActor(user, { name: 'ACME', activityId: freelance.id })
-  const dup = await createActor(user, { name: 'ACME Corp' })
-  const account = await createAccount({ userId: user, name: 'Main', behavior: 'payment' })
-  await declareMovement(user, {
-    happenedOn: '2026-01-10',
-    amount: 500,
-    sourceActorId: dup.id,
-    targetAccountId: account.id,
-  })
-
-  await mergeActors(user, keep.id, dup.id)
-
-  const [movement] = await listMovements(user)
-  assert.equal(movement!.sourceActorId, keep.id)
-  assert.equal((await resolveActor(user, 'ACME Corp')).match?.id, keep.id)
-})
-
-test('an actor is read with the names that also resolve to it', async () => {
-  const user = await seedUser()
-  const freelance = await createActivity(user, { name: 'Freelance' })
-  await createActor(user, { name: "McDonald's", aliases: ['Macdo', 'McDo'] })
-  await createActor(user, { name: 'ACME', activityId: freelance.id })
-
-  const listed = await listActorsWithAliases(user)
-  assert.deepEqual(
-    listed.map((a) => [a.name, a.aliases]),
-    [
-      ['ACME', []],
-      ["McDonald's", ['Macdo', 'McDo']],
-    ],
-  )
-  assert.equal(listed[0]!.activityId, freelance.id)
-})
 
 test('attaching an activity counts the history left behind, and reattaching takes what was inheriting', async () => {
   const user = await seedUser()

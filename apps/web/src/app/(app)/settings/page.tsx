@@ -1,6 +1,5 @@
-import { preferences } from '@abacus/application'
+import { listActors, preferences } from '@abacus/application'
 import { listAccounts } from '@abacus/core/services/accounts'
-import { listActorsWithAliases } from '@abacus/core/services/actors'
 import {
   CATEGORY_SORTS,
   DEFAULT_CATEGORY_SORT,
@@ -68,13 +67,13 @@ export default async function SettingsPage({
   const activitySort = sorter('activities', NAME_SORTS, DEFAULT_NAME_SORT, params)
   const actorSort = sorter('actors', NAME_SORTS, DEFAULT_NAME_SORT, params)
 
-  const [categories, activities, exceptions, links, accounts, actors, settled] = await Promise.all([
+  const [categories, activities, exceptions, links, accounts, { actors }, settled] = await Promise.all([
     listCategories(userId),
     listActivities(userId),
     listCategoryExceptions(userId),
     listActivityAccounts(userId),
     listAccounts(userId),
-    listActorsWithAliases(userId),
+    listActors(context, {}),
     preferences(context, {}),
   ])
   const categoryOptions = categories.map((c) => ({ id: c.id, name: c.name }))

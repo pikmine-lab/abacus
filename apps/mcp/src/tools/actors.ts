@@ -1,12 +1,5 @@
-import {
-  addAlias,
-  countReattachableMovements,
-  createActor,
-  editActor,
-  listActorsWithAliases,
-  mergeActors,
-  reattachActorHistory,
-} from '@abacus/core/services/actors'
+import { addAlias, type Context, createActor, editActor, listActors, mergeActors } from '@abacus/application'
+import { countReattachableMovements, reattachActorHistory } from '@abacus/core/services/actors'
 import { listActivities } from '@abacus/core/services/catalog'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
@@ -19,7 +12,8 @@ function numberOrNull(value: string | null): number | null {
   return value === null ? null : Number(value)
 }
 
-export function registerActorTools(server: McpServer, userId: string): void {
+export function registerActorTools(server: McpServer, context: Context): void {
+  const { userId } = context
   server.registerTool(
     'manage_actors',
     {
@@ -73,8 +67,8 @@ export function registerActorTools(server: McpServer, userId: string): void {
     async (a) =>
       run(async () => {
         if (a.action === 'list') {
-          const [actors, activities] = await Promise.all([
-            listActorsWithAliases(userId),
+          const [{ actors }, activities] = await Promise.all([
+            listActors(context, {}),
             listActivities(userId),
           ])
           const activityName = new Map(activities.map((act) => [act.id, act.name]))
@@ -92,7 +86,7 @@ export function registerActorTools(server: McpServer, userId: string): void {
         }
         if (a.action === 'create') {
           if (!a.name) return fail('create requires name.')
-          const actor = await createActor(userId, {
+          const actor = await createActor(context, {
             name: a.name,
             aliases: a.aliases,
             activityId: a.activity ? (await requireActivityByName(userId, a.activity)).id : undefined,
@@ -106,7 +100,8 @@ export function registerActorTools(server: McpServer, userId: string): void {
           if (!a.actor) return fail('update requires actor: the actor to correct.')
           const target = (await requireActorByName(userId, a.actor)).actor
           const activity = clearable(a.activity)
-          const updated = await editActor(userId, target.id, {
+          const updated = await editActor(context, {
+            id: target.id,
             name: a.newName,
             activityId: activity ? (await requireActivityByName(userId, activity)).id : activity,
             note: clearable(a.note),
@@ -158,13 +153,13 @@ export function registerActorTools(server: McpServer, userId: string): void {
         if (a.action === 'add_alias') {
           if (!a.actor || !a.alias) return fail('add_alias requires actor and alias.')
           const target = (await requireActorByName(userId, a.actor)).actor
-          await addAlias(userId, target.id, a.alias)
+          await addAlias(context, { id: target.id, alias: a.alias })
           return ok({ actor: target.name, alias: a.alias })
         }
         if (!a.keep || !a.absorb) return fail('merge requires keep and absorb.')
         const keep = (await requireActorByName(userId, a.keep)).actor
         const absorb = (await requireActorByName(userId, a.absorb)).actor
-        const merged = await mergeActors(userId, keep.id, absorb.id)
+        const merged = await mergeActors(context, { keepId: keep.id, absorbedId: absorb.id })
         return ok({
           kept: merged.name,
           absorbed: absorb.name,
