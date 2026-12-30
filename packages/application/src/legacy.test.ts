@@ -59,8 +59,24 @@ function behindTheEntries(): URL[] {
   return [...reached.values()].filter(({ pathname }) => pathname.includes('/packages/core/'))
 }
 
-/** Raised by the plan of a share, which no entry carries yet. */
-const NOT_ENTERED = ['bad_count']
+/**
+ * What no entry can raise yet: `bad_count` comes from the plan of a share, and
+ * the others from the gestures on assets and operations, which share a file with
+ * the asset an investment plan declares.
+ */
+const NOT_ENTERED = [
+  'amount_or_unit_price',
+  'asset_has_operations',
+  'asset_has_plans',
+  'asset_is_quoted',
+  'bad_count',
+  'nature_comes_from_source',
+  'needs_asset',
+  'no_operations',
+  'operation_not_found',
+  'oversold',
+  'unexpected_quantity',
+]
 
 test('every code packages/core raises behind an entry is in the register', () => {
   const raised = behindTheEntries().flatMap((file) =>
