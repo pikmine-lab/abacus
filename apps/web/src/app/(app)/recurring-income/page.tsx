@@ -1,13 +1,11 @@
-import { accounts as accountsOf, categories as categoriesOf, listActors } from '@abacus/application'
-import { listActivities } from '@abacus/core/services/catalog'
 import {
-  COMMITMENT_SORTS,
-  DEFAULT_COMMITMENT_SORT,
-  groupCommitments,
-  listCommitmentsWithProgress,
-  monthlyEquivalentEur,
-  pendingOccurrences,
-} from '@abacus/core/services/commitments'
+  accounts as accountsOf,
+  categories as categoriesOf,
+  commitments as commitmentsOf,
+  listActors,
+} from '@abacus/application'
+import { COMMITMENT_SORTS, DEFAULT_COMMITMENT_SORT } from '@abacus/application/vocabulary'
+import { listActivities } from '@abacus/core/services/catalog'
 import { getTranslations } from 'next-intl/server'
 import { CommitmentFocus } from '@/components/commitment-focus'
 import { NewCommitmentForm } from '@/components/commitment-forms'
@@ -47,29 +45,31 @@ export default async function RecurringIncomePage({
   const format = await getFormat()
   const sort = sorter('sources', COMMITMENT_SORTS, DEFAULT_COMMITMENT_SORT, params)
 
-  const [commitments, pending, accounts, { actors }, categories, activities] = await Promise.all([
-    listCommitmentsWithProgress(userId, false),
-    pendingOccurrences(userId),
-    accountsOf(context, {}),
-    listActors(context, {}),
-    categoriesOf(context, {}),
-    listActivities(userId),
-  ])
+  const [{ commitments, accounts: groups, totals, pending }, accounts, { actors }, categories, activities] =
+    await Promise.all([
+      // Stopped ones included, kept for their history. One order for the lines,
+      // whatever account they fall under.
+      commitmentsOf(context, {
+        activeOnly: false,
+        sort: { field: 'next', direction: 'asc' },
+        order: { subscriptions: sort.current },
+      }),
+      accountsOf(context, {}),
+      listActors(context, {}),
+      categoriesOf(context, {}),
+      listActivities(userId),
+    ])
 
   const incoming = commitments.filter((c) => c.direction === 'incoming')
   const active = incoming.filter((c) => !c.cancelledOn)
   const stopped = incoming.filter((c) => c.cancelledOn)
-  const pendingIn = pending.filter((p) => p.commitment.direction === 'incoming')
+  const pendingIn = pending.filter((p) => p.direction === 'incoming')
 
-  const monthly = active.reduce((sum, c) => sum + monthlyEquivalentEur(c), 0)
   const accountNames = new Map(accounts.map((a) => [a.id, a.name]))
-  // What lands on each account, the best-fed first; one order for the lines,
-  // whatever account they fall under.
-  const byAccount = groupCommitments(active, { subscriptions: sort.current }).map((account) => ({
-    accountId: account.accountId,
-    monthlyEur: account.monthlyEur,
-    lines: account.means.flatMap((m) => m.subscriptions.lines),
-  }))
+  // What lands on each account, the best-fed first.
+  const byAccount = groups
+    .filter((account) => account.direction === 'incoming')
+    .map(({ accountId, subscriptions }) => ({ accountId, ...subscriptions }))
   // Same references the creation form offers, so a row can be corrected too.
   const options = {
     accounts: accounts.filter((a) => !a.closedOn).map((a) => ({ id: a.id, name: a.name })),
@@ -109,13 +109,13 @@ export default async function RecurringIncomePage({
           <Figure
             hero
             label={t('income.monthlyIncome')}
-            value={monthly}
+            value={Number(totals.monthlyIncome.amount)}
             decimals={2}
             per={t('perMonth')}
             note={
               active.length > 0
                 ? [
-                    t('income.perYear', { amount: format.eur(monthly * 12) }),
+                    t('income.perYear', { amount: format.eur(totals.yearlyIncome.amount) }),
                     t('income.sourceCount', { count: active.length }),
                   ].join(' · ')
                 : undefined
@@ -133,13 +133,14 @@ export default async function RecurringIncomePage({
                     today={now}
                     aheadInPanel
                     items={pendingIn.map((p) => ({
-                      commitmentId: p.commitment.id,
-                      label: p.commitment.label,
+                      commitmentId: p.commitmentId,
+                      installmentId: p.installmentId,
+                      label: p.label,
                       dueOn: p.dueOn,
-                      periodUnit: p.commitment.periodUnit,
+                      periodUnit: p.periodUnit,
                       ahead: p.ahead,
-                      amount: p.amount,
-                      currency: p.commitment.currency,
+                      amount: Number(p.amount.amount),
+                      currency: p.amount.currency,
                       incoming: true,
                       account: accountNames.get(p.accountId) ?? '',
                     }))}
@@ -160,7 +161,11 @@ export default async function RecurringIncomePage({
                 name={accountNames.get(account.accountId) ?? ''}
                 // A total that repeats the screen's figure or the account's
                 // only line is not a figure.
-                monthlyEur={byAccount.length > 1 && account.lines.length > 1 ? account.monthlyEur : undefined}
+                monthlyEur={
+                  byAccount.length > 1 && account.lines.length > 1
+                    ? Number(account.monthly.amount)
+                    : undefined
+                }
                 sort={
                   account.lines.length > 1 && (
                     <SortMenu
@@ -202,7 +207,7 @@ export default async function RecurringIncomePage({
                   </span>
                   {/* In its billing currency, as the running rows read it. */}
                   <span className="ml-auto font-mono text-[13px] tabular">
-                    {format.money(Number(c.amount), c.currency, 2)}
+                    {format.money(c.amount.amount, c.amount.currency, 2)}
                   </span>
                 </div>
               ))}

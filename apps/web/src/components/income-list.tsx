@@ -1,6 +1,5 @@
-import { monthlyEquivalentEur } from '@abacus/core/services/commitments'
+import type { CommitmentRead } from '@abacus/application'
 import { useTranslations } from 'next-intl'
-import type { CommitmentWithProgress } from '@/components/commitment-blocks'
 import type { CommitmentOptions } from '@/components/commitment-forms'
 import { CommitmentRail, CommitmentRailAxis } from '@/components/commitment-rail'
 import { CommitmentRowActions } from '@/components/commitment-row-actions'
@@ -83,14 +82,15 @@ export function IncomeRow({
   today,
   options,
 }: {
-  commitment: CommitmentWithProgress
+  commitment: CommitmentRead
   marks: RailMark[]
   today: string
   options: CommitmentOptions
 }) {
   const t = useTranslations('recurring')
   const format = useFormat()
-  const foreign = c.currency !== 'EUR'
+  const { amount, currency } = c.amount
+  const foreign = currency !== 'EUR'
   const monthly = c.periodUnit === 'month' && c.periodCount === 1
   const accountName = (id: string) => options.accounts.find((a) => a.id === id)?.name ?? ''
   // The actor field is a name (it autocompletes on existing ones), so the row
@@ -108,8 +108,7 @@ export function IncomeRow({
     (!monthly || foreign) && (
       <span key="rhythm">
         {t('rhythm', { unit: c.periodUnit, count: c.periodCount })}
-        {c.amountEur !== null &&
-          ` · ${t('monthlyApprox', { amount: format.eur(monthlyEquivalentEur(c), 2) })}`}
+        {c.monthlyEur !== null && ` · ${t('monthlyApprox', { amount: format.eur(c.monthlyEur.amount, 2) })}`}
       </span>
     ),
     // A move already declared: the only place it shows before its date.
@@ -147,14 +146,14 @@ export function IncomeRow({
           'font-mono text-[13.5px] font-semibold whitespace-nowrap text-good tabular',
         )}
       >
-        +{foreign ? format.money(Number(c.amount), c.currency, 2) : format.eur(Number(c.amount), 2)}
+        +{foreign ? format.money(amount, currency, 2) : format.eur(amount, 2)}
       </span>
       <div className={MENU_CELL}>
         <CommitmentRowActions
           commitmentId={c.id}
           label={c.label}
-          amount={Number(c.amount)}
-          currency={c.currency}
+          amount={Number(amount)}
+          currency={currency}
           kind={c.kind}
           incoming
           accountId={c.accountId}

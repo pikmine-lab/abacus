@@ -1,25 +1,21 @@
 import {
+  type AccountGroup,
   accounts as accountsOf,
+  type CommitmentRead,
   cards as cardsOf,
   categories as categoriesOf,
+  commitments as commitmentsOf,
+  financingSchedule,
   listActors,
 } from '@abacus/application'
-import { listActivities } from '@abacus/core/services/catalog'
 import {
   COMMITMENT_SORTS,
   type CommitmentSortField,
   DEFAULT_COMMITMENT_SORT,
   DEFAULT_FINANCING_SORT,
-  financingSchedule,
-  groupCommitments,
-  listCommitmentsWithProgress,
-  monthlyEquivalentEur,
-  monthlyExpectedRefundEur,
-  pendingOccurrences,
-  sortCommitments,
-} from '@abacus/core/services/commitments'
+} from '@abacus/application/vocabulary'
+import { listActivities } from '@abacus/core/services/catalog'
 import { getTranslations } from 'next-intl/server'
-import type { CommitmentWithProgress } from '@/components/commitment-blocks'
 import { CommitmentFocus } from '@/components/commitment-focus'
 import { NewCommitmentForm } from '@/components/commitment-forms'
 import { ActionCard, Figure, FigureRow } from '@/components/composition'
@@ -74,11 +70,21 @@ export default async function RecurringExpensesPage({
   const subscriptionSort = sorter('subscriptions', COMMITMENT_SORTS, DEFAULT_COMMITMENT_SORT, params)
   const financingSort = sorter('financings', COMMITMENT_SORTS, DEFAULT_FINANCING_SORT, params)
 
-  const [commitments, pending, accounts, { actors }, categories, activities, cards] = await Promise.all([
+  const [
+    { commitments, accounts: groups, totals, pending },
+    accounts,
+    { actors },
+    categories,
+    activities,
+    cards,
+  ] = await Promise.all([
     // Ended ones included, cancelled or paid off: a subscription's history is
     // the point of the event log, and "what did I cut this year" is a real question.
-    listCommitmentsWithProgress(userId, false),
-    pendingOccurrences(userId),
+    commitmentsOf(context, {
+      activeOnly: false,
+      sort: { field: 'next', direction: 'asc' },
+      order: { subscriptions: subscriptionSort.current, financings: financingSort.current },
+    }),
     accountsOf(context, {}),
     listActors(context, {}),
     categoriesOf(context, {}),
@@ -88,7 +94,7 @@ export default async function RecurringExpensesPage({
 
   // A scheduled placement leaves an account like a subscription does, and it is
   // no cost: it lives in Placements, with the asset it buys, and it enters
-  // neither these lists nor the committed cost below.
+  // neither these lists nor the committed cost.
   const outgoing = commitments.filter((c) => c.direction === 'outgoing' && c.kind !== 'investment_plan')
   const active = outgoing.filter((c) => !c.cancelledOn && !c.settledOn)
   const subscriptions = active.filter((c) => c.kind === 'subscription')
@@ -99,7 +105,7 @@ export default async function RecurringExpensesPage({
   const cardNames = new Map(cards.map((card) => [card.id, card.name]))
   // What each account has to cover: a subscription and an installment weigh
   // the same on the account they fall on, and the heaviest account comes first.
-  const byAccount = groupCommitments(active)
+  const byAccount = groups.filter((account) => account.direction === 'outgoing')
   // Same references the creation form offers, so a row can be corrected too.
   const options = {
     accounts: accounts.filter((a) => !a.closedOn).map((a) => ({ id: a.id, name: a.name })),
@@ -111,33 +117,29 @@ export default async function RecurringExpensesPage({
   // The plans themselves, so a financing's schedule can be revised from its row.
   const schedules = new Map(
     await Promise.all(
-      financings.map(
-        async (c) =>
-          [
-            c.id,
-            (await financingSchedule(userId, c.id)).map((i) => ({
-              id: i.id,
-              dueOn: i.dueOn,
-              amount: i.amount,
-              paid: i.movementId !== null,
-            })),
-          ] as const,
-      ),
+      financings.map(async (c) => {
+        const { installments } = await financingSchedule(context, { id: c.id })
+        return [
+          c.id,
+          installments.map((i) => ({
+            id: i.id,
+            dueOn: i.dueOn,
+            amount: i.amount.amount,
+            paid: i.movementId !== null,
+          })),
+        ] as const
+      }),
     ),
   )
-  const pendingOut = pending.filter((p) => p.commitment.direction === 'outgoing' && p.placement === null)
+  const pendingOut = pending.filter((p) => p.direction === 'outgoing' && p.placement === null)
 
-  const cost = (lines: CommitmentWithProgress[]) => lines.reduce((sum, c) => sum + monthlyEquivalentEur(c), 0)
-  // In euros at the latest rate: a USD plan's remainder cannot be added as-is.
-  const remainingDue = financings.reduce((sum, c) => sum + (c.progress?.remainingDueEur ?? 0), 0)
   const toCancel = subscriptions.filter((c) => c.judgment === 'to_cancel')
   const reducible = subscriptions.filter((c) => c.judgment === 'reducible')
   const unjudged = subscriptions.filter((c) => !c.judgment).length
-  const monthlyCost = cost(active)
   // What someone is expected to pay back: said beside the cost, never taken
   // off it, since a net only deducts money that has moved.
-  const expectedBack = active.reduce((sum, c) => sum + monthlyExpectedRefundEur(c), 0)
-  const savable = cost([...toCancel, ...reducible])
+  const expectedBack = Number(totals.expectedBack.amount)
+  const savable = Number(totals.savable.amount)
   // What the possible saving rests on, or why there is none yet.
   const savableNote =
     savable > 0
@@ -153,7 +155,7 @@ export default async function RecurringExpensesPage({
           ? t('expenses.allEssential')
           : undefined
 
-  const row = (c: CommitmentWithProgress) => (
+  const row = (c: CommitmentRead) => (
     <ExpenseRow
       key={c.id}
       commitment={c}
@@ -170,7 +172,7 @@ export default async function RecurringExpensesPage({
   // drives that kind in every account, as the account menus do on Accounts.
   const kind = (
     label: string,
-    lines: CommitmentWithProgress[],
+    { monthly, lines }: AccountGroup['subscriptions'],
     sort: Sorter<CommitmentSortField>,
     criteria: { field: CommitmentSortField; label: string }[],
     alone: boolean,
@@ -179,10 +181,10 @@ export default async function RecurringExpensesPage({
       <ExpenseKind
         key={label}
         label={label}
-        monthlyEur={alone ? undefined : cost(lines)}
+        monthlyEur={alone ? undefined : Number(monthly.amount)}
         sort={lines.length > 1 && <SortMenu sorter={sort} options={criteria} />}
       >
-        {sortCommitments(lines, sort.current).map(row)}
+        {lines.map(row)}
       </ExpenseKind>
     )
 
@@ -223,15 +225,14 @@ export default async function RecurringExpensesPage({
             <Figure
               hero
               label={t('expenses.monthlyCost')}
-              value={monthlyCost}
+              value={Number(totals.monthlyCost.amount)}
               decimals={2}
               per={t('perMonth')}
               note={
                 active.length > 0
                   ? [
-                      t('expenses.perYear', { amount: format.eur(monthlyCost * 12) }),
-                      expectedBack >= 0.005 &&
-                        t('expenses.expectedBack', { amount: format.eur(expectedBack, 2) }),
+                      t('expenses.perYear', { amount: format.eur(totals.yearlyCost.amount) }),
+                      expectedBack > 0 && t('expenses.expectedBack', { amount: format.eur(expectedBack, 2) }),
                     ]
                       .filter(Boolean)
                       .join(' · ')
@@ -244,18 +245,18 @@ export default async function RecurringExpensesPage({
               <Figure
                 compact
                 label={t('expenses.subscriptions')}
-                value={cost(subscriptions)}
+                value={Number(totals.subscriptions.amount)}
                 per={t('perMonth')}
                 note={t('expenses.activeCount', { count: subscriptions.length })}
               />
               <Figure
                 compact
                 label={t('expenses.financings')}
-                value={cost(financings)}
+                value={Number(totals.financings.amount)}
                 per={t('perMonth')}
                 note={
                   financings.length > 0
-                    ? t('expenses.remainingDue', { amount: format.eur(remainingDue) })
+                    ? t('expenses.remainingDue', { amount: format.eur(totals.remainingDue.amount) })
                     : t('expenses.noneActive')
                 }
               />
@@ -280,13 +281,14 @@ export default async function RecurringExpensesPage({
                     today={now}
                     aheadInPanel
                     items={pendingOut.map((p) => ({
-                      commitmentId: p.commitment.id,
-                      label: p.commitment.label,
+                      commitmentId: p.commitmentId,
+                      installmentId: p.installmentId,
+                      label: p.label,
                       dueOn: p.dueOn,
-                      periodUnit: p.commitment.periodUnit,
+                      periodUnit: p.periodUnit,
                       ahead: p.ahead,
-                      amount: p.amount,
-                      currency: p.commitment.currency,
+                      amount: Number(p.amount.amount),
+                      currency: p.amount.currency,
                       incoming: false,
                       account: accountNames.get(p.accountId) ?? '',
                     }))}
@@ -304,14 +306,13 @@ export default async function RecurringExpensesPage({
             {byAccount.map((account) => {
               // What pays a line, a card or a direct debit, is said on the line:
               // a fold per card nested a third level for a fact one word carries.
-              const subs = account.means.flatMap((m) => m.subscriptions.lines)
-              const plans = account.means.flatMap((m) => m.financings.lines)
-              const alone = subs.length === 0 || plans.length === 0
+              const { subscriptions: subs, financings: plans } = account
+              const alone = subs.lines.length === 0 || plans.lines.length === 0
               return (
                 <AccountExpenses
                   key={account.accountId}
                   name={accountNames.get(account.accountId) ?? ''}
-                  monthlyEur={account.monthlyEur}
+                  monthlyEur={Number(account.monthly.amount)}
                   today={now}
                 >
                   {kind(t('expenses.subscriptions'), subs, subscriptionSort, subscriptionSorts, alone)}
@@ -335,7 +336,7 @@ export default async function RecurringExpensesPage({
                   </span>
                   {/* In its billing currency, as the running rows read it. */}
                   <span className="ml-auto font-mono text-[13px] tabular">
-                    {format.money(Number(c.amount), c.currency, 2)}
+                    {format.money(c.amount.amount, c.amount.currency, 2)}
                   </span>
                 </div>
               ))}
@@ -349,7 +350,7 @@ export default async function RecurringExpensesPage({
 
 /** "2 résiliés · 1 soldé": what the fold holds, said before it is opened. */
 function endedCount(
-  ended: CommitmentWithProgress[],
+  ended: CommitmentRead[],
   t: Awaited<ReturnType<typeof getTranslations<'recurring'>>>,
 ): string {
   const cancelled = ended.filter((c) => c.cancelledOn).length

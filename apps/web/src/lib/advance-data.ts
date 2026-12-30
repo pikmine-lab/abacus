@@ -1,7 +1,6 @@
-import { type Context, listActors } from '@abacus/application'
+import { type Context, commitments as commitmentsOf, listActors } from '@abacus/application'
 import type { Movement } from '@abacus/core/domain'
 import { describeShares, linkCandidates, type OpenClaim, openClaims } from '@abacus/core/services/advances'
-import { listCommitments } from '@abacus/core/services/commitments'
 import { getTranslations } from 'next-intl/server'
 import type { LinkChoice } from '@/components/advance-links'
 import { getFormat } from '@/lib/format-server'
@@ -27,19 +26,22 @@ async function advancedOn(
  * it: the share and the commitment alone are ids. Keyed by that id.
  */
 export async function refundLabels(
-  userId: string,
+  context: Context,
   movements: Pick<Movement, 'refundsShareId' | 'reservesCommitmentId'>[],
   actorName: Map<string, string>,
 ): Promise<Map<string, string>> {
   const t = await getTranslations('movements.links')
   const described = await describeShares(
-    userId,
+    context.userId,
     movements.flatMap((m) => (m.refundsShareId ? [m.refundsShareId] : [])),
   )
   const labels = new Map<string, string>()
   const reserved = new Set(movements.flatMap((m) => (m.reservesCommitmentId ? [m.reservesCommitmentId] : [])))
-  if (reserved.size > 0)
-    for (const c of await listCommitments(userId, false)) if (reserved.has(c.id)) labels.set(c.id, c.label)
+  if (reserved.size > 0) {
+    // Ended ones included: the money was received for it all the same.
+    const { commitments } = await commitmentsOf(context, { activeOnly: false })
+    for (const c of commitments) if (reserved.has(c.id)) labels.set(c.id, c.label)
+  }
   for (const [id, d] of described)
     labels.set(
       id,
@@ -84,7 +86,7 @@ const RECENT = 5
  * searched (`searchLinkChoices`), never listed.
  */
 export async function linkChoices(
-  userId: string,
+  context: Context,
   claims: OpenClaim[],
   actorName: Map<string, string>,
 ): Promise<{
@@ -95,10 +97,10 @@ export async function linkChoices(
 }> {
   const t = await getTranslations('movements.links')
   const format = await getFormat()
-  const [expenses, incomes, running] = await Promise.all([
-    linkCandidates(userId, 'expense', undefined, RECENT),
-    linkCandidates(userId, 'income', undefined, RECENT),
-    listCommitments(userId, true),
+  const [expenses, incomes, { commitments: running }] = await Promise.all([
+    linkCandidates(context.userId, 'expense', undefined, RECENT),
+    linkCandidates(context.userId, 'income', undefined, RECENT),
+    commitmentsOf(context, { sort: { field: 'next', direction: 'asc' } }),
   ])
   return {
     claims: await Promise.all(
@@ -127,7 +129,7 @@ export async function linkChoices(
       .map((c) => ({
         value: `reserve:${c.id}`,
         label: t('commitmentOption', { label: c.label, kind: c.kind }),
-        search: { texts: [c.label], amounts: [Number(c.amount)] },
+        search: { texts: [c.label], amounts: [Number(c.amount.amount)] },
       })),
     incomes: await movementChoices('income', incomes, actorName),
   }

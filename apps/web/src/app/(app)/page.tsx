@@ -1,4 +1,10 @@
-import { accounts as accountsOf, cards as cardsOf, dailyBalance, wealthChange } from '@abacus/application'
+import {
+  accounts as accountsOf,
+  cards as cardsOf,
+  commitments as commitmentsOf,
+  dailyBalance,
+  wealthChange,
+} from '@abacus/application'
 import type { ThresholdMeasure } from '@abacus/core/domain'
 import {
   type ActivityAlert,
@@ -7,11 +13,6 @@ import {
   isThresholdAlert,
 } from '@abacus/core/services/activityAlerts'
 import { openClaims } from '@abacus/core/services/advances'
-import {
-  listCommitmentsWithProgress,
-  monthlyEquivalentEur,
-  pendingOccurrences,
-} from '@abacus/core/services/commitments'
 import { holdingsValue } from '@abacus/core/services/investments'
 import type { BreakdownRow } from '@abacus/core/services/reports'
 import { firstDeclaredDay, flowTotals, monthlyFlows, spendingBreakdown } from '@abacus/core/services/reports'
@@ -75,9 +76,8 @@ export default async function OverviewPage({
     monthly,
     breakdown,
     byGroup,
-    pending,
     advances,
-    commitments,
+    { commitments: active, totals: committed, pending },
     alerts,
     cards,
   ] = await Promise.all([
@@ -90,14 +90,12 @@ export default async function OverviewPage({
     monthlyFlows(userId, shiftMonths(now, -11), now, reading),
     spendingBreakdown(userId, period.from, period.to, 'category', 'expense', reading),
     spendingBreakdown(userId, period.from, period.to, 'categoryGroup', 'expense', reading),
-    pendingOccurrences(userId),
     openClaims(userId),
-    listCommitmentsWithProgress(userId),
+    commitmentsOf(context, { sort: { field: 'next', direction: 'asc' } }),
     activityAlerts(userId, now),
     cardsOf(context, {}),
   ])
 
-  const active = commitments.filter((c) => !c.cancelledOn)
   const subscriptions = active.filter((c) => c.kind === 'subscription' && c.direction === 'outgoing')
   const financings = active.filter((c) => c.kind === 'financing')
   // Only what reached its date is to do: the coming period's occurrences are
@@ -106,8 +104,8 @@ export default async function OverviewPage({
   // A placement's occurrence is confirmed where it buys, so it counts as its
   // own line rather than among the debits.
   const pendingPlacements = due.filter((p) => p.placement !== null)
-  const pendingOut = due.filter((p) => p.commitment.direction === 'outgoing' && p.placement === null)
-  const pendingIn = due.filter((p) => p.commitment.direction === 'incoming')
+  const pendingOut = due.filter((p) => p.direction === 'outgoing' && p.placement === null)
+  const pendingIn = due.filter((p) => p.direction === 'incoming')
 
   if (accounts.length === 0 || firstDay === null) {
     const steps: Step[] = [
@@ -165,12 +163,6 @@ export default async function OverviewPage({
   const expenseGross = Number(totals.expenseGross)
   const income = Number(totals.income)
   const saved = income - expenseNet
-  // Saving is not cost: a scheduled placement leaves the account like a
-  // subscription, but the money stays the user's, so it is counted in
-  // Placements and not here.
-  const monthlyCommitted = active
-    .filter((c) => c.direction === 'outgoing' && c.kind !== 'investment_plan')
-    .reduce((sum, c) => sum + monthlyEquivalentEur(c), 0)
   // What is owed back, not what was spent: an advance covers a share of its
   // expense, so the claim is that share minus what already came back.
   // A statement whose debit is expected by now waits for its day to be stated,
@@ -279,7 +271,10 @@ export default async function OverviewPage({
           />
           <Figure
             label={t('figures.committed')}
-            value={monthlyCommitted}
+            // Saving is not cost: a scheduled placement leaves the account like a
+            // subscription, but the money stays the user's, so it is counted in
+            // Placements and not here.
+            value={Number(committed.monthlyCost.amount)}
             decimals={2}
             per={t('figures.perMonth')}
             href="/recurring-expenses?from=overview"
@@ -432,53 +427,50 @@ export default async function OverviewPage({
             <EmptyLine>{t('upcoming.empty')}</EmptyLine>
           ) : (
             <div className="flex flex-col divide-y divide-border">
-              {[...active]
-                .sort((a, b) => a.nextDueOn.localeCompare(b.nextDueOn))
-                .slice(0, 6)
-                .map((c) => (
-                  <Link
-                    key={c.id}
-                    href={
-                      c.direction === 'incoming'
-                        ? '/recurring-income?from=overview'
-                        : '/recurring-expenses?from=overview'
-                    }
-                    // On a phone the date and the judgment drop under the name, so
-                    // the name is not cut to make room for them.
-                    className="group -mx-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 rounded-md px-2 py-2.5 hover:bg-secondary/40 sm:grid-cols-[4.5rem_minmax(0,1fr)_auto_7rem]"
-                  >
-                    <span className="col-start-1 row-start-2 font-mono text-[12px] text-faint tabular sm:row-start-1">
-                      {format.date(c.nextDueOn)}
-                    </span>
-                    <span className="col-start-1 row-start-1 truncate text-[13.5px] sm:col-start-2">
-                      {c.label}
-                      {c.kind === 'financing' && c.progress && (
-                        <span className="ml-2 text-[12px] text-faint">
-                          {t('upcoming.installments', {
-                            paid: c.progress.paidInstallments,
-                            total: c.installmentsTotal ?? '',
-                          })}
-                        </span>
-                      )}
-                    </span>
-                    {c.judgment && c.direction === 'outgoing' && (
-                      <Badge
-                        variant={JUDGMENT_VARIANT[c.judgment]}
-                        className="col-start-2 row-start-2 justify-self-end sm:col-start-3 sm:row-start-1"
-                      >
-                        {t(`upcoming.judgments.${c.judgment}`)}
-                      </Badge>
+              {active.slice(0, 6).map((c) => (
+                <Link
+                  key={c.id}
+                  href={
+                    c.direction === 'incoming'
+                      ? '/recurring-income?from=overview'
+                      : '/recurring-expenses?from=overview'
+                  }
+                  // On a phone the date and the judgment drop under the name, so
+                  // the name is not cut to make room for them.
+                  className="group -mx-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 rounded-md px-2 py-2.5 hover:bg-secondary/40 sm:grid-cols-[4.5rem_minmax(0,1fr)_auto_7rem]"
+                >
+                  <span className="col-start-1 row-start-2 font-mono text-[12px] text-faint tabular sm:row-start-1">
+                    {format.date(c.nextDueOn)}
+                  </span>
+                  <span className="col-start-1 row-start-1 truncate text-[13.5px] sm:col-start-2">
+                    {c.label}
+                    {c.kind === 'financing' && c.progress && (
+                      <span className="ml-2 text-[12px] text-faint">
+                        {t('upcoming.installments', {
+                          paid: c.progress.paid,
+                          total: c.installmentsTotal ?? '',
+                        })}
+                      </span>
                     )}
-                    <span
-                      className={`col-start-2 row-start-1 text-right font-mono text-[13px] font-semibold tabular sm:col-start-4 ${
-                        c.direction === 'incoming' ? 'text-good' : ''
-                      }`}
+                  </span>
+                  {c.judgment && c.direction === 'outgoing' && (
+                    <Badge
+                      variant={JUDGMENT_VARIANT[c.judgment]}
+                      className="col-start-2 row-start-2 justify-self-end sm:col-start-3 sm:row-start-1"
                     >
-                      {c.direction === 'incoming' ? '+' : '−'}
-                      {format.eur(Number(c.amount), 2)}
-                    </span>
-                  </Link>
-                ))}
+                      {t(`upcoming.judgments.${c.judgment}`)}
+                    </Badge>
+                  )}
+                  <span
+                    className={`col-start-2 row-start-1 text-right font-mono text-[13px] font-semibold tabular sm:col-start-4 ${
+                      c.direction === 'incoming' ? 'text-good' : ''
+                    }`}
+                  >
+                    {c.direction === 'incoming' ? '+' : '−'}
+                    {format.eur(Number(c.amount.amount), 2)}
+                  </span>
+                </Link>
+              ))}
             </div>
           )}
         </Block>

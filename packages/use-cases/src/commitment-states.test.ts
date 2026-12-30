@@ -297,3 +297,57 @@ as('a gesture refused comes back to its list with its reason', busy, async (read
     assert.equal(await page.getByText('Le montant est refusé', { exact: true }).count(), 0, path)
   }
 })
+
+as(
+  'a plan written out of order is read from its oldest line',
+  async (steps) => {
+    await anAccount(steps)
+    await aPurchase(steps)
+    await steps.createFinancing({
+      label: 'Cuisine',
+      creditor: 'Meubles Martin',
+      ...checking,
+      total: eur('600.00'),
+      instalments: 3,
+      firstDueOn: '2026-08-20',
+      plan: [
+        { dueOn: '2026-08-20', amount: eur('100.00') },
+        { dueOn: '2026-06-10', amount: eur('200.00') },
+        { dueOn: '2026-07-12', amount: eur('300.00') },
+      ],
+    })
+  },
+  async (read, page) => {
+    assert.match(await read('/'), /\| 10\/06\/26 \| Cuisine0\/3 échéances \| −200,00 €$/)
+    const expenses = await read('/recurring-expenses')
+    assert.match(expenses, /^Coût mensuel \| 200,00€\/mois \|/)
+    assert.match(expenses, /\| 0% \| Cuisine \| 0 sur 3 · reste 600 € sur 600 € \| −200,00 €$/)
+    const rail = page.getByRole('button', { name: 'Cuisine : 1 échéance à confirmer, prochaine le 12/07/26' })
+    assert.equal(await rail.count(), 1)
+  },
+)
+
+as(
+  'two lines that tie read by name, wherever they are listed',
+  async (steps) => {
+    await anAccount(steps)
+    await aPurchase(steps)
+    // Neither the order they were declared in nor its reverse.
+    for (const label of ['Musique', 'Zoo', 'Aquarium'])
+      await steps.createSubscription({
+        label,
+        payee: 'Atelier Sud',
+        ...checking,
+        amount: eur('10.00'),
+        firstDueOn: '2026-06-08',
+      })
+  },
+  async (read) => {
+    const inOrder = (text: string) => text.match(/Musique|Zoo|Aquarium/g)
+    const byName = ['Aquarium', 'Musique', 'Zoo']
+    assert.deepEqual(inOrder(await read('/')), byName)
+    // To confirm first, then the lines, whichever way the order runs.
+    for (const query of ['', '?subscriptions=next-desc'])
+      assert.deepEqual(inOrder(await read(`/recurring-expenses${query}`)), [...byName, ...byName], query)
+  },
+)

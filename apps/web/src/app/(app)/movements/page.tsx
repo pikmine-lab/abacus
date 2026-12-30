@@ -127,8 +127,8 @@ export default async function MovementsPage({
   }))
 
   const [links, rows] = await Promise.all([
-    linkChoices(userId, claims, actorName),
-    movementRows(userId, movements, { accounts, actors, categories, cards }),
+    linkChoices(context, claims, actorName),
+    movementRows(context, movements, { accounts, actors, categories, cards }),
   ])
   const first = { rows, next }
 

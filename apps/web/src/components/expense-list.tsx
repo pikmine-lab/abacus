@@ -1,7 +1,6 @@
-import { monthlyEquivalentEur } from '@abacus/core/services/commitments'
+import type { CommitmentRead } from '@abacus/application'
 import { CreditCardIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import type { CommitmentWithProgress } from '@/components/commitment-blocks'
 import { type CommitmentOptions, JudgmentSelect } from '@/components/commitment-forms'
 import { CommitmentRail, CommitmentRailAxis } from '@/components/commitment-rail'
 import { CommitmentRowActions } from '@/components/commitment-row-actions'
@@ -154,7 +153,7 @@ export function ExpenseRow({
   today,
   options,
 }: {
-  commitment: CommitmentWithProgress
+  commitment: CommitmentRead
   marks: RailMark[]
   /** The card it is billed to, when it is not a direct debit. */
   cardName: string | null
@@ -167,11 +166,12 @@ export function ExpenseRow({
   const format = useFormat()
   const financing = c.kind === 'financing'
   const ring = financing && c.progress !== null
-  const foreign = c.currency !== 'EUR'
+  const { currency } = c.amount
+  const foreign = currency !== 'EUR'
   const monthly = c.periodUnit === 'month' && c.periodCount === 1
   // Amounts read in the billing currency; only the monthly hint converts.
-  const inCurrency = (value: number, decimals = 0) =>
-    foreign ? format.money(value, c.currency, decimals) : format.eur(value, decimals)
+  const inCurrency = (value: string, decimals = 0) =>
+    foreign ? format.money(value, currency, decimals) : format.eur(value, decimals)
   const accountName = (id: string) => options.accounts.find((a) => a.id === id)?.name ?? ''
   const actorName = (id: string) => options.actors.find((a) => a.id === id)?.name ?? ''
   // Partly paid back by others: the row keeps what leaves the account and says
@@ -180,14 +180,16 @@ export function ExpenseRow({
   const shares = c.shares
   // Claimed on its total: what came back covered of the installments paid,
   // and what came back ahead of the ones to come.
-  const coverage = c.progress?.coverage?.refunds ?? null
+  const refunds = c.coverage?.refunds
+  const covered = Number(refunds?.covered.amount ?? 0)
+  const ahead = Number(refunds?.ahead.amount ?? 0)
   // The ring reads the reserve with the claims: both are money that covers
   // the installments, whoever sent it. The row's lines say which is which.
   // The reserve is in euros and the plan in its own currency, so a plan billed
   // in another one keeps its ring in installments.
-  const ringCoverage = foreign ? null : (c.progress?.coverage ?? null)
+  const ringCoverage = foreign ? null : c.coverage
   const claimants = shares
-    .filter((share) => !share.perOccurrence && Number(share.refunded) > 0)
+    .filter((share) => !share.perOccurrence && Number(share.refunded.amount) > 0)
     .map((share) => actorName(share.debtorActorId))
     .join(', ')
   // The actor field is a name (it autocompletes on existing ones), so the row
@@ -201,14 +203,14 @@ export function ExpenseRow({
     engagedUntil: c.engagedUntil ?? '',
     accountId: c.accountId,
     cardId: c.cardId ?? undefined,
-    amount: Number(c.amount),
-    total: c.totalAmount === null ? undefined : Number(c.totalAmount),
+    amount: Number(c.amount.amount),
+    total: c.totalAmount === null ? undefined : Number(c.totalAmount.amount),
     shares: shares.map((share) => ({
       id: share.id,
       debtor: actorName(share.debtorActorId),
-      amount: Number(share.amount),
+      amount: Number(share.amount.amount),
       perOccurrence: share.perOccurrence,
-      refunded: Number(share.refunded),
+      refunded: Number(share.refunded.amount),
       lastRefundedOn: share.lastRefundedOn ?? undefined,
     })),
   }
@@ -225,12 +227,11 @@ export function ExpenseRow({
         {cardName}
       </span>
     ),
-    coverage && (coverage.covered > 0 || coverage.ahead > 0) && (
+    (covered > 0 || ahead > 0) && (
       <span key="coverage">
         {[
-          coverage.covered > 0 &&
-            t('coveredBy', { amount: format.eur(coverage.covered, 2), debtors: claimants }),
-          coverage.ahead > 0 && t('receivedAhead', { amount: format.eur(coverage.ahead, 2) }),
+          covered > 0 && t('coveredBy', { amount: format.eur(covered, 2), debtors: claimants }),
+          ahead > 0 && t('receivedAhead', { amount: format.eur(ahead, 2) }),
         ]
           .filter(Boolean)
           .join(' · ')}
@@ -242,24 +243,24 @@ export function ExpenseRow({
       <span key="reserve">
         {c.reserve.releasedOn
           ? t('reserveReleased', {
-              amount: format.eur(Number(c.reserve.remaining), 2),
+              amount: format.eur(c.reserve.remaining.amount, 2),
               date: format.date(c.reserve.releasedOn),
             })
           : t('reserveLeft', {
-              remaining: format.eur(Number(c.reserve.remaining), 2),
-              received: format.eur(Number(c.reserve.received), 2),
+              remaining: format.eur(c.reserve.remaining.amount, 2),
+              received: format.eur(c.reserve.received.amount, 2),
             })}
       </span>
     ),
     // A claim on the total that money came back on is told by the line above.
     ...shares
-      .filter((share) => share.perOccurrence || !coverage || (coverage.covered === 0 && coverage.ahead === 0))
+      .filter((share) => share.perOccurrence || (covered === 0 && ahead === 0))
       .map((share) => (
         <span key={share.id}>
           {t(share.perOccurrence ? 'expectedBackFrom' : 'owedOnTotal', {
             share: share.perOccurrence
-              ? inCurrency(Number(share.amount), 2)
-              : format.eur(Number(share.amount), 2),
+              ? inCurrency(share.amount.amount, 2)
+              : format.eur(share.amount.amount, 2),
             debtor: actorName(share.debtorActorId),
           })}
         </span>
@@ -267,8 +268,7 @@ export function ExpenseRow({
     (!monthly || foreign) && (
       <span key="rhythm">
         {t('rhythm', { unit: c.periodUnit, count: c.periodCount })}
-        {c.amountEur !== null &&
-          ` · ${t('monthlyApprox', { amount: format.eur(monthlyEquivalentEur(c), 2) })}`}
+        {c.monthlyEur !== null && ` · ${t('monthlyApprox', { amount: format.eur(c.monthlyEur.amount, 2) })}`}
       </span>
     ),
     // A move already declared: the only place it shows before its date.
@@ -280,13 +280,13 @@ export function ExpenseRow({
         })}
       </span>
     ),
-    c.progress && (
+    c.progress && c.totalAmount && (
       <span key="plan">
         {t.rich('list.progress', {
-          paid: c.progress.paidInstallments,
+          paid: c.progress.paid,
           count: c.installmentsTotal ?? 0,
-          remaining: inCurrency(c.progress.remainingDue),
-          total: inCurrency(Number(c.totalAmount)),
+          remaining: inCurrency(c.progress.remainingDue.amount),
+          total: inCurrency(c.totalAmount.amount),
           keep: (chunks) => <span className="whitespace-nowrap">{chunks}</span>,
           amount: (chunks) => <span className="font-mono text-muted-foreground tabular">{chunks}</span>,
         })}
@@ -313,15 +313,15 @@ export function ExpenseRow({
       <div className={cn(NAME_CELL, 'flex min-w-0 items-center gap-3')}>
         {ring && (
           <ProgressRing
-            done={c.progress!.paidInstallments}
+            done={c.progress!.paid}
             total={c.installmentsTotal ?? 0}
             coverage={
               ringCoverage
                 ? {
-                    paid: Number(c.progress!.paidTotal),
-                    total: Number(c.totalAmount),
-                    covered: ringCoverage.covered,
-                    ahead: ringCoverage.ahead,
+                    paid: Number(c.progress!.paidAmount.amount),
+                    total: Number(c.totalAmount?.amount ?? 0),
+                    covered: Number(ringCoverage.covered.amount),
+                    ahead: Number(ringCoverage.ahead.amount),
                   }
                 : undefined
             }
@@ -338,7 +338,7 @@ export function ExpenseRow({
         <CommitmentRail name={c.label} marks={marks} today={today} />
       </div>
       <span className={cn(AMOUNT_CELL, 'font-mono text-[13.5px] font-semibold whitespace-nowrap tabular')}>
-        −{inCurrency(Number(c.amount), 2)}
+        −{inCurrency(c.amount.amount, 2)}
       </span>
       {!financing && (
         <div
@@ -354,8 +354,8 @@ export function ExpenseRow({
         <CommitmentRowActions
           commitmentId={c.id}
           label={c.label}
-          amount={Number(c.amount)}
-          currency={c.currency}
+          amount={Number(c.amount.amount)}
+          currency={currency}
           kind={c.kind}
           incoming={false}
           accountId={c.accountId}

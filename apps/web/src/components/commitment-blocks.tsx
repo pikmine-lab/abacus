@@ -1,6 +1,4 @@
-import type { CommitmentReserve } from '@abacus/core/domain'
-import type { CommitmentWithEur, FinancingProgress } from '@abacus/core/services/commitments'
-import { monthlyEquivalentEur } from '@abacus/core/services/commitments'
+import type { CommitmentRead } from '@abacus/application'
 import { useTranslations } from 'next-intl'
 import { type CommitmentOptions, JudgmentSelect } from '@/components/commitment-forms'
 import { CommitmentRowActions } from '@/components/commitment-row-actions'
@@ -14,12 +12,6 @@ const JUDGMENT_VARIANT = {
   essential: 'secondary' as const,
   reducible: 'outline' as const,
   to_cancel: 'default' as const,
-}
-
-export type CommitmentWithProgress = CommitmentWithEur & {
-  progress: FinancingProgress | null
-  /** Money received for it, and what its occurrences drew. */
-  reserve: CommitmentReserve | null
 }
 
 /**
@@ -38,7 +30,7 @@ export function CommitmentRow({
   options,
   placement,
 }: {
-  commitment: CommitmentWithProgress
+  commitment: CommitmentRead
   showJudgment: boolean
   /** Financings only: the written plan, revised from the row's menu. */
   schedule?: ScheduleLine[]
@@ -56,10 +48,11 @@ export function CommitmentRow({
   const incoming = c.direction === 'incoming'
   const financing = c.kind === 'financing'
   const plan = c.kind === 'investment_plan'
-  const foreign = c.currency !== 'EUR'
+  const { currency } = c.amount
+  const foreign = currency !== 'EUR'
   // Amounts read in the billing currency; only the monthly hint converts.
-  const inCurrency = (value: number, decimals = 0) =>
-    foreign ? format.money(value, c.currency, decimals) : format.eur(value, decimals)
+  const inCurrency = (value: string, decimals = 0) =>
+    foreign ? format.money(value, currency, decimals) : format.eur(value, decimals)
   const accountName = (id: string) => options?.accounts.find((a) => a.id === id)?.name ?? ''
   // The actor field is a name (it autocompletes on existing ones), so the row
   // resolves it from the list it was handed.
@@ -79,9 +72,7 @@ export function CommitmentRow({
       data-commitment={c.id}
       className="flex items-center gap-3 py-3 transition-colors data-[focused=true]:bg-secondary"
     >
-      {financing && c.progress && (
-        <ProgressRing done={c.progress.paidInstallments} total={c.installmentsTotal ?? 0} />
-      )}
+      {financing && c.progress && <ProgressRing done={c.progress.paid} total={c.installmentsTotal ?? 0} />}
 
       <div className="flex min-w-0 flex-col gap-0.5">
         <div className="flex flex-wrap items-baseline gap-2">
@@ -94,8 +85,8 @@ export function CommitmentRow({
           <span>
             {t('row.perPeriod', { unit: c.periodUnit, count: c.periodCount })}
             {(c.periodUnit !== 'month' || foreign) &&
-              c.amountEur !== null &&
-              ` · ${t('monthlyApprox', { amount: format.eur(monthlyEquivalentEur(c), 2) })}`}
+              c.monthlyEur !== null &&
+              ` · ${t('monthlyApprox', { amount: format.eur(c.monthlyEur.amount, 2) })}`}
           </span>
           <span>{t('nextOn', { date: format.date(c.nextDueOn) })}</span>
           {showJudgment && c.judgmentNote && (
@@ -110,13 +101,13 @@ export function CommitmentRow({
               })}
             </span>
           )}
-          {financing && c.progress && (
+          {financing && c.progress && c.totalAmount && (
             <span>
               {t.rich('row.progress', {
-                paid: c.progress.paidInstallments,
+                paid: c.progress.paid,
                 count: c.installmentsTotal ?? 0,
-                remaining: inCurrency(c.progress.remainingDue),
-                total: inCurrency(Number(c.totalAmount)),
+                remaining: inCurrency(c.progress.remainingDue.amount),
+                total: inCurrency(c.totalAmount.amount),
                 amount: (chunks) => <span className="font-mono text-muted-foreground tabular">{chunks}</span>,
               })}
             </span>
@@ -140,7 +131,7 @@ export function CommitmentRow({
         }`}
       >
         {incoming ? '+' : '−'}
-        {inCurrency(Number(c.amount), 2)}
+        {inCurrency(c.amount.amount, 2)}
       </span>
 
       {showJudgment && <JudgmentSelect commitmentId={c.id} value={c.judgment} />}
@@ -148,8 +139,8 @@ export function CommitmentRow({
       <CommitmentRowActions
         commitmentId={c.id}
         label={c.label}
-        amount={Number(c.amount)}
-        currency={c.currency}
+        amount={Number(c.amount.amount)}
+        currency={currency}
         kind={c.kind}
         incoming={incoming}
         accountId={c.accountId}

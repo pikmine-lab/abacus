@@ -1,5 +1,5 @@
-import { addPeriod } from '@abacus/core/domain/period'
-import type { CommitmentWithProgress } from '@/components/commitment-blocks'
+import type { CommitmentRead } from '@abacus/application'
+import { addPeriod } from '@abacus/application/vocabulary'
 import type { ScheduleLine } from '@/components/financing-schedule-form'
 import { daysBetween } from '@/lib/utils'
 
@@ -25,7 +25,7 @@ export interface RailMark {
  * next due date by its own rhythm.
  */
 export function railMarks(
-  c: CommitmentWithProgress,
+  c: Pick<CommitmentRead, 'nextDueOn' | 'periodUnit' | 'periodCount'>,
   schedule: ScheduleLine[] | undefined,
   now: string,
 ): RailMark[] {

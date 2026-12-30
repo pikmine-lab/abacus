@@ -70,7 +70,7 @@ export interface MovementRow {
 }
 
 export async function movementRows(
-  userId: string,
+  context: Context,
   movements: MovementRead[],
   names: Names,
 ): Promise<MovementRow[]> {
@@ -84,7 +84,7 @@ export async function movementRows(
     named(names.categories),
     named(names.cards),
   ]
-  const labels = await refundLabels(userId, movements, new Map(names.actors.map((a) => [a.id, a.name])))
+  const labels = await refundLabels(context, movements, new Map(names.actors.map((a) => [a.id, a.name])))
   return movements.map((m) => {
     const isTransfer = m.kind === 'transfer'
     const isIncome = m.kind === 'income'
@@ -129,7 +129,7 @@ export async function movementPage(context: Context, input: MovementInput) {
     cardsOf(context, {}),
   ])
   return {
-    rows: await movementRows(context.userId, movements, { accounts, actors, categories, cards }),
+    rows: await movementRows(context, movements, { accounts, actors, categories, cards }),
     next,
   }
 }

@@ -1,13 +1,6 @@
-import { accounts as accountsOf } from '@abacus/application'
+import { accounts as accountsOf, commitments as commitmentsOf } from '@abacus/application'
+import { COMMITMENT_SORTS, DEFAULT_COMMITMENT_SORT } from '@abacus/application/vocabulary'
 import { listActivities } from '@abacus/core/services/catalog'
-import {
-  COMMITMENT_SORTS,
-  DEFAULT_COMMITMENT_SORT,
-  listCommitmentsWithProgress,
-  monthlyEquivalentEur,
-  pendingOccurrences,
-  sortCommitments,
-} from '@abacus/core/services/commitments'
 import {
   assetPrices,
   DEFAULT_OPERATION_SORT,
@@ -92,7 +85,7 @@ export default async function InvestmentsPage({
   // last of thirty, not the first one ever declared.
   const firstOperation = await firstOperationOn(userId)
   const from = firstOperation ? resolveChartWindow(params, now, firstOperation).from : now
-  const [accounts, held, assets, quotes, series, operations, commitments, pending, activities] =
+  const [accounts, held, assets, quotes, series, operations, { commitments, totals, pending }, activities] =
     await Promise.all([
       accountsOf(context, {}),
       portfolio(userId, positionSort.current),
@@ -102,8 +95,7 @@ export default async function InvestmentsPage({
       listOperations(userId, { sort: operationSort.current, limit: OPERATION_PAGE }),
       // Cancelled ones left out: a stopped placement is history, and this page
       // is read for what is running.
-      listCommitmentsWithProgress(userId, true),
-      pendingOccurrences(userId),
+      commitmentsOf(context, { sort: planSort.current }),
       listActivities(userId),
     ])
   const investmentAccounts = accounts.filter((a) => a.behavior === 'investment' && !a.closedOn)
@@ -144,7 +136,6 @@ export default async function InvestmentsPage({
   // Scheduled placements: declared once here, and each occurrence confirmed
   // here too, because that confirmation buys.
   const plans = commitments.filter((c) => c.kind === 'investment_plan')
-  const monthlyInvested = plans.reduce((sum, c) => sum + monthlyEquivalentEur(c), 0)
   const pendingPlacements = pending.filter((p) => p.placement !== null)
   const placementOptions: PlacementOptions = {
     accounts: accounts.filter((a) => !a.closedOn).map((a) => ({ id: a.id, name: a.name })),
@@ -272,9 +263,9 @@ export default async function InvestmentsPage({
                     <Figure
                       compact
                       label={t('page.scheduled')}
-                      value={monthlyInvested}
+                      value={Number(totals.monthlyInvested.amount)}
                       per={t('page.perMonth')}
-                      note={t('page.scheduledYearly', { amount: format.eur(monthlyInvested * 12) })}
+                      note={t('page.scheduledYearly', { amount: format.eur(totals.yearlyInvested.amount) })}
                     />
                   )}
                 </FigureRow>
@@ -292,18 +283,19 @@ export default async function InvestmentsPage({
                         today={now}
                         aheadInPanel
                         items={pendingPlacements.map((p) => ({
-                          commitmentId: p.commitment.id,
-                          label: p.commitment.label,
+                          commitmentId: p.commitmentId,
+                          installmentId: p.installmentId,
+                          label: p.label,
                           dueOn: p.dueOn,
-                          periodUnit: p.commitment.periodUnit,
+                          periodUnit: p.periodUnit,
                           ahead: p.ahead,
-                          amount: p.amount,
-                          currency: p.commitment.currency,
+                          amount: Number(p.amount.amount),
+                          currency: p.amount.currency,
                           incoming: false,
                           account: accountNames.get(p.accountId) ?? '',
                           placement: {
                             targetAccount: accountNames.get(p.placement!.targetAccountId) ?? '',
-                            asset: assetNames.get(p.placement!.assetId) ?? '',
+                            asset: assetNames.get(p.placement!.assetId ?? '') ?? '',
                           },
                         }))}
                       />
@@ -422,7 +414,7 @@ export default async function InvestmentsPage({
                 }
               >
                 <Rows>
-                  {sortCommitments(plans, planSort.current).map((plan) => (
+                  {plans.map((plan) => (
                     <CommitmentRow
                       key={plan.id}
                       commitment={plan}
