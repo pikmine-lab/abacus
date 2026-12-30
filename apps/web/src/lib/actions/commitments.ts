@@ -3,12 +3,12 @@
 import {
   cancelCommitment,
   changeCommitmentAccount,
+  changeCommitmentPrice,
   judgeSubscription,
   reviseSchedule,
 } from '@abacus/application'
 import type { Judgment } from '@abacus/application/vocabulary'
 import {
-  changeAmount,
   confirmNextOccurrence,
   createFinancing,
   createInvestmentPlan,
@@ -305,7 +305,7 @@ export async function changeCommitmentAccountAction(
 }
 
 export async function changePriceAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const n = await numbersOf(formData)
   const invalid = await checkFields(formData, [
     { name: 'amount', kind: 'amount' },
@@ -313,8 +313,11 @@ export async function changePriceAction(_prev: FormState, formData: FormData): P
   ])
   if (invalid) return { fields: invalid }
   try {
-    await changeAmount(userId, str(formData, 'commitmentId'), n.num('amount'), str(formData, 'effectiveOn'), {
+    await changeCommitmentPrice(context, {
+      id: str(formData, 'commitmentId'),
+      amount: n.amount('amount'),
       currency: opt(formData, 'currency'),
+      effectiveOn: str(formData, 'effectiveOn'),
     })
   } catch (e) {
     return { error: await refusal(e) }
