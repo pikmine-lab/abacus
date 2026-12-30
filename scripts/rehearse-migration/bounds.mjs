@@ -51,10 +51,17 @@ export const BOUNDS = [
   field('ledger.balance_check', 'declared_balance', ...onCheck('declaredBalance')),
   field('ledger.balance_check', 'note', ...onCheck('note')),
 
-  field('ledger.movement', 'happened_on', ...onMovement('happenedOn')),
+  field('ledger.movement', 'happened_on', ...onMovement('happenedOn'), 'occurrence.confirm.happenedOn'),
   field('ledger.movement', 'purchased_on', ...onMovement('happenedOn')),
   field('ledger.movement', 'accrual_month', ...onMovement('accrualMonth')),
-  field('ledger.movement', 'amount', ...onMovement('amount'), ...onMovement('eurAmount')),
+  field(
+    'ledger.movement',
+    'amount',
+    ...onMovement('amount'),
+    ...onMovement('eurAmount'),
+    'occurrence.confirm.amount',
+    'occurrence.confirm.eurAmount',
+  ),
   field('ledger.movement', 'original_amount', ...onMovement('amount')),
   field('ledger.movement', 'currency', ...onMovement('currency')),
   field('ledger.movement', 'original_currency', ...onMovement('currency')),
@@ -88,7 +95,13 @@ export const BOUNDS = [
     ...onCommitment('periodCount'),
     'commitment.edit.periodCount',
   ),
-  field('commitments.commitment', 'next_due_on', ...onCommitment('firstDueOn')),
+  field(
+    'commitments.commitment',
+    'next_due_on',
+    ...onCommitment('firstDueOn'),
+    'occurrence.confirm.dueOn',
+    'occurrence.skip.dueOn',
+  ),
   field('commitments.commitment', 'judgment', 'subscription.create.judgment', 'subscription.judge.judgment'),
   field(
     'commitments.commitment',
@@ -128,6 +141,11 @@ export const BOUNDS = [
                                         'amount', amount::text, 'perOccurrence', per_occurrence)) as value
       from advance_share where commitment_id is not null group by commitment_id`,
   },
+  // The line a person has in front of them is told by its day, and paid what it says.
+  field('commitments.financing_installment', 'due_on', 'occurrence.confirm.dueOn'),
+  field('commitments.financing_installment', 'amount', 'occurrence.confirm.amount'),
+  field('investment_operation', 'quantity', 'occurrence.confirm.quantity'),
+  field('investment_operation', 'amount', 'occurrence.confirm.investedAmount'),
 ]
 
 /** The fields that no stored value can be read against, and why. */
