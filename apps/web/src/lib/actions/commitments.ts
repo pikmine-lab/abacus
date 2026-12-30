@@ -4,17 +4,17 @@ import {
   cancelCommitment,
   changeCommitmentAccount,
   changeCommitmentPrice,
+  confirmOccurrence,
   judgeSubscription,
   reviseSchedule,
+  skipOccurrence,
 } from '@abacus/application'
 import type { Judgment } from '@abacus/application/vocabulary'
 import {
-  confirmNextOccurrence,
   createFinancing,
   createInvestmentPlan,
   createSubscription,
   editCommitment,
-  skipNextOccurrence,
 } from '@abacus/core/services/commitments'
 import { getTranslations } from 'next-intl/server'
 import { assetIdFrom } from '@/lib/actions/assets'
@@ -178,20 +178,21 @@ export async function reviseScheduleAction(_prev: FormState, formData: FormData)
 }
 
 export async function confirmOccurrenceAction(formData: FormData): Promise<void> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const n = await numbersOf(formData)
   try {
-    await confirmNextOccurrence(userId, str(formData, 'commitmentId'), {
-      amount: opt(formData, 'amount') ? n.num('amount') : undefined,
+    await confirmOccurrence(context, {
+      id: str(formData, 'commitmentId'),
+      amount: n.optAmount('amount'),
       happenedOn: opt(formData, 'date'),
       // "It is the new normal": historises the change instead of treating it
       // as a one-off month.
-      updateReference: formData.get('newAmount') !== null,
-      eurAmount: n.optNum('eurAmount'),
+      usualFromNowOn: formData.get('newAmount') !== null,
+      eurAmount: n.optAmount('eurAmount'),
       // A placement also buys: the quantity is required there, and the amount
       // invested only differs when the broker left a remainder in cash.
-      quantity: n.optNum('quantity'),
-      investedAmount: n.optNum('investedAmount'),
+      quantity: n.optAmount('quantity'),
+      investedAmount: n.optAmount('investedAmount'),
     })
   } catch (e) {
     errorRedirect(formData, await refusal(e))
@@ -200,9 +201,9 @@ export async function confirmOccurrenceAction(formData: FormData): Promise<void>
 }
 
 export async function skipOccurrenceAction(formData: FormData): Promise<void> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   try {
-    await skipNextOccurrence(userId, str(formData, 'commitmentId'))
+    await skipOccurrence(context, { id: str(formData, 'commitmentId') })
   } catch (e) {
     errorRedirect(formData, await refusal(e))
   }
