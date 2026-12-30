@@ -60,8 +60,6 @@
     "share.refund",
     "share.close",
     "financing.revise-schedule",
-    "occurrence.confirm",
-    "occurrence.skip",
     "invoice.declare",
     "invoice.correct",
     "invoice.remind",
