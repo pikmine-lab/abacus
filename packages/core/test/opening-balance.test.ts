@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import type { DomainError } from '../src/domain/errors.ts'
-import { createAccount, editAccount, listAccounts } from '../src/services/accounts.ts'
+import { createAccount, listAccounts } from '../src/services/accounts.ts'
 import { createActor } from '../src/services/actors.ts'
 import { recordBalanceCheck } from '../src/services/balanceChecks.ts'
 import {
@@ -48,39 +47,6 @@ test('an account taken over starts at what it already held, and no flow says so'
   const totals = await flowTotals(user, '2026-01-01', '2026-02-28')
   assert.equal(totals.income, '0.00')
   assert.equal(totals.expenseGross, '200.00')
-})
-
-test('an opening is corrected like anything else, and needs the day it holds from', async () => {
-  const user = await seedUser()
-  const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
-  assert.equal((await listAccounts(user))[0]!.balance, '0.00')
-
-  await assert.rejects(
-    editAccount(user, account.id, { openingBalance: 1200 }),
-    (e: DomainError) => e.code === 'opening_needs_its_day',
-  )
-  await assert.rejects(
-    createAccount({
-      userId: user,
-      name: 'Other',
-      behavior: 'payment',
-      openingBalance: 1200,
-    }),
-    (e: DomainError) => e.code === 'opening_needs_its_day',
-  )
-
-  // A statement read wrong is the likeliest correction: 1200 was 1250.
-  await editAccount(user, account.id, { openingBalance: 1200, openedOn: '2026-01-05' })
-  await editAccount(user, account.id, { openingBalance: 1250 })
-  const [corrected] = await listAccounts(user)
-  assert.equal(corrected!.openingBalance, '1250.00')
-  assert.equal(corrected!.balance, '1250.00')
-
-  // Overdrawn is a legitimate takeover, and clearing the opening is too.
-  await editAccount(user, account.id, { openingBalance: -80 })
-  assert.equal((await listAccounts(user))[0]!.balance, '-80.00')
-  await editAccount(user, account.id, { openingBalance: 0 })
-  assert.equal((await listAccounts(user))[0]!.balance, '0.00')
 })
 
 test('on an investment account the opening is cash put in, never performance', async () => {

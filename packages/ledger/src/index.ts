@@ -4,6 +4,8 @@
  * that hold it all against the bank. The balance of an account is defined here
  * and nowhere else.
  *
+ * - `createAccount`, `editAccount`, `closeAccount` and `reopenAccount` keep the
+ *   accounts; each says above it what it refuses.
  * - `listAccounts`, `balancesOn`, `balanceOf` and `balanceSeries` give what the
  *   accounts hold, on a day or day by day, all from the same entries.
  *   `defaultWindow` and `firstDeclaredDay` give the days worth drawing.
@@ -19,6 +21,14 @@
  * This module depends on no other. What another one attaches to a movement or
  * to an actor is not read here.
  */
+export {
+  type AccountEdit,
+  closeAccount,
+  createAccount,
+  editAccount,
+  type NewAccount,
+  reopenAccount,
+} from './accounts.ts'
 export {
   balanceOf,
   balanceSeries,
@@ -51,13 +61,18 @@ export {
 export { cardStatements, confirmStatement, type Statement } from './statements.ts'
 export {
   ACCOUNT_BEHAVIORS,
+  ACCOUNT_SORTS,
   type AccountBehavior,
+  type AccountSortField,
+  type CheckedAccount,
   DAY_SHIFTS,
   type DayShift,
   DEBIT_MODES,
+  DEFAULT_ACCOUNT_SORT,
   type DebitMode,
   debitDateOf,
   isValidOn,
   MOVEMENT_KINDS,
   type MovementKind,
+  sortAccounts,
 } from './vocabulary.ts'

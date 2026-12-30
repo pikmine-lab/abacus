@@ -1,6 +1,8 @@
+import { type SortChoice, type SortFields, sortBy } from '@abacus/platform/sort'
+
 /**
- * The closed values of the ledger. Nothing here reaches the database, so a
- * component running in the browser can import it.
+ * The closed values of the ledger, and how its short lists are ordered. Nothing
+ * here reaches the database, so a component running in the browser can import it.
  */
 export { type CardSchedule, debitDateOf, isValidOn } from './calendar.ts'
 
@@ -19,3 +21,41 @@ export type DebitMode = (typeof DEBIT_MODES)[number]
 /** Where a scheduled day goes when it falls on a weekend. */
 export const DAY_SHIFTS = ['none', 'previous', 'next'] as const
 export type DayShift = (typeof DAY_SHIFTS)[number]
+
+/**
+ * What a list of accounts offers to be ordered on. The name is the default: an
+ * account is looked up before it is compared.
+ */
+export type AccountSortField = 'name' | 'balance' | 'checked'
+
+export const ACCOUNT_SORTS: SortFields<AccountSortField> = {
+  name: 'asc',
+  balance: 'desc',
+  // Oldest check first: this criterion is read to find what to check next.
+  checked: 'asc',
+}
+
+export const DEFAULT_ACCOUNT_SORT: SortChoice<AccountSortField> = { field: 'name', direction: 'asc' }
+
+/** One account and the day its balance was last checked, which is what `checked` ranks on. */
+export interface CheckedAccount {
+  account: { name: string; balance: string }
+  lastCheckedOn: string | null
+}
+
+export function sortAccounts<T extends CheckedAccount>(
+  items: T[],
+  sort: SortChoice<AccountSortField> = DEFAULT_ACCOUNT_SORT,
+): T[] {
+  return sortBy(
+    items,
+    ({ account, lastCheckedOn }) => {
+      if (sort.field === 'balance') return Number(account.balance)
+      // Never checked is not unknown, which would sort last both ways: it is the
+      // oldest a check can be, and the account that most needs one.
+      if (sort.field === 'checked') return lastCheckedOn ?? ''
+      return account.name
+    },
+    sort.direction,
+  )
+}

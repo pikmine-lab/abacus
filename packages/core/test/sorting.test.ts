@@ -2,15 +2,8 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import { today } from '../src/domain/period.ts'
 import { resolveSort } from '../src/domain/sort.ts'
-import {
-  ACCOUNT_SORTS,
-  createAccount,
-  DEFAULT_ACCOUNT_SORT,
-  listAccounts,
-  sortAccounts,
-} from '../src/services/accounts.ts'
+import { createAccount } from '../src/services/accounts.ts'
 import { createActor } from '../src/services/actors.ts'
-import { recordBalanceCheck } from '../src/services/balanceChecks.ts'
 import { createCard } from '../src/services/cards.ts'
 import {
   CATEGORY_SORTS,
@@ -341,32 +334,6 @@ test('commitments group by account then by what pays them, subscriptions and fin
   )
 })
 
-test('accounts rank on their last check, the never checked one first', async () => {
-  const user = await seedUser()
-  const checked = await createAccount({ userId: user, name: 'Checked', behavior: 'payment' })
-  await createAccount({ userId: user, name: 'Never', behavior: 'savings' })
-  await recordBalanceCheck(user, checked.id, 0, '2026-03-31')
-
-  const state = (await listAccounts(user)).map((account) => ({
-    account,
-    lastCheckedOn: null as string | null,
-  }))
-  const withChecks = state.map((entry) =>
-    entry.account.id === checked.id ? { ...entry, lastCheckedOn: '2026-03-31' } : entry,
-  )
-
-  assert.deepEqual(
-    sortAccounts(withChecks, { field: 'checked', direction: 'asc' }).map((s) => s.account.name),
-    // Never pointed is not a missing value: it is the oldest a check can be,
-    // and the account that most needs one.
-    ['Never', 'Checked'],
-  )
-  assert.deepEqual(
-    sortAccounts(withChecks, { field: 'checked', direction: 'desc' }).map((s) => s.account.name),
-    ['Checked', 'Never'],
-  )
-})
-
 test('categories read grouped, and what has no group closes the list', async () => {
   const user = await seedUser()
   await createCategory(user, 'Rent', 'Home')
@@ -390,11 +357,6 @@ test('a criterion no list offers falls back to its default order', async () => {
     resolveSort(MOVEMENT_SORTS, DEFAULT_MOVEMENT_SORT, 'balance', 'desc'),
     DEFAULT_MOVEMENT_SORT,
   )
-  assert.deepEqual(resolveSort(ACCOUNT_SORTS, DEFAULT_ACCOUNT_SORT, 'balance', 'sideways'), {
-    field: 'balance',
-    // A direction that says nothing leaves the criterion's own default in place.
-    direction: 'desc',
-  })
   assert.deepEqual(resolveSort(COMMITMENT_SORTS, DEFAULT_COMMITMENT_SORT, undefined, 'asc'), {
     field: 'monthly',
     direction: 'desc',
