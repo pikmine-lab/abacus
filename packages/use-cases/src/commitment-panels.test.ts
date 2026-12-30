@@ -17,8 +17,8 @@ import { environment } from './environment/index.ts'
 
 /**
  * What the panels of a commitment write is what they show: the schedule they
- * preview, the fields a correction empties, and the question a confirmation
- * asks of an amount that is not the expected one.
+ * preview, the fund a placement looks up, the fields a correction empties, and
+ * the question a confirmation asks of an amount that is not the expected one.
  */
 
 type Session = Awaited<ReturnType<typeof signedInPage>>
@@ -40,11 +40,12 @@ before(async () => {
   preparation = await preparationDriver().open(user)
   arrange = preparation.steps as Steps
   await arrange.createAccount({ name: 'Compte courant', opening: eur('5000.00'), openedOn: '2026-01-01' })
+  await arrange.createInvestmentAccount({ name: 'PEA' })
   await arrange.createCategory({ name: 'Loisirs' })
   await arrange.createActivity({ name: 'Atelier', kind: 'business' })
 
   context = await contextFor(user.id)
-  checking = (await accounts(context, {}))[0]?.id as string
+  checking = (await accounts(context, {})).find(({ name }) => name === 'Compte courant')?.id as string
   const listed = await categories(context, {})
   leisure = listed.find((category) => category.name === 'Loisirs')?.id as string
   const visa = { name: 'Visa', accountId: checking, expiryMonth: '2029-09', debitMode: 'immediate' } as const
@@ -154,6 +155,31 @@ test('the schedule a financing is declared with is the one its panel previewed',
     { dueOn: '2026-07-15', amount: '333.33' },
     { dueOn: '2026-08-15', amount: '333.34' },
   ])
+})
+
+test('a fund looked up in the panel of a placement is followed once the placement is declared', async () => {
+  const followed = async () => (await arrange.readFollowedAssets()).map(({ name }) => name)
+  await open('/investments')
+  await page.getByRole('button', { name: 'Programmer un versement' }).click()
+  const panel = page.getByRole('dialog', { name: 'Versement programmé' })
+  const declare = async (from: string) => {
+    await chooseIn(panel, 'Compte prélevé', from)
+    await chooseIn(panel, 'Compte investi', 'PEA')
+    await panel.getByRole('button', { name: 'Créer le versement' }).click()
+  }
+  await panel.getByRole('textbox', { name: 'Nom' }).fill('Versement Monde')
+  await panel.getByRole('textbox', { name: 'Montant par période' }).fill('200')
+  await panel.locator('[cmdk-input]').fill('Amundi MSCI World')
+  await panel.locator('[cmdk-item][data-value^="new:"]').first().click()
+
+  await declare('PEA')
+  await panel.getByText('Un versement va d’un compte vers un autre : ces deux-là sont le même.').waitFor()
+  assert.deepEqual(await followed(), [])
+
+  await declare('Compte courant')
+  await panel.getByText(/✓/).waitFor()
+  assert.deepEqual(await followed(), ['Amundi MSCI World'])
+  assert.equal((await listed('Versement Monde')).amount.amount, '200.00')
 })
 
 test('a field emptied in a correction no longer holds anything', async () => {

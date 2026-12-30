@@ -6,15 +6,16 @@ import {
   changeCommitmentPrice,
   confirmOccurrence,
   createFinancing,
+  createInvestmentPlan,
   createSubscription,
   judgeSubscription,
   reviseSchedule,
   skipOccurrence,
 } from '@abacus/application'
 import type { Judgment } from '@abacus/application/vocabulary'
-import { createInvestmentPlan, editCommitment } from '@abacus/core/services/commitments'
+import { editCommitment } from '@abacus/core/services/commitments'
 import { getTranslations } from 'next-intl/server'
-import { assetIdFrom } from '@/lib/actions/assets'
+import { assetOf } from '@/lib/actions/assets'
 import {
   actorIdFromName,
   checkFields,
@@ -106,7 +107,7 @@ export async function createSubscriptionAction(_prev: FormState, formData: FormD
  * actor and no category, because what it produces is an internal transfer.
  */
 export async function createInvestmentPlanAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const n = await numbersOf(formData)
   const rules: FieldRule[] = [
     { name: 'label' },
@@ -123,12 +124,12 @@ export async function createInvestmentPlanAction(_prev: FormState, formData: For
   const every = period(formData)
   if (!every) return { fields: { period: await fieldError('required') } }
   try {
-    await createInvestmentPlan(userId, {
+    await createInvestmentPlan(context, {
       label: str(formData, 'label'),
       accountId: str(formData, 'accountId'),
       targetAccountId: str(formData, 'targetAccountId'),
-      assetId: (await assetIdFrom(userId, formData))!,
-      amount: n.num('amount'),
+      asset: assetOf(formData)!,
+      amount: n.amount('amount'),
       ...every,
       firstDueOn: str(formData, 'firstDueOn'),
       activityId: opt(formData, 'activityId'),
