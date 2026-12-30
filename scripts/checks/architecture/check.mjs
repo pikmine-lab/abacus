@@ -3,9 +3,11 @@
 // - legacy.json: what still departs from the rules while packages/core empties.
 //   `tables` maps a table already moved to a module's schema to the files of
 //   packages/core that still name it, `columns` lists the columns written
-//   twice, `entries` the gestures and queries packages/core still serves,
-//   `looseTsconfigs` the TypeScript projects that turn a strict option off, and
-//   `withoutTsconfig` the packages and applications that have none of their own.
+//   twice, `schemaLogic` the rules a module's schema still holds, compared by
+//   packages/platform/src/schema-logic.test.ts, `entries` the gestures and
+//   queries packages/core still serves, `looseTsconfigs` the TypeScript projects
+//   that turn a strict option off, and `withoutTsconfig` the packages and
+//   applications that have none of their own.
 //
 // Refused, each with what to do about it:
 // - graph.mjs: dependency_not_in_graph, graph_cycle, ledger_depends_on_domain,

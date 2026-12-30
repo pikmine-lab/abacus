@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { after, test } from 'node:test'
 import { closeDb, db, inTransaction, SCHEMAS, type Transaction } from './database.ts'
 import { schemaLogic } from './schema-logic.ts'
@@ -7,12 +8,18 @@ after(closeDb)
 
 const UNDO = new Error('undo')
 
-/** What the check finds once `script` has run on the migrated schema, then rolled back. */
+/** The rules the database keeps until packages/core stops relying on them. */
+const { schemaLogic: waiting } = JSON.parse(
+  readFileSync(new URL('../../../architecture/legacy.json', import.meta.url), 'utf8'),
+) as { schemaLogic: string[] }
+const KEPT = waiting.map((logic) => `logic_in_schema: ${logic}`)
+
+/** What the check finds beyond that once `script` has run on the migrated schema, then rolled back. */
 async function logicAfter(script: string): Promise<string[]> {
   let found: string[] = []
   await inTransaction(async (tx: Transaction) => {
     await tx.unsafe(script).simple()
-    found = await schemaLogic(tx)
+    found = (await schemaLogic(tx)).filter((logic) => !KEPT.includes(logic))
     throw UNDO
   }).catch((error) => {
     if (error !== UNDO) throw error
@@ -20,8 +27,8 @@ async function logicAfter(script: string): Promise<string[]> {
   return found
 }
 
-test('the schemas of the migrated modules hold structure alone', async () => {
-  assert.deepEqual(await schemaLogic(db()), [])
+test('the schemas of the migrated modules hold structure, and only the logic still listed as waiting', async () => {
+  assert.deepEqual(await schemaLogic(db()), KEPT)
 })
 
 test('a CHECK is logic, on a table as on a domain', async () => {

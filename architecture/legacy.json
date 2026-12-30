@@ -1,10 +1,61 @@
 {
   "tables": {
+    "ledger.account": [
+      "packages/core/src/db/datasources/accounts.ts",
+      "packages/core/src/db/datasources/investments.ts",
+      "packages/core/src/db/datasources/measures.ts",
+      "packages/core/src/db/datasources/movements.ts",
+      "packages/core/src/db/datasources/reports.ts"
+    ],
+    "ledger.actor": [
+      "packages/core/src/db/datasources/actors.ts",
+      "packages/core/src/db/datasources/measures.ts",
+      "packages/core/src/db/datasources/movements.ts",
+      "packages/core/src/db/datasources/reports.ts"
+    ],
+    "ledger.actor_alias": [
+      "packages/core/src/db/datasources/actors.ts",
+      "packages/core/src/db/datasources/movements.ts"
+    ],
+    "ledger.balance_check": ["packages/core/src/db/datasources/balanceChecks.ts"],
+    "ledger.card": ["packages/core/src/db/datasources/cards.ts"],
+    "ledger.card_statement": [
+      "packages/core/src/db/datasources/cards.ts",
+      "packages/core/src/db/datasources/movements.ts"
+    ],
+    "ledger.category": [
+      "packages/core/src/db/datasources/catalog.ts",
+      "packages/core/src/db/datasources/measures.ts",
+      "packages/core/src/db/datasources/movements.ts",
+      "packages/core/src/db/datasources/reports.ts"
+    ],
+    "ledger.movement": [
+      "packages/core/src/db/datasources/accounts.ts",
+      "packages/core/src/db/datasources/actors.ts",
+      "packages/core/src/db/datasources/advances.ts",
+      "packages/core/src/db/datasources/balanceChecks.ts",
+      "packages/core/src/db/datasources/cards.ts",
+      "packages/core/src/db/datasources/investments.ts",
+      "packages/core/src/db/datasources/invoices.ts",
+      "packages/core/src/db/datasources/levies.ts",
+      "packages/core/src/db/datasources/measures.ts",
+      "packages/core/src/db/datasources/movements.ts",
+      "packages/core/src/db/datasources/reports.ts",
+      "packages/core/src/services/movements.ts"
+    ],
     "market.instrument": ["packages/core/src/db/datasources/investments.ts"],
     "market.instrument_price": ["packages/core/src/db/datasources/investments.ts"],
     "market.instrument_quote": ["packages/core/src/db/datasources/investments.ts"]
   },
   "columns": [],
+  "schemaLogic": [
+    "ledger.account has the CHECK account_behavior_check",
+    "ledger.card has the CHECK card_debit_mode_check",
+    "ledger.movement has the CHECK movement_amount_check",
+    "ledger.movement has the CHECK movement_original_amount_check",
+    "ledger.movement has the generated column counted_in_month",
+    "ledger.movement has the generated column kind"
+  ],
   "entries": [
     "movement.declare",
     "movement.correct",
