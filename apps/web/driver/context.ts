@@ -102,6 +102,10 @@ export function webContext(
       await calendar
         .getByRole('button', { name: new RegExp(`\\b${date} ${MONTHS[month - 1]} ${year}`) })
         .click()
+      // While it closes, the calendar still follows its field: scrolling to the
+      // next control can bring it over that control between the press and the
+      // release, and the click is lost. No hand is that quick after a choice.
+      await page.locator('[data-slot="calendar"]').waitFor({ state: 'detached' })
     },
     async settle(panel) {
       // Whichever comes first: the form's refusal (a field or the form in the
