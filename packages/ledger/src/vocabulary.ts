@@ -2,6 +2,7 @@
  * The closed values of the ledger. Nothing here reaches the database, so a
  * component running in the browser can import it.
  */
+export { type CardSchedule, debitDateOf, isValidOn } from './calendar.ts'
 
 /** What an account is for. Only an `investment` one carries operations. */
 export const ACCOUNT_BEHAVIORS = ['payment', 'savings', 'investment'] as const

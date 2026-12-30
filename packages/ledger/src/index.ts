@@ -9,10 +9,22 @@
  * - `recordCashEntry`, `correctCashEntry` and `deleteCashEntry` keep the money
  *   that moves inside an investment account (a purchase, a fee, a sale, a
  *   dividend): it changes the balance and is neither an expense nor an income.
+ * - `createCard`, `editCard`, `deleteCard` and `listCards` keep the payment
+ *   cards; `cardStatements` and `confirmStatement` the statements that debit
+ *   what a deferred one bought.
  *
  * This module depends on no other. What another one attaches to a movement or
  * to an actor is not read here.
  */
+export {
+  type CardEdit,
+  type CardInput,
+  type CardState,
+  createCard,
+  deleteCard,
+  editCard,
+  listCards,
+} from './cards.ts'
 export { type CashEntryInput, correctCashEntry, deleteCashEntry, recordCashEntry } from './cash.ts'
 export {
   type Account,
@@ -25,6 +37,7 @@ export {
   categoryOf,
   type LedgerMovement,
 } from './rows.ts'
+export { cardStatements, confirmStatement, type Statement } from './statements.ts'
 export {
   ACCOUNT_BEHAVIORS,
   type AccountBehavior,
@@ -32,6 +45,8 @@ export {
   type DayShift,
   DEBIT_MODES,
   type DebitMode,
+  debitDateOf,
+  isValidOn,
   MOVEMENT_KINDS,
   type MovementKind,
 } from './vocabulary.ts'

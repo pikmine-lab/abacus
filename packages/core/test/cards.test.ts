@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { debitDateOf } from '../src/domain/card.ts'
 import type { DomainError } from '../src/domain/errors.ts'
 import { addPeriod, today } from '../src/domain/period.ts'
 import type { DayShift } from '../src/domain/types.ts'
@@ -59,32 +58,6 @@ async function deferredCard(user: string, accountId: string) {
     ...schedule(25, 'none', 31, 'previous'),
   })
 }
-
-test('the debit day follows the cut-off that closes the purchase cycle', () => {
-  const endOfMonth = schedule(25, 'none', 31, 'none')
-  assert.equal(debitDateOf(endOfMonth, '2026-09-10'), '2026-09-30')
-  // Bought on the cut-off day, it still belongs to that cycle.
-  assert.equal(debitDateOf(endOfMonth, '2026-09-25'), '2026-09-30')
-  assert.equal(debitDateOf(endOfMonth, '2026-09-26'), '2026-10-31')
-  // 31 reads "end of month" in a short month too.
-  assert.equal(debitDateOf(schedule(31, 'none', 31, 'none'), '2027-02-10'), '2027-02-28')
-})
-
-test('each scheduled day moves off a weekend its own way', () => {
-  // October 31st, 2026 is a Saturday: a last-working-day debit comes on Friday.
-  assert.equal(debitDateOf(schedule(25, 'none', 31, 'previous'), '2026-09-26'), '2026-10-30')
-  // Cut off at the end of the month, debited on the first working day of the next.
-  const nextMonth = schedule(31, 'none', 1, 'next')
-  assert.equal(debitDateOf(nextMonth, '2026-09-30'), '2026-10-01')
-  // November 1st, 2026 is a Sunday.
-  assert.equal(debitDateOf(nextMonth, '2026-10-15'), '2026-11-02')
-  // June 20th, 2026 is a Saturday: the cut-off moves to Monday the 22nd, so a
-  // purchase on the Sunday still closes with it.
-  assert.equal(debitDateOf(schedule(20, 'next', 30, 'previous'), '2026-06-21'), '2026-06-30')
-  // January 31st, 2026 is a Saturday: its cut-off lands on February 2nd, and
-  // closes the cycle of a purchase made on February 1st.
-  assert.equal(debitDateOf(schedule(31, 'next', 2, 'none'), '2026-02-01'), '2026-02-02')
-})
 
 test('a deferred purchase leaves the balance untouched until its statement is debited, and no check in between reports a gap', async () => {
   const { user, checking, shop } = await seedLedger()
