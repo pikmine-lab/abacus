@@ -1,16 +1,18 @@
 'use server'
 
-import { correctMovement, decimalText, declareMovement, deleteMovement } from '@abacus/application'
-import { closeShare, removeShare, setShareSchedule } from '@abacus/core/services/advances'
 import {
   correctBalanceCheck,
-  createAdjustment,
+  correctMovement,
+  decimalText,
+  declareMovement,
   deleteBalanceCheck,
+  deleteMovement,
   recordBalanceCheck,
-} from '@abacus/core/services/balanceChecks'
+  settleCheckGap,
+} from '@abacus/application'
+import { closeShare, removeShare, setShareSchedule } from '@abacus/core/services/advances'
 import { refundShare, correctMovement as unlinkRefund } from '@abacus/core/services/movements'
 import {
-  actorIdFromName,
   checkFields,
   errorRedirect,
   type FieldRule,
@@ -251,7 +253,7 @@ export async function deleteMovementAction(_prev: FormState, formData: FormData)
 }
 
 export async function recordBalanceCheckAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const n = await numbersOf(formData)
   // A real balance can legitimately be zero or negative, so only its shape is
   // checked here.
@@ -261,13 +263,12 @@ export async function recordBalanceCheckAction(_prev: FormState, formData: FormD
   const invalid = await checkFields(formData, [{ name: 'checkedOn', kind: 'date' }])
   if (invalid) return { fields: invalid }
   try {
-    await recordBalanceCheck(
-      userId,
-      str(formData, 'accountId'),
-      n.num('balance'),
-      str(formData, 'checkedOn'),
-      opt(formData, 'note'),
-    )
+    await recordBalanceCheck(context, {
+      accountId: str(formData, 'accountId'),
+      declaredBalance: decimalText(n.num('balance')),
+      checkedOn: str(formData, 'checkedOn'),
+      note: opt(formData, 'note'),
+    })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -281,7 +282,7 @@ export async function recordBalanceCheckAction(_prev: FormState, formData: FormD
  * follows (realigned, or removed when nothing is left to settle).
  */
 export async function correctBalanceCheckAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const n = await numbersOf(formData)
   const raw = str(formData, 'balance')
   if (raw === '') return { fields: { balance: await fieldError('required') } }
@@ -289,8 +290,9 @@ export async function correctBalanceCheckAction(_prev: FormState, formData: Form
   const invalid = await checkFields(formData, [{ name: 'checkedOn', kind: 'date' }])
   if (invalid) return { fields: invalid }
   try {
-    await correctBalanceCheck(userId, str(formData, 'checkId'), {
-      declaredBalance: n.num('balance'),
+    await correctBalanceCheck(context, {
+      id: str(formData, 'checkId'),
+      declaredBalance: decimalText(n.num('balance')),
       checkedOn: str(formData, 'checkedOn'),
       // The panel carries the note as it stands: emptied, it is cleared.
       note: opt(formData, 'note') ?? null,
@@ -309,12 +311,13 @@ export async function correctBalanceCheckAction(_prev: FormState, formData: Form
  * lands in the ledger is what the user read.
  */
 export async function settleCheckGapAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const invalid = await checkFields(formData, [{ name: 'actor' }])
   if (invalid) return { fields: invalid }
   try {
-    await createAdjustment(userId, str(formData, 'checkId'), {
-      actorId: await actorIdFromName(userId, str(formData, 'actor')),
+    await settleCheckGap(context, {
+      checkId: str(formData, 'checkId'),
+      actor: named(str(formData, 'actor')),
       categoryId: opt(formData, 'categoryId'),
       note: opt(formData, 'note'),
       ghost: formData.get('ghost') !== null,
@@ -327,9 +330,9 @@ export async function settleCheckGapAction(_prev: FormState, formData: FormData)
 }
 
 export async function deleteBalanceCheckAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   try {
-    await deleteBalanceCheck(userId, str(formData, 'checkId'))
+    await deleteBalanceCheck(context, { id: str(formData, 'checkId') })
   } catch (e) {
     return { error: await refusal(e) }
   }
