@@ -5,6 +5,7 @@ import * as z from 'zod'
 import { defineEntry, refusedWith } from '../entry.ts'
 import { day, id } from '../fields.ts'
 import { movementOutput, shown } from '../gestures/movement.shared.ts'
+import { throughLegacy } from '../legacy.ts'
 import { stated } from '../stated.ts'
 import {
   DEFAULT_MOVEMENT_SORT,
@@ -118,17 +119,15 @@ export const movements = defineEntry({
     const { sort = DEFAULT_MOVEMENT_SORT, after, limit = 100, totals, ...ofTheLedger } = rest
     const uncategorised = ofTheLedger.categoryId === null
     const links = { activityId, commitmentId, advances, unlinked, refundsShareIds, uncategorised }
-    const filters = { ...stated(ofTheLedger), ...(await linkedIds(sql, userId, stated(links))) }
+    const linked = await throughLegacy(() => linkedIds(sql, userId, stated(links)))
+    const filters = { ...stated(ofTheLedger), ...linked }
 
     const [page, sums] = await Promise.all([
       ledger.listMovements(sql, userId, filters, { sort, limit, ...stated({ after }) }),
       totals ? ledger.selectionTotals(sql, userId, filters) : null,
     ])
-    const linksOf = await listedLinksOf(
-      sql,
-      userId,
-      page.movements.map((movement) => movement.id),
-    )
+    const ids = page.movements.map((movement) => movement.id)
+    const linksOf = await throughLegacy(() => listedLinksOf(sql, userId, ids))
     const euros = (amount: string) => ({ amount, currency: 'EUR' })
     return {
       movements: page.movements.flatMap((movement) => {
