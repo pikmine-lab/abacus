@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test'
 import {
   accounts,
   categories,
+  changeCommitmentAccount,
   commitments,
   contextFor,
   createCard,
@@ -222,6 +223,36 @@ test('a field emptied in a correction no longer holds anything', async () => {
     [after.actorId, after.nextDueOn, after.amount],
     [before.actorId, before.nextDueOn, before.amount],
   )
+})
+
+test('a correction keeps the card of the account, and drops the one of a former account', async () => {
+  const id = await subscribe('Journal', { cardId: card })
+  await open('/recurring-expenses')
+  const kept = await correcting(id, 'Journal')
+  await kept.panel.getByRole('textbox', { name: 'Nom' }).fill('Journal du soir')
+  await kept.save()
+  assert.equal((await listed('Journal du soir')).cardId, card)
+
+  await arrange.createAccount({ name: 'Compte joint', opening: eur('100.00'), openedOn: '2026-01-01' })
+  const joint = (await accounts(context, {})).find(({ name }) => name === 'Compte joint')?.id as string
+  await createCard(context, {
+    name: 'Mastercard',
+    accountId: joint,
+    expiryMonth: '2029-09',
+    debitMode: 'immediate',
+  })
+  await changeCommitmentAccount(context, { id, accountId: joint, effectiveOn: '2026-06-01' })
+  assert.equal((await listed('Journal du soir')).cardId, card)
+
+  // The panel offers the cards of the new account only, and opens on none.
+  await open('/recurring-expenses')
+  const { panel, save } = await correcting(id, 'Journal du soir')
+  assert.match(
+    await panel.getByRole('combobox', { name: 'Payé avec', exact: true }).innerText(),
+    /^aucune carte/,
+  )
+  await save()
+  assert.equal((await listed('Journal du soir')).cardId, null)
 })
 
 test('a correction writes the fields it changes, and leaves the others as they are now', async () => {

@@ -268,12 +268,12 @@ export async function setJudgmentAction(
   return null
 }
 
-/** The name under which a correction panel posts what a field held when it opened. */
+/** The name under which a correction panel posts what the commitment carried when it opened. */
 const shown = (field: string) => `shown.${field}`
 
 /**
- * What a correction says of a field: nothing when it still holds what the panel
- * opened on, or when the panel did not offer it, null once emptied.
+ * What a correction says of a field: nothing when it still holds what the
+ * commitment carried, or when the panel did not offer it, null once emptied.
  */
 function corrected(formData: FormData, field: string): string | null | undefined {
   if (formData.get(shown(field)) === null) return undefined

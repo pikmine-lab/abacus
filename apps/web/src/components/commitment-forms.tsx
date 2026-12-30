@@ -325,8 +325,8 @@ export function NewCommitmentForm({
 }
 
 /**
- * What a correction panel opened on, posted beside what its fields hold, so that
- * only what the person changed is written. Kept as it was then, like the fields:
+ * What the commitment carried when its correction panel opened, posted beside
+ * what the fields hold, so that only what differs is written. Kept as it was then, like the fields:
  * a page refreshed behind the panel is no change of theirs.
  */
 export function OpenedOn({ fields, shares = [] }: { fields: Record<string, string>; shares?: ShareDraft[] }) {
@@ -390,10 +390,7 @@ export function EditCommitmentForm({
 }) {
   // Only an expense is billed to a card: an outgoing subscription or a financing.
   const billable = !incoming && defaults.accountId !== undefined
-  const cards = options.cards ?? []
-  const { label, actor, categoryId, activityId, period, engagedUntil, accountId, cardId = '' } = defaults
-  // A card of another account is not offered, so the panel opens on none.
-  const card = cards.some((c) => c.id === cardId && c.accountId === accountId) ? cardId : ''
+  const { label, actor, categoryId, activityId, period, engagedUntil, cardId = '' } = defaults
   const t = useTranslations('recurring')
   return (
     <ActionForm action={editCommitmentAction} onSuccess={onDone} successLabel={t('form.edited')}>
@@ -406,7 +403,9 @@ export function EditCommitmentForm({
           activityId,
           period,
           ...(kind === 'subscription' && { engagedUntil }),
-          ...(billable && { cardId: card }),
+          // The card it carries, even one of a former account: the list offers
+          // none of those and opens on no card, which is then what is saved.
+          ...(billable && { cardId }),
         }}
         shares={defaults.shares}
       />
@@ -435,11 +434,11 @@ export function EditCommitmentForm({
       <PeriodField defaultValue={defaults.period} />
       {billable && (
         <CardSelect
-          cards={cards}
+          cards={options.cards ?? []}
           accountId={defaults.accountId!}
           label={t('form.paidWith')}
           noneLabel={t('form.noCard')}
-          defaultValue={card}
+          defaultValue={defaults.cardId}
         />
       )}
       {!incoming && defaults.amount !== undefined && (
