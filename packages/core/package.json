@@ -9,6 +9,7 @@
     "./services/*": "./src/services/*.ts"
   },
   "dependencies": {
+    "@abacus/commitments": "workspace:*",
     "@abacus/identity": "workspace:*",
     "@abacus/ledger": "workspace:*",
     "@abacus/market": "workspace:*",

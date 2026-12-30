@@ -6,6 +6,7 @@ const nextConfig: NextConfig = {
   transpilePackages: [
     '@abacus/application',
     '@abacus/auth',
+    '@abacus/commitments',
     '@abacus/core',
     '@abacus/identity',
     '@abacus/kernel',

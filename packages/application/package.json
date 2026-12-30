@@ -8,6 +8,7 @@
     "./driver": "./driver/index.ts"
   },
   "dependencies": {
+    "@abacus/commitments": "workspace:*",
     "@abacus/core": "workspace:*",
     "@abacus/identity": "workspace:*",
     "@abacus/ledger": "workspace:*",

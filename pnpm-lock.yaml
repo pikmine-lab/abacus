@@ -330,6 +330,9 @@ importers:
 
   packages/application:
     dependencies:
+      '@abacus/commitments':
+        specifier: workspace:*
+        version: link:../commitments
       '@abacus/core':
         specifier: workspace:*
         version: link:../core
@@ -387,8 +390,30 @@ importers:
         specifier: ^8.23.1
         version: 8.23.1
 
+  packages/commitments:
+    dependencies:
+      '@abacus/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@abacus/ledger':
+        specifier: workspace:*
+        version: link:../ledger
+      '@abacus/market':
+        specifier: workspace:*
+        version: link:../market
+      '@abacus/platform':
+        specifier: workspace:*
+        version: link:../platform
+    devDependencies:
+      '@abacus/test-harness':
+        specifier: workspace:*
+        version: link:../test-harness
+
   packages/core:
     dependencies:
+      '@abacus/commitments':
+        specifier: workspace:*
+        version: link:../commitments
       '@abacus/identity':
         specifier: workspace:*
         version: link:../identity

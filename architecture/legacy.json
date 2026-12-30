@@ -1,5 +1,19 @@
 {
   "tables": {
+    "commitments.commitment": [
+      "packages/core/src/db/datasources/actors.ts",
+      "packages/core/src/db/datasources/cards.ts",
+      "packages/core/src/db/datasources/commitmentLinks.ts",
+      "packages/core/src/db/datasources/commitments.ts",
+      "packages/core/src/db/datasources/installments.ts"
+    ],
+    "commitments.commitment_event": ["packages/core/src/db/datasources/commitments.ts"],
+    "commitments.financing_installment": [
+      "packages/core/src/db/datasources/commitments.ts",
+      "packages/core/src/db/datasources/installments.ts",
+      "packages/core/src/db/datasources/movements.ts"
+    ],
+    "commitments.payment": ["packages/core/src/db/datasources/movements.ts"],
     "ledger.account": [
       "packages/core/src/db/datasources/accounts.ts",
       "packages/core/src/db/datasources/investments.ts"
@@ -30,8 +44,11 @@
     "market.instrument_price": ["packages/core/src/db/datasources/investments.ts"],
     "market.instrument_quote": ["packages/core/src/db/datasources/investments.ts"]
   },
-  "columns": [],
+  "columns": ["ledger.movement.commitment_id"],
   "schemaLogic": [
+    "commitments.commitment has the CHECK commitment_amount_check",
+    "commitments.commitment has the CHECK commitment_judgment_check",
+    "commitments.financing_installment has the CHECK financing_installment_amount_check",
     "ledger.movement has the generated column counted_in_month",
     "ledger.movement has the generated column kind"
   ],
