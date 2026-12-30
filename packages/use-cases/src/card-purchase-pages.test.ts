@@ -15,7 +15,8 @@ import { environment } from './environment/index.ts'
 
 type Session = Awaited<ReturnType<typeof signedInPage>>
 let session: Session
-let user: CaseUser
+/** Whom the tests that only read share. */
+let reader: CaseUser
 
 const API = '**/api/movements'
 const IMMEDIATE = 130
@@ -23,8 +24,9 @@ const IMMEDIATE = 130
 const daysBefore = (day: string, days: number) =>
   new Date(Date.parse(day) - days * 86_400_000).toISOString().slice(0, 10)
 
-before(async () => {
-  user = await newUser()
+/** Someone with cards of their own, which a test can change without another seeing it. */
+async function someone(): Promise<CaseUser> {
+  const user = await newUser()
   const preparation = await preparationDriver().open(user)
   const arrange = preparation.steps as Steps
   await arrange.createAccount({ name: 'Compte courant', opening: eur('0.00'), openedOn: '2026-01-01' })
@@ -39,16 +41,30 @@ before(async () => {
   for (let n = IMMEDIATE - 1; n >= 0; n--) await buy('Immédiate', daysBefore('2026-06-14', n), 101 + n)
   await arrange.validateStatement({ card: 'Différée', cutOff: '2026-04-25', debitedOn: '2026-04-30' })
   await preparation.close()
+  return user
+}
+
+before(async () => {
+  reader = await someone()
 })
 
 after(async () => {
   await preparationDriver().shutdown?.()
 })
 
-/** The page of a card, in a browser of its own: a route one test holds back never reaches the next. */
-function onTheCard(card: string, name: string, body: (page: Session['page']) => Promise<void>) {
+/**
+ * The page of a card, in a browser of its own: a route one test holds back
+ * never reaches the next. The tests run in any order: one that writes does it
+ * as `someone` else.
+ */
+function onTheCard(
+  card: string,
+  name: string,
+  body: (page: Session['page']) => Promise<void>,
+  who: () => CaseUser | Promise<CaseUser> = () => reader,
+) {
   test(name, async () => {
-    session = await signedInPage(environment(), user)
+    session = await signedInPage(environment(), await who())
     const { page } = session
     try {
       await page.setViewportSize({ width: 1500, height: 900 })
@@ -123,14 +139,19 @@ onTheCard('Différée', 'purchases that did not load say so, and can be asked ag
   assert.equal(await april.getByText(/ne se sont pas chargés/).count(), 0)
 })
 
-onTheCard('Différée', 'a purchase of a validated statement reads corrected in place', async () => {
-  const april = statementOf('25/04/26')
-  await april.locator('summary').click()
-  await correct(april, 402, 452)
-  await purchase(april, 452).waitFor()
-  assert.deepEqual(await amounts(april), [401, 452, 403])
-  assert.match(await april.locator('summary').innerText(), /256,00/)
-})
+onTheCard(
+  'Différée',
+  'a purchase of a validated statement reads corrected in place',
+  async () => {
+    const april = statementOf('25/04/26')
+    await april.locator('summary').click()
+    await correct(april, 402, 452)
+    await purchase(april, 452).waitFor()
+    assert.deepEqual(await amounts(april), [401, 452, 403])
+    assert.match(await april.locator('summary').innerText(), /256,00/)
+  },
+  someone,
+)
 
 onTheCard(
   'Différée',
@@ -152,6 +173,7 @@ onTheCard(
     await purchase(may, 552).waitFor()
     assert.deepEqual(await amounts(may), [501, 552, 503])
   },
+  someone,
 )
 
 onTheCard(

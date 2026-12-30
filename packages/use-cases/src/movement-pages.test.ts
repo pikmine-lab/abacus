@@ -16,7 +16,8 @@ import { environment } from './environment/index.ts'
 
 type Session = Awaited<ReturnType<typeof signedInPage>>
 let session: Session
-let user: CaseUser
+/** Whom the tests that only read share. */
+let reader: CaseUser
 
 const API = '**/api/movements'
 const COUNT = 250
@@ -24,8 +25,9 @@ const COUNT = 250
 /** The day of the nth movement, the latest first: two a day, back from the day of the suite. */
 const dayOf = (n: number) => new Date(Date.UTC(2026, 5, 15 - Math.floor(n / 2))).toISOString().slice(0, 10)
 
-before(async () => {
-  user = await newUser()
+/** Someone with a ledger of their own, which a test can change without another seeing it. */
+async function someone(): Promise<CaseUser> {
+  const user = await newUser()
   const preparation = await preparationDriver().open(user)
   const arrange = preparation.steps as Steps
   const account = 'Compte courant'
@@ -45,16 +47,29 @@ before(async () => {
     else await arrange.declareExpense({ account, amount, payee: 'Primeur', on })
   }
   await preparation.close()
+  return user
+}
+
+before(async () => {
+  reader = await someone()
 })
 
 after(async () => {
   await preparationDriver().shutdown?.()
 })
 
-/** A browser of its own for each test, so that a route one holds back never reaches the next. */
-function onThePage(name: string, body: (page: Session['page']) => Promise<void>) {
+/**
+ * A browser of its own for each test, so that a route one holds back never
+ * reaches the next. The tests run in any order: one that writes does it as
+ * `someone` else.
+ */
+function onThePage(
+  name: string,
+  body: (page: Session['page']) => Promise<void>,
+  who: () => CaseUser | Promise<CaseUser> = () => reader,
+) {
   test(name, async () => {
-    session = await signedInPage(environment(), user)
+    session = await signedInPage(environment(), await who())
     try {
       await session.page.setViewportSize({ width: 1500, height: 900 })
       await body(session.page)
@@ -232,8 +247,6 @@ onThePage('a text too long to search is cut, not refused', async (page) => {
   assert.equal((await amounts()).length, 100)
 })
 
-// The two below come last, since they change what the person has.
-
 const line = (amount: number) =>
   rows().filter({
     has: session.page.getByRole('button', {
@@ -260,41 +273,49 @@ async function correcting(amount: number) {
   }
 }
 
-onThePage('correcting then deleting a line of the second page keeps as many lines, up to date', async () => {
-  await open()
-  await more().click()
-  await shows(200)
+onThePage(
+  'correcting then deleting a line of the second page keeps as many lines, up to date',
+  async () => {
+    await open()
+    await more().click()
+    await shows(200)
 
-  await (await correcting(1171)).amountTo('1900')
-  await line(1900).waitFor()
-  await line(1171).waitFor({ state: 'detached' })
-  assert.deepEqual(
-    await amounts(),
-    upTo(200).map((amount) => (amount === 1171 ? 1900 : amount)),
-  )
+    await (await correcting(1171)).amountTo('1900')
+    await line(1900).waitFor()
+    await line(1171).waitFor({ state: 'detached' })
+    assert.deepEqual(
+      await amounts(),
+      upTo(200).map((amount) => (amount === 1171 ? 1900 : amount)),
+    )
 
-  await (await correcting(1900)).remove()
-  await line(1900).waitFor({ state: 'detached' })
-  await line(1201).waitFor()
-  assert.deepEqual(
-    await amounts(),
-    upTo(201).filter((amount) => amount !== 1171),
-  )
-  assert.match(await more().innerText(), /200 sur 249/)
-})
+    await (await correcting(1900)).remove()
+    await line(1900).waitFor({ state: 'detached' })
+    await line(1201).waitFor()
+    assert.deepEqual(
+      await amounts(),
+      upTo(201).filter((amount) => amount !== 1171),
+    )
+    assert.match(await more().innerText(), /200 sur 249/)
+  },
+  someone,
+)
 
-onThePage('a correction whose lines cannot be read again leaves no former figure on screen', async (page) => {
-  await open()
-  await more().click()
-  await shows(200)
-  await page.route(API, (route) => route.abort())
-  await (await correcting(1180)).amountTo('1800')
-  await page.getByText(/ne s’est pas chargée/).waitFor()
-  assert.deepEqual(await amounts(), upTo(100))
+onThePage(
+  'a correction whose lines cannot be read again leaves no former figure on screen',
+  async (page) => {
+    await open()
+    await more().click()
+    await shows(200)
+    await page.route(API, (route) => route.abort())
+    await (await correcting(1180)).amountTo('1800')
+    await page.getByText(/ne s’est pas chargée/).waitFor()
+    assert.deepEqual(await amounts(), upTo(100))
 
-  await page.unroute(API)
-  await more().click()
-  await shows(200)
-  assert.equal(await line(1800).count(), 1)
-  assert.equal(await line(1180).count(), 0)
-})
+    await page.unroute(API)
+    await more().click()
+    await shows(200)
+    assert.equal(await line(1800).count(), 1)
+    assert.equal(await line(1180).count(), 0)
+  },
+  someone,
+)
