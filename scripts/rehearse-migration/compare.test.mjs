@@ -126,22 +126,31 @@ test('a curve that moves is a gap, from its first day', () => {
   })
 })
 
-test('a monthly cost a cent off is counted apart, two cents off is a gap', () => {
-  for (const monthly of ['849.99', '850.01']) {
-    const changed = after()
-    changed.people[0].commitments[0].monthly = monthly
-    const checks = compare(before(), changed)
-    assert.deepEqual(gapsOf(checks), {})
-    assert.equal(isClean(checks), true)
-    assert.match(report(checks), /^Coût mensuel : identique\n {2}à part, écart d'un centime : 1 engagement$/m)
-  }
-  for (const monthly of ['849.98', '850.02']) {
-    const changed = after()
-    changed.people[0].commitments[0].monthly = monthly
-    const checks = compare(before(), changed)
-    assert.deepEqual(gapsOf(checks), { 'Coût mensuel': [`engagement ${RENT}, utilisateur user-1`] })
-    assert.equal(isClean(checks), false)
-    assert.doesNotMatch(report(checks), /850|849/)
+test('a monthly figure a cent off is counted apart, two cents off is a gap', () => {
+  const figures = [
+    ['Coût mensuel', 'monthly', ['849.99', '850.01'], ['849.98', '850.02']],
+    ['Attendu en retour', 'expectedBack', ['39.99', '40.01'], ['39.98', '40.02']],
+  ]
+  for (const [title, figure, oneOff, twoOff] of figures) {
+    for (const value of oneOff) {
+      const changed = after()
+      changed.people[0].commitments[0][figure] = value
+      const checks = compare(before(), changed)
+      assert.deepEqual(gapsOf(checks), {})
+      assert.equal(isClean(checks), true)
+      assert.match(
+        report(checks),
+        new RegExp(`^${title} : identique\\n {2}à part, écart d'un centime : 1 engagement$`, 'm'),
+      )
+    }
+    for (const value of twoOff) {
+      const changed = after()
+      changed.people[0].commitments[0][figure] = value
+      const checks = compare(before(), changed)
+      assert.deepEqual(gapsOf(checks), { [title]: [`engagement ${RENT}, utilisateur user-1`] })
+      assert.equal(isClean(checks), false)
+      assert.ok(!report(checks).includes(value))
+    }
   }
 })
 
@@ -152,7 +161,6 @@ test('anything else that moves on a commitment is a gap, named by the commitment
     ['Échéances en attente', 0, (c) => (c.pending[0] = `2026-03-01 850.01 ${CURRENT} false`)],
     ['Échéances en attente', 0, (c) => (c.pending[0] = `2026-03-01 850.00 ${SHARES} false`)],
     ['Échéances en attente', 0, (c) => (c.pending[0] = `2026-03-01 850.00 ${CURRENT} true`)],
-    ['Attendu en retour', 0, (c) => (c.expectedBack = '40.01')],
     ['Avancement des financements', 1, (c) => (c.progress.paid = 2)],
     ['Avancement des financements', 1, (c) => (c.progress.paidTotal = '33.34')],
     ['Avancement des financements', 1, (c) => (c.progress.remainingDue = '66.66')],

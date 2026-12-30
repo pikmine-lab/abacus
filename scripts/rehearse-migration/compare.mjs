@@ -4,8 +4,9 @@
 // A gap names rows by their identifiers, a month or a day, never by what they
 // hold: the result is pasted in a public pull request.
 //
-// One difference is let through, counted apart: a monthly cost one cent off,
-// which is a rounding and not a loss. Everything else is a gap.
+// One difference is let through, counted apart: a monthly figure one cent off,
+// cost or expected back, which is a rounding and not a loss. Everything else is
+// a gap.
 
 import { isDeepStrictEqual } from 'node:util'
 
@@ -65,7 +66,7 @@ const aCentOff = (was, is) => {
 const COMMITMENT_CHECKS = [
   ['Échéances en attente', perCommitment(({ pending }) => pending)],
   ['Coût mensuel', perCommitment(({ monthly }) => monthly, aCentOff)],
-  ['Attendu en retour', perCommitment(({ expectedBack }) => expectedBack)],
+  ['Attendu en retour', perCommitment(({ expectedBack }) => expectedBack, aCentOff)],
   ['Avancement des financements', perCommitment(({ progress }) => progress)],
   ['Réserves et couvertures', perCommitment(({ reserve, coverage }) => ({ reserve, coverage }))],
   ['Ce que disent les listes', perCommitment(({ listed }) => listed)],
