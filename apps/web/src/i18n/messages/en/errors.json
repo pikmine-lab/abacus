@@ -127,7 +127,7 @@
   "input_value_invalid": "This input needs a name and a value.",
   "threshold_not_found": "This threshold no longer exists.",
   "threshold_value_invalid": "A threshold needs a label, a value, and what changes beyond it.",
-  "bad_amount": "The amount must be greater than zero.",
+  "bad_amount": "The amount must be greater than zero, with ten digits at most before the decimal point.",
   "due_before_issue": "The due date cannot come before the issue date.",
   "withholding_exceeds_total": "Withholding cannot exceed the total due (excl. VAT + VAT).",
   "invoice_not_found": "This invoice no longer exists.",

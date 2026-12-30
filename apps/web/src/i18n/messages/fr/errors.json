@@ -127,7 +127,7 @@
   "input_value_invalid": "Ce paramètre a besoin d’un nom et d’une valeur.",
   "threshold_not_found": "Ce seuil n’existe plus.",
   "threshold_value_invalid": "Un seuil a besoin d’un libellé, d’une valeur et de ce qui change au-delà.",
-  "bad_amount": "Le montant doit être supérieur à zéro.",
+  "bad_amount": "Le montant doit être supérieur à zéro et compter dix chiffres au plus avant la virgule.",
   "due_before_issue": "L’échéance ne peut pas précéder l’émission.",
   "withholding_exceeds_total": "La retenue ne peut pas dépasser le total dû (HT + TVA).",
   "invoice_not_found": "Cette facture n’existe plus.",
