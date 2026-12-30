@@ -79,18 +79,27 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
     await page.getByRole('option', { name: new RegExp(`^${card} · `) }).click()
   }
 
+  /** What a panel says in the colour of a refusal before it is sent: warnings on the plan being written. */
+  const warningsOf = (panel: Locator) =>
+    panel.locator('form .text-destructive').filter({ hasText: /\S/ }).allInnerTexts()
+
   /**
-   * `settle` for a revised plan: the warning that a paid line is dropped wears
-   * the colour of a refusal, and is there before the plan is sent. What the
-   * colour already said then is that warning, whatever its words; what it says
-   * next is the refusal.
+   * `settle` for a plan written line by line: the warning that its lines do not
+   * add up, or that a paid one is dropped, wears the colour of a refusal, and is
+   * there before the plan is sent. What the colour already said then is that
+   * warning, whatever its words; what it says next is the refusal.
    */
-  async function revised(panel: Locator, warnings: string[]) {
+  async function planSettled(panel: Locator, warnings: string[]) {
     const refusal = warnings.reduce(
       (said, warning) => said.filter({ hasNotText: warning }),
       panel.locator('form .text-destructive').filter({ hasText: /\S/ }),
     )
-    await Promise.race([refusal.first().waitFor(), panel.waitFor({ state: 'detached' })])
+    const done = panel.locator('[aria-live="polite"]').filter({ hasText: '✓' })
+    await Promise.race([
+      refusal.first().waitFor(),
+      done.first().waitFor(),
+      panel.waitFor({ state: 'detached' }),
+    ])
     if (await refusal.count()) throw new Error((await refusal.allInnerTexts()).join(' ').trim())
   }
 
@@ -299,8 +308,9 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
         await panel.getByRole('button', { name: 'Ajuster chaque échéance' }).click()
         await writeLines(panel, plan)
       }
+      const warnings = await warningsOf(panel)
       await panel.getByRole('button', { name: 'Créer le financement' }).click()
-      await settle(panel)
+      await planSettled(panel, warnings)
     },
     async reviseSchedule({ financing, plan }) {
       const { panel, amounts } = await scheduleLines(financing)
@@ -316,9 +326,9 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
         await panel.getByRole('button', { name: 'Ajouter une échéance' }).click()
       while ((await amounts.count()) > plan.length) await remove(await amounts.count())
       await writeLines(panel, plan)
-      const warnings = await panel.locator('form .text-destructive').filter({ hasText: /\S/ }).allInnerTexts()
+      const warnings = await warningsOf(panel)
       await panel.getByRole('button', { name: 'Enregistrer l’échéancier' }).click()
-      await revised(panel, warnings)
+      await planSettled(panel, warnings)
     },
     async readSchedule(financing) {
       const { panel, amounts } = await scheduleLines(financing)
