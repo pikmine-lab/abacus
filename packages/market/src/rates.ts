@@ -132,6 +132,70 @@ export async function latestRate(sql: Executor, currency: string, on: string): P
   return await storedRate(sql, foreignCurrency(currency), dayOf(on))
 }
 
+/**
+ * `latestRate` for several currencies at once, in one query: a currency with no
+ * rate stored at or before that day is absent. Keyed by code, in upper case.
+ */
+export async function latestRates(
+  sql: Executor,
+  codes: readonly string[],
+  on: string,
+): Promise<Map<string, Rate>> {
+  const day = dayOf(on)
+  const pairs = new Map(codes.map(foreignCurrency).map((from) => [pairReference(from), from]))
+  const closes = await sql<(Close & { reference: string })[]>`
+    select i.price_source_ref as reference, last.quoted_on, last.price
+    from market.instrument i
+    cross join lateral (
+      select p.quoted_on, p.price from market.instrument_price p
+      where p.instrument_id = i.id and p.quoted_on <= ${day}
+      order by p.quoted_on desc limit 1
+    ) last
+    where i.price_source = 'yahoo' and i.price_source_ref = any(${[...pairs.keys()]})
+  `
+  return new Map(
+    closes.map(({ reference, quotedOn, price }) => {
+      const from = pairs.get(reference)!
+      return [from, { from, to: PIVOT, value: price, on: quotedOn }]
+    }),
+  )
+}
+
+/**
+ * Brings up to date the rates of the currencies whose last one is more than
+ * three days old, or was never read. It refuses nothing and does not fail: what
+ * is no foreign currency is skipped, and when the source fails, the stored rates
+ * stand and nothing more is asked.
+ *
+ * It may ask the source: never call it inside a transaction.
+ */
+export async function refreshRates(
+  sql: Executor,
+  codes: readonly string[],
+  on: string,
+  history: HistoryFetcher = fetchHistory,
+): Promise<void> {
+  const day = parseCalendarDate(on)
+  if (!day) return
+  const foreign = [...new Set(codes.filter((code) => CODE.test(code)).map(currency))].filter(
+    (from) => from !== PIVOT,
+  )
+  const stored = await latestRates(sql, foreign, day)
+  const stale = foreign
+    .map((from) => ({ from, quotedOn: stored.get(from)?.on }))
+    .filter(({ quotedOn }) => !quotedOn || daysBetween(quotedOn, day) > WEEKEND_GAP_DAYS)
+    // The most recently quoted first: a pair the source stopped quoting fails
+    // last, and keeps no other one waiting.
+    .toSorted((a, b) => (b.quotedOn ?? '').localeCompare(a.quotedOn ?? ''))
+  for (const { from } of stale) {
+    try {
+      await backfillPair(sql, from, history)
+    } catch {
+      return
+    }
+  }
+}
+
 /** The plain decimal text of a number, which JavaScript may write with an exponent. */
 function plain(value: number): string {
   return value.toLocaleString('en', { useGrouping: false, maximumFractionDigits: 20 })

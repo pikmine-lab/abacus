@@ -9,15 +9,18 @@
  * - `rateOn` gives the rate a declaration is written at, and refuses a code
  *   that is no foreign currency with `bad_currency`, a day whose rate is
  *   unknown with `no_exchange_rate`. `latestRate` gives the last one stored,
- *   for what is only displayed. `toEur` converts at either.
+ *   for what is only displayed, and `latestRates` for several currencies at
+ *   once. `toEur` converts at either.
+ * - `refreshRates` brings the stored rates up to date before a read, and
+ *   refuses nothing: when the source is down, the stored rate stands.
  * - `refreshQuotes` brings prices up to date, and refuses nothing: when a
  *   source is down, the stored price stands.
  * - `searchInstruments` and `listVenues` ask the sources what can be held, and
  *   store nothing.
  *
- * `rateOn`, `refreshQuotes`, `searchInstruments` and `listVenues` may ask a
- * source over the network, so they are never called inside a transaction. This
- * module is the only one that goes out.
+ * `rateOn`, `refreshRates`, `refreshQuotes`, `searchInstruments` and
+ * `listVenues` may ask a source over the network, so they are never called
+ * inside a transaction. This module is the only one that goes out.
  *
  * Every stored price is in euros, whatever its venue quotes in. A price or a
  * rate may always be missing, and a caller has to survive it: the sources are
@@ -26,7 +29,7 @@
 export type { Rate } from '@abacus/kernel'
 export { type Instrument, instruments, type NewInstrument, upsertInstrument } from './instruments.ts'
 export { refreshQuotes } from './quotes.ts'
-export { latestRate, rateOn, toEur } from './rates.ts'
+export { latestRate, latestRates, rateOn, refreshRates, toEur } from './rates.ts'
 export { type InstrumentHit, type InstrumentVenue, listVenues, searchInstruments } from './search.ts'
 export type { Fetcher, HistoricalPrice, HistoryFetcher, Quote } from './sources.ts'
 export {
