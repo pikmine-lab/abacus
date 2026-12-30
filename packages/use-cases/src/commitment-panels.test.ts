@@ -7,6 +7,7 @@ import {
   contextFor,
   createCard,
   createSubscription,
+  editCommitment,
   financingSchedule,
 } from '@abacus/application'
 import { eur, type Steps } from '@abacus/use-case-language'
@@ -17,8 +18,9 @@ import { environment } from './environment/index.ts'
 
 /**
  * What the panels of a commitment write is what they show: the schedule they
- * preview, the fund a placement looks up, the fields a correction empties, and
- * the question a confirmation asks of an amount that is not the expected one.
+ * preview, the fund a placement looks up, the fields a correction changes or
+ * empties and no other, and the question a confirmation asks of an amount that
+ * is not the expected one.
  */
 
 type Session = Awaited<ReturnType<typeof signedInPage>>
@@ -32,6 +34,7 @@ let context: Awaited<ReturnType<typeof contextFor>>
 let checking: string
 let card: string
 let leisure: string
+let home: string
 
 const named = (name: string) => ({ name, create: true })
 
@@ -42,12 +45,14 @@ before(async () => {
   await arrange.createAccount({ name: 'Compte courant', opening: eur('5000.00'), openedOn: '2026-01-01' })
   await arrange.createInvestmentAccount({ name: 'PEA' })
   await arrange.createCategory({ name: 'Loisirs' })
+  await arrange.createCategory({ name: 'Maison' })
   await arrange.createActivity({ name: 'Atelier', kind: 'business' })
 
   context = await contextFor(user.id)
   checking = (await accounts(context, {})).find(({ name }) => name === 'Compte courant')?.id as string
   const listed = await categories(context, {})
   leisure = listed.find((category) => category.name === 'Loisirs')?.id as string
+  home = listed.find((category) => category.name === 'Maison')?.id as string
   const visa = { name: 'Visa', accountId: checking, expiryMonth: '2029-09', debitMode: 'immediate' } as const
   card = (await createCard(context, visa)).id
   session = await signedInPage(environment(), user)
@@ -217,6 +222,52 @@ test('a field emptied in a correction no longer holds anything', async () => {
     [after.actorId, after.nextDueOn, after.amount],
     [before.actorId, before.nextDueOn, before.amount],
   )
+})
+
+test('a correction writes the fields it changes, and leaves the others as they are now', async () => {
+  const share = (amount: string) => [{ debtor: named('Alex'), amount, perOccurrence: true }]
+  const id = await subscribe('Presse', {
+    categoryId: leisure,
+    engagedUntil: '2026-12-31',
+    refundShares: share('10.00'),
+  })
+  await open('/recurring-expenses')
+  const { panel, save } = await correcting(id, 'Presse')
+  // Filed elsewhere while the panel is open.
+  await editCommitment(context, { id, categoryId: home, periodUnit: 'year', refundShares: share('12.00') })
+  await panel.getByRole('textbox', { name: 'Nom' }).fill('Presse locale')
+  await save()
+
+  const { categoryId, periodUnit, engagedUntil, shares } = await listed('Presse locale')
+  assert.deepEqual(
+    { categoryId, periodUnit, engagedUntil, shares: shares.map(({ amount }) => amount.amount) },
+    { categoryId: home, periodUnit: 'year', engagedUntil: '2026-12-31', shares: ['12.00'] },
+  )
+})
+
+test('a page refreshed behind a correction changes nothing of what it writes', async () => {
+  const id = await subscribe('Cinéma')
+  await open('/recurring-expenses')
+  // Judged from the line, whose answer brings the page up to date once the panel is open.
+  let answer = () => {}
+  const opened = new Promise<void>((resolve) => {
+    answer = resolve
+  })
+  await page.route('**/recurring-expenses*', async (route) => {
+    if (route.request().method() === 'POST') await opened
+    await route.continue()
+  })
+  await line(id).getByRole('combobox', { name: 'Jugement' }).click()
+  await page.getByRole('option', { name: 'réductible', exact: true }).click()
+  const { panel, save } = await correcting(id, 'Cinéma')
+  await editCommitment(context, { id, cardId: card })
+  answer()
+  await line(id).getByText('Visa').first().waitFor({ state: 'attached' })
+  await page.unroute('**/recurring-expenses*')
+
+  await panel.getByRole('textbox', { name: 'Nom' }).fill('Cinéma du quartier')
+  await save()
+  assert.equal((await listed('Cinéma du quartier')).cardId, card)
 })
 
 test('an amount that is not the expected one asks whether it is the new usual one', async () => {

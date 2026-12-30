@@ -3,7 +3,7 @@
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
 import { AmountInput } from '@/components/amount-input'
-import type { Option } from '@/components/commitment-forms'
+import { OpenedOn, type Option } from '@/components/commitment-forms'
 import { ActionForm, DateField, Field, FormSelect, SubmitButton, TextField } from '@/components/forms'
 import { type AssetEntry, AssetPicker } from '@/components/investment-forms'
 import { PeriodField } from '@/components/period-field'
@@ -114,6 +114,7 @@ export function EditInvestmentPlanForm({
       <input type="hidden" name="commitmentId" value={commitmentId} />
       {/* Tells the action to read the placement fields, not an actor. */}
       <input type="hidden" name="placement" value="1" />
+      <OpenedOn fields={defaults} />
       <TextField name="label" label={w('name')} defaultValue={defaults.label} />
       <div className="grid grid-cols-2 gap-3">
         <Field label={t('targetAccount')} name="targetAccountId">

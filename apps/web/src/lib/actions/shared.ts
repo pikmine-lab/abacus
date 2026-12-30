@@ -216,37 +216,6 @@ export async function actorIdFromName(userId: string, name: string): Promise<str
 }
 
 /**
- * The shares a panel states, one row each: who by name, the euros its share
- * fields settled on, and on a financing whether it is owed on the total. A
- * row left blank states nothing; one with an amount and no name is refused
- * like any share without its debtor. Undefined when the block was not
- * offered, an empty list when every row was removed: the service then drops
- * the shares there were.
- */
-export async function sharesOf(
-  userId: string,
-  formData: FormData,
-  n: Awaited<ReturnType<typeof numbersOf>>,
-): Promise<{ debtorActorId: string; amount: number; perOccurrence: boolean }[] | undefined> {
-  if (formData.get('sharesField') === null) return undefined
-  const amounts = formData.getAll('shareAmount').map(String)
-  const totals = formData.getAll('shareOnTotal').map(String)
-  const shares = []
-  for (const [index, raw] of formData.getAll('shareDebtor').entries()) {
-    const name = String(raw).trim()
-    const amount = (amounts[index] ?? '').trim()
-    if (!name && !amount) continue
-    if (!name) throw new DomainError('advance_needs_actor', 'A share needs the actor who owes it')
-    shares.push({
-      debtorActorId: await actorIdFromName(userId, name),
-      amount: amount ? n.parse(amount) : Number.NaN,
-      perOccurrence: totals[index] !== '1',
-    })
-  }
-  return shares
-}
-
-/**
  * Every declaration moves a balance, a total or a due date, so every view is
  * stale afterwards. Listing the routes beats revalidating a tag per entity for
  * an app of this size: but it does have to list them all.

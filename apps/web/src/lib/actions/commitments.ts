@@ -8,16 +8,15 @@ import {
   createFinancing,
   createInvestmentPlan,
   createSubscription,
+  editCommitment,
   judgeSubscription,
   reviseSchedule,
   skipOccurrence,
 } from '@abacus/application'
 import type { Judgment } from '@abacus/application/vocabulary'
-import { editCommitment } from '@abacus/core/services/commitments'
 import { getTranslations } from 'next-intl/server'
 import { assetOf } from '@/lib/actions/assets'
 import {
-  actorIdFromName,
   checkFields,
   errorRedirect,
   type FieldRule,
@@ -29,9 +28,7 @@ import {
   period,
   refreshAll,
   refusal,
-  requireUserId,
   scheduleFrom,
-  sharesOf,
   str,
 } from '@/lib/actions/shared'
 import { requestContext } from '@/lib/request-context'
@@ -54,10 +51,11 @@ function statedShares(formData: FormData, n: Numbers) {
   return shareRows(formData, n)
 }
 
-function shareRows(formData: FormData, n: Numbers) {
-  const amounts = formData.getAll('shareAmount').map((raw) => String(raw).trim())
-  const totals = formData.getAll('shareOnTotal').map(String)
-  return formData.getAll('shareDebtor').flatMap((raw, index) => {
+/** The rows of the shares, or those the panel opened on when `of` says so. */
+function shareRows(formData: FormData, n: Numbers, of: (field: string) => string = (field) => field) {
+  const amounts = formData.getAll(of('shareAmount')).map((raw) => String(raw).trim())
+  const totals = formData.getAll(of('shareOnTotal')).map(String)
+  return formData.getAll(of('shareDebtor')).flatMap((raw, index) => {
     const debtor = String(raw).trim()
     const amount = amounts[index] ?? ''
     if (!debtor && !amount) return []
@@ -270,13 +268,35 @@ export async function setJudgmentAction(
   return null
 }
 
+/** The name under which a correction panel posts what a field held when it opened. */
+const shown = (field: string) => `shown.${field}`
+
 /**
- * Corrects what a commitment says about itself. Neither the amount nor the
- * account is here: both are dated histories with their own gesture, and a
- * financing's amount comes from its schedule.
+ * What a correction says of a field: nothing when it still holds what the panel
+ * opened on, or when the panel did not offer it, null once emptied.
+ */
+function corrected(formData: FormData, field: string): string | null | undefined {
+  if (formData.get(shown(field)) === null) return undefined
+  const said = opt(formData, field) ?? null
+  return said === (opt(formData, shown(field)) ?? null) ? undefined : said
+}
+
+/** The shares when a correction changes one of them, restated whole. */
+function correctedShares(formData: FormData, n: Numbers) {
+  const said = statedShares(formData, n)
+  const compared = (rows: typeof said) =>
+    JSON.stringify(rows?.map((row) => [row.debtor.name, Number(row.amount), row.perOccurrence]))
+  return compared(said) === compared(shareRows(formData, n, shown)) ? undefined : said
+}
+
+/**
+ * Corrects what a commitment says about itself, from what the panel changed: a
+ * field left as it was keeps what the commitment holds by now. Neither the
+ * amount nor the account is here: both are dated histories with their own
+ * gesture, and a financing's amount comes from its schedule.
  */
 export async function editCommitmentAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   // A placement pays nobody, so its panel shows no actor and asks for what it
   // buys instead: the two shapes are validated for what they each carry.
   const placement = formData.get('placement') !== null
@@ -289,27 +309,21 @@ export async function editCommitmentAction(_prev: FormState, formData: FormData)
   if (invalid) return { fields: invalid }
   const every = period(formData)
   if (!every) return { fields: { period: await fieldError('required') } }
+  const actor = corrected(formData, 'actor')
   try {
-    await editCommitment(userId, str(formData, 'commitmentId'), {
-      label: str(formData, 'label'),
-      ...(placement
-        ? {
-            targetAccountId: str(formData, 'targetAccountId'),
-            assetId: str(formData, 'assetId'),
-          }
-        : {
-            actorId: await actorIdFromName(userId, str(formData, 'actor')),
-            categoryId: opt(formData, 'categoryId') ?? null,
-            // Financings never carry one, and the panel does not show the field
-            // for them: an empty value clears it rather than being refused.
-            engagedUntil: opt(formData, 'engagedUntil') ?? null,
-          }),
-      activityId: opt(formData, 'activityId') ?? null,
-      ...every,
-      // Only where the panel offered one: an empty choice then means a direct debit.
-      ...(formData.get('cardField') !== null && { cardId: opt(formData, 'cardId') ?? null }),
-      // Only where the panel offered them: every row removed drops the shares.
-      refundShares: await sharesOf(userId, formData, await numbersOf(formData)),
+    await editCommitment(context, {
+      id: str(formData, 'commitmentId'),
+      // Checked above: none of these four is ever emptied.
+      label: corrected(formData, 'label') ?? undefined,
+      actor: actor ? named(actor) : undefined,
+      targetAccountId: corrected(formData, 'targetAccountId') ?? undefined,
+      assetId: corrected(formData, 'assetId') ?? undefined,
+      categoryId: corrected(formData, 'categoryId'),
+      activityId: corrected(formData, 'activityId'),
+      engagedUntil: corrected(formData, 'engagedUntil'),
+      cardId: corrected(formData, 'cardId'),
+      ...(corrected(formData, 'period') && every),
+      refundShares: correctedShares(formData, await numbersOf(formData)),
     })
   } catch (e) {
     return { error: await refusal(e) }

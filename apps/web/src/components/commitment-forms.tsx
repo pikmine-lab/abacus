@@ -2,7 +2,7 @@
 
 import { JUDGMENTS, type Judgment } from '@abacus/application/vocabulary'
 import { useTranslations } from 'next-intl'
-import { useOptimistic, useState, useTransition } from 'react'
+import { Fragment, useOptimistic, useState, useTransition } from 'react'
 import { type ShareDraft, ShareLinks } from '@/components/advance-links'
 import { AmountInput } from '@/components/amount-input'
 import { type CardChoice, CardSelect } from '@/components/card-forms'
@@ -325,6 +325,29 @@ export function NewCommitmentForm({
 }
 
 /**
+ * What a correction panel opened on, posted beside what its fields hold, so that
+ * only what the person changed is written. Kept as it was then, like the fields:
+ * a page refreshed behind the panel is no change of theirs.
+ */
+export function OpenedOn({ fields, shares = [] }: { fields: Record<string, string>; shares?: ShareDraft[] }) {
+  const [opened] = useState({ fields, shares })
+  return (
+    <>
+      {Object.entries(opened.fields).map(([name, value]) => (
+        <input key={name} type="hidden" name={`shown.${name}`} value={value} />
+      ))}
+      {opened.shares.map((share) => (
+        <Fragment key={share.id}>
+          <input type="hidden" name="shown.shareDebtor" value={share.debtor} />
+          <input type="hidden" name="shown.shareAmount" value={share.amount} />
+          <input type="hidden" name="shown.shareOnTotal" value={share.perOccurrence === false ? '1' : ''} />
+        </Fragment>
+      ))}
+    </>
+  )
+}
+
+/**
  * Corrects an existing commitment. The amount is deliberately absent: a price
  * change is dated history and has its own panel, and a financing's installment
  * amount comes from its schedule.
@@ -367,10 +390,26 @@ export function EditCommitmentForm({
 }) {
   // Only an expense is billed to a card: an outgoing subscription or a financing.
   const billable = !incoming && defaults.accountId !== undefined
+  const cards = options.cards ?? []
+  const { label, actor, categoryId, activityId, period, engagedUntil, accountId, cardId = '' } = defaults
+  // A card of another account is not offered, so the panel opens on none.
+  const card = cards.some((c) => c.id === cardId && c.accountId === accountId) ? cardId : ''
   const t = useTranslations('recurring')
   return (
     <ActionForm action={editCommitmentAction} onSuccess={onDone} successLabel={t('form.edited')}>
       <input type="hidden" name="commitmentId" value={commitmentId} />
+      <OpenedOn
+        fields={{
+          label,
+          actor,
+          categoryId,
+          activityId,
+          period,
+          ...(kind === 'subscription' && { engagedUntil }),
+          ...(billable && { cardId: card }),
+        }}
+        shares={defaults.shares}
+      />
       <TextField name="label" label={t('name')} defaultValue={defaults.label} />
       <CommitmentIdentityFields
         outgoing={!incoming}
@@ -395,17 +434,13 @@ export function EditCommitmentForm({
       />
       <PeriodField defaultValue={defaults.period} />
       {billable && (
-        <>
-          {/* Says the field was offered, so an empty choice clears the card. */}
-          <input type="hidden" name="cardField" value="1" />
-          <CardSelect
-            cards={options.cards ?? []}
-            accountId={defaults.accountId!}
-            label={t('form.paidWith')}
-            noneLabel={t('form.noCard')}
-            defaultValue={defaults.cardId}
-          />
-        </>
+        <CardSelect
+          cards={cards}
+          accountId={defaults.accountId!}
+          label={t('form.paidWith')}
+          noneLabel={t('form.noCard')}
+          defaultValue={card}
+        />
       )}
       {!incoming && defaults.amount !== undefined && (
         <RefundFields kind={kind} amount={defaults.amount} total={defaults.total} shares={defaults.shares} />

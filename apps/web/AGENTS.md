@@ -284,12 +284,13 @@ Quatre contrôles ne se prennent pas dans le catalogue tel quel :
   « tous les 3 mois », plutôt qu'une unité et un multiple à combiner de tête. La liste couvre
   les rythmes réels ; un engagement déclaré par le MCP avec un multiple hors liste garde le
   sien dedans, pour qu'une correction ne le réécrive pas en passant.
-- **Un engagement se corrige comme il se déclare** : « Modifier », dans le menu de la ligne,
-  ouvre un panneau qui reprend les champs de la déclaration, préremplis avec ce qu'ils
-  valent. Le montant et le compte n'y sont pas : datés et historisés, ils gardent leur geste
-  propre. Et une correction ne réécrit pas les mouvements déjà déclarés, qui disent ce qui
-  s'est passé sur le compte où ça s'est passé : le panneau le dit plutôt que de laisser le
-  découvrir après.
+- **Un engagement se corrige comme il se déclare** : « Modifier », dans le menu de la
+  ligne, ouvre un panneau qui reprend les champs de la déclaration, préremplis avec ce
+  qu'ils valent. Seuls les champs changés, vidés compris, sont envoyés (`OpenedOn`) : ce qui
+  a changé ailleurs depuis l'ouverture est gardé. Le montant et le compte n'y sont pas :
+  datés et historisés, ils gardent leur geste propre. Et une correction ne réécrit pas les
+  mouvements déjà déclarés, qui disent ce qui s'est passé sur le compte où ça s'est passé :
+  le panneau le dit plutôt que de laisser le découvrir après.
 - **Changer de compte est un geste daté** : le nouveau compte et le jour où il prend effet,
   aujourd'hui par défaut, parce qu'un prélèvement qui déménage s'apprend souvent avant de
   bouger. Le déménagement annoncé se lit sur la ligne (« passe sur Livret A le 01/09 »), seul
