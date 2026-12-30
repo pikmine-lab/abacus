@@ -125,6 +125,15 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
         targetActor: { id: await actorId(payee) },
       })
     },
+    async declareGhostExpense({ account, amount, payee, on }) {
+      await declare({
+        happenedOn: on,
+        ...amount,
+        sourceAccountId: await accountId(account),
+        targetActor: { id: await actorId(payee) },
+        ghost: true,
+      })
+    },
     async declareIncome({ account, amount, payer, on }) {
       await declare({
         happenedOn: on,

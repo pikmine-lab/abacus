@@ -79,6 +79,8 @@ export interface LedgerSteps {
     payee: string
     on: string
   }): Promise<void>
+  /** An expense that counts in the balance of its account and in no total nor analysis. */
+  declareGhostExpense(input: { account: string; amount: Money; payee: string; on: string }): Promise<void>
   declareIncome(input: { account: string; amount: Money; payer: string; on: string }): Promise<void>
   declareTransfer(input: { from: string; to: string; amount: Money; on: string }): Promise<void>
   /** An expense paid for others too: each share is what one person owes back of it. */

@@ -73,14 +73,25 @@ before(async () => {
     movement: { counterparty: 'The Crown', on: '2026-04-03' },
     month: '2026-03',
   })
+  await arrange.createCategory({ name: 'Voyages' })
+  await arrange.fileMovement({
+    movement: { counterparty: 'The Crown', on: '2026-04-03' },
+    category: 'Voyages',
+  })
+  await arrange.declareGhostExpense({
+    ...checking,
+    amount: eur('0.50'),
+    payee: 'Assurance',
+    on: '2026-04-02',
+  })
   await arrange.declareTransfer({
     from: 'Compte courant',
     to: 'Livret A',
     amount: eur('100.00'),
     on: '2026-04-10',
   })
-  // 1000 − 90 + 30 + 5 + 20 − 30 − 47 − 100 = 788, and the bank shows 8 less.
-  await arrange.recordBalanceCheck({ ...checking, balance: eur('780.00'), on: '2026-06-10' })
+  // 1000 − 90 + 30 + 5 + 20 − 30 − 47 − 100 − 0.50 = 787.50, and the bank shows 8 less.
+  await arrange.recordBalanceCheck({ ...checking, balance: eur('779.50'), on: '2026-06-10' })
   await arrange.settleCheckGap({ ...checking, on: '2026-06-10', actor: 'Oublis' })
   // Dated after today: one bought already, on its expected debit, the other announced.
   await arrange.declareCardPurchase({
@@ -135,7 +146,8 @@ const UP_TO_TODAY = [
   '06/05/26 | Alex | Rembourse : Part de Alex · Le Zinc du 04/05/26 | Compte courant | +30,00 €',
   '04/05/26 | Le Zinc | Compte courant | 10,00 € | Nora | −90,00 € | Alex a remboursé 30,00 € le 06/05/26 | Sam : 5,00 € sur 20,00 €, abandonné',
   '10/04/26 | Compte courant → Livret A | virement interne | 100,00 €',
-  '03/04/26 | → mars 26 | The Crown | Compte courant | −47,00 € | 40,00 £GB',
+  '03/04/26 | → mars 26 | The Crown | Compte courant | Voyages | −47,00 € | 40,00 £GB',
+  '02/04/26 | Assurance | Compte courant | −0,50 € | fantôme',
 ]
 
 test('each line says what it is owed, paid back, drew on, or was bought with, and none is dated after today', async () => {
@@ -152,14 +164,18 @@ test('on a phone, what has no column of its own passes under the name or the amo
     'Oublis | 10/06/26 · Compte courant | Balance adjustment | −8,00 €',
     'Forme et Cie | 01/06/26 · Compte courant | −30,00 € | dont 20,00 € pris sur la réserve',
   ])
+  assert.deepEqual((await linesOf('', 390)).slice(-2), [
+    'The Crown | 03/04/26 · Voyages · Compte courant | → mars 26 | −47,00 € | 40,00 £GB',
+    'Assurance | 02/04/26 · Compte courant | −0,50 € | fantôme',
+  ])
   assert.deepEqual(await linesOf('?advances=open', 390), [
     'Le Zinc | 04/05/26 · Compte courant | −90,00 € | Nora doit 10,00 € | Alex a remboursé 30,00 € le 06/05/26 | Sam : 5,00 € sur 20,00 €, abandonné',
   ])
 })
 
-test('the line above the list counts the selection and says what it adds up to', async () => {
-  assert.equal(await totalsOf(''), '8 mouvements dépenses 175 € revenus 55 € virements 100 €')
-  assert.equal(await totalsOf('?period=year'), '10 mouvements dépenses 437 € revenus 55 € virements 100 €')
+test('the line above the list counts the selection, ghosts included, and says what it adds up to without them', async () => {
+  assert.equal(await totalsOf(''), '9 mouvements dépenses 175 € revenus 55 € virements 100 €')
+  assert.equal(await totalsOf('?period=year'), '11 mouvements dépenses 437 € revenus 55 € virements 100 €')
   assert.equal(await totalsOf('?type=transfer'), '1 mouvement virements 100 €')
   assert.equal(await totalsOf('?advances=refunds'), '2 mouvements revenus 35 €')
 })

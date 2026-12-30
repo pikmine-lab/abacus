@@ -33,12 +33,15 @@ async function someone(): Promise<CaseUser> {
   const card = { account: 'Compte courant', expiry: '2028-08' }
   await arrange.createCard({ ...card, name: 'Différée', debit: 'deferred', cutOffDay: 25, debitDay: 31 })
   await arrange.createCard({ ...card, name: 'Immédiate', debit: 'immediate' })
+  await arrange.createCard({ ...card, name: 'Voyage', debit: 'immediate' })
   // Each worth its own amount, which tells it apart; the latest of a card or a statement the least.
   const buy = (name: string, on: string, amount: number) =>
     arrange.declareCardPurchase({ card: name, payee: 'Primeur', on, amount: eur(`${amount}.00`) })
   for (let n = 0; n < 3; n++) await buy('Différée', daysBefore('2026-04-20', n), 401 + n)
   for (let n = 0; n < 3; n++) await buy('Différée', daysBefore('2026-05-20', n), 501 + n)
   for (let n = IMMEDIATE - 1; n >= 0; n--) await buy('Immédiate', daysBefore('2026-06-14', n), 101 + n)
+  // Of another card, among the oldest of the immediate one.
+  await buy('Voyage', daysBefore('2026-06-14', IMMEDIATE - 5), 601)
   await arrange.validateStatement({ card: 'Différée', cutOff: '2026-04-25', debitedOn: '2026-04-30' })
   await preparation.close()
   return user
