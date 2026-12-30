@@ -22,6 +22,21 @@ export type AccountBehavior = (typeof ACCOUNT_BEHAVIORS)[number]
 export const MOVEMENT_KINDS = ['expense', 'income', 'transfer'] as const
 export type MovementKind = (typeof MOVEMENT_KINDS)[number]
 
+/** What a list of movements can be sorted on: the columns its reader sees, and nothing else. */
+export type MovementSortField = 'date' | 'counterparty' | 'account' | 'category' | 'amount'
+export type MovementSort = SortChoice<MovementSortField>
+
+export const MOVEMENT_SORTS: SortFields<MovementSortField> = {
+  date: 'desc',
+  counterparty: 'asc',
+  account: 'asc',
+  category: 'asc',
+  amount: 'desc',
+}
+
+/** The date, newest first: a ledger is read as a history before it is read as a ranking. */
+export const DEFAULT_MOVEMENT_SORT: MovementSort = { field: 'date', direction: 'desc' }
+
 /** When the purchases of a card leave the account: one by one, or grouped on a later day. */
 export const DEBIT_MODES = ['immediate', 'deferred'] as const
 export type DebitMode = (typeof DEBIT_MODES)[number]

@@ -77,6 +77,7 @@
   "vat_needs_registered_activity": "Seule une dépense d’une activité indépendante assujettie porte une TVA déductible.",
   "bad_day": "Ce jour n’existe pas au calendrier.",
   "bad_month": "Ce mois est invalide.",
+  "bad_cursor": "Cette suite de la liste n’est plus lisible. Recharge la page.",
   "needless_eur_amount": "Le montant est déjà en euros : la contre-valeur ne s’applique pas.",
   "no_exchange_rate": "Aucun cours connu pour cette devise à cette date. Vérifie le code, ou saisis les euros débités.",
   "rate_not_read": "Ces données viennent de changer et rien n’a été enregistré. Relis-les avant de recommencer.",

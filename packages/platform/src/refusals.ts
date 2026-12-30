@@ -13,6 +13,7 @@ export const REFUSAL_CODES = [
   'bad_amount',
   'bad_day',
   'bad_month',
+  'bad_cursor',
   'note_too_long',
   'advance_needs_amount',
   'advance_amount_invalid',

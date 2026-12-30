@@ -29,6 +29,8 @@
  *   that moves; `getMovements` reads it back. A movement in a foreign currency
  *   converts at a rate read before the transaction, which `rateNeedsOf` and
  *   `correctionRateNeeds` ask for.
+ * - `listMovements` gives a selection of them a page at a time, in the order
+ *   asked for, and `selectionTotals` what the whole selection adds up to.
  * - `createCard`, `editCard`, `deleteCard` and `listCards` keep the payment
  *   cards; `cardStatements` and `confirmStatement` the statements that debit
  *   what a deferred one bought.
@@ -105,6 +107,7 @@ export {
   type Settlement,
   settleCheckGap,
 } from './checks.ts'
+export { listMovements, type MovementFilters, selectionTotals } from './movement-list.ts'
 export {
   correctionRateNeeds,
   correctMovement,
@@ -142,12 +145,16 @@ export {
   DEBIT_MODES,
   DEFAULT_ACCOUNT_SORT,
   DEFAULT_CATEGORY_SORT,
+  DEFAULT_MOVEMENT_SORT,
   type DebitMode,
   debitDateOf,
   isValidOn,
   MAX_SEARCH_TERMS,
   MOVEMENT_KINDS,
+  MOVEMENT_SORTS,
   type MovementKind,
+  type MovementSort,
+  type MovementSortField,
   matchesSearch,
   NOTE_MAX_LENGTH,
   type SearchTerm,
