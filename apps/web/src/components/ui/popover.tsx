@@ -17,6 +17,7 @@ function PopoverContent({
   className,
   align = 'center',
   sideOffset = 4,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
   return (
@@ -29,6 +30,14 @@ function PopoverContent({
           'z-50 w-72 origin-(--radix-popover-content-transform-origin) rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-hidden data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95',
           className,
         )}
+        // Differs from the registry. The popover gives the focus back to its
+        // button on a timer, once it has left the page. The person may have
+        // opened the next field by then: taking the focus out of it closes it.
+        // The focus goes back only when nothing else has it.
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event)
+          if (document.activeElement && document.activeElement !== document.body) event.preventDefault()
+        }}
         {...props}
       />
     </PopoverPrimitive.Portal>
