@@ -6,7 +6,6 @@ import { getActor } from '../db/datasources/actors.ts'
 import { getShareForUpdate, sharesOfMovement, sharesOfMovements } from '../db/datasources/advances.ts'
 import { getActivity, soleActivityOfAccount } from '../db/datasources/catalog.ts'
 import { keepCommitments } from '../db/datasources/commitmentLinks.ts'
-import { getCommitment } from '../db/datasources/commitments.ts'
 import { getInvoice, paidSoFar } from '../db/datasources/invoices.ts'
 import {
   detachFromMovement,
@@ -218,9 +217,10 @@ async function checkReserve(
       'An income paying an invoice is earned: it does not feed a commitment’s reserve',
     )
   // The account it hits is not read here, so any day gives the same answer.
-  const commitment = await getCommitment(tx, userId, links.reservesCommitmentId, movement.happenedOn)
-  if (!commitment)
-    throw new DomainError('commitment_not_found', `No commitment ${links.reservesCommitmentId} for this user`)
+  const { reservesCommitmentId } = links
+  const commitment = await throughModule(() =>
+    commitments.commitmentOf(tx, userId, reservesCommitmentId, movement.happenedOn),
+  )
   const drawable =
     commitment.kind === 'financing' ||
     (commitment.kind === 'subscription' && commitment.direction === 'outgoing')
@@ -487,7 +487,7 @@ export async function writeRefund(
   tx: Executor,
   userId: string,
   shareId: string,
-  today: string,
+  today: CalendarDate,
   { amount, on }: { amount?: number | undefined; on?: string | undefined },
 ): Promise<Movement> {
   const share = await getShareForUpdate(tx, userId, shareId)
@@ -497,10 +497,8 @@ export async function writeRefund(
   if (!(received > 0))
     throw new DomainError('advance_settled', 'This share has already been refunded in full')
   const advance = share.movementId ? await getMovement(tx, userId, share.movementId) : undefined
-  const financing = share.commitmentId
-    ? await getCommitment(tx, userId, share.commitmentId, today)
-    : undefined
-  const targetAccountId = advance?.sourceAccountId ?? financing!.accountId
+  const targetAccountId =
+    advance?.sourceAccountId ?? (await accountOfFinancing(tx, userId, share.commitmentId!, today))
   const income = await throughModule(() =>
     declareMovement(tx, userId, {
       // Paid with a deferred card, the advance is dated on its debit: the
@@ -513,4 +511,15 @@ export async function writeRefund(
     }),
   )
   return await linkMovement(tx, userId, income, { refundsShareId: share.id })
+}
+
+/** The account a financing hits on a day, which is where what is owed on its total comes back. */
+async function accountOfFinancing(
+  tx: Executor,
+  userId: string,
+  id: string,
+  on: CalendarDate,
+): Promise<string> {
+  const { accountId } = await throughModule(() => commitments.commitmentOf(tx, userId, id, on))
+  return accountId
 }

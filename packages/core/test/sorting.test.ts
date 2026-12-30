@@ -1,16 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { today } from '../src/domain/period.ts'
 import { resolveSort } from '../src/domain/sort.ts'
-import {
-  COMMITMENT_SORTS,
-  createFinancing,
-  createSubscription,
-  DEFAULT_COMMITMENT_SORT,
-  groupCommitments,
-  listCommitmentsWithProgress,
-  sortCommitments,
-} from '../src/services/commitments.ts'
 import {
   declareAsset,
   listOperations,
@@ -20,14 +10,11 @@ import {
 } from '../src/services/investments.ts'
 import { DEFAULT_MOVEMENT_SORT, MOVEMENT_SORTS } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, createCard } from './ledger.ts'
+import { createAccount } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
 after(teardownDb)
-
-/** A fixed USD/EUR rate, so a foreign line ranks predictably and no network is reached. */
-const RATES = async () => [{ quotedOn: today(), price: '0.5' }]
 
 test('an unranked value stays last whichever way the list runs', async () => {
   const user = await seedUser()
@@ -106,147 +93,10 @@ test('an operation list orders in SQL, so its limit holds the right rows', async
   assert.equal(Number(biggest[0]!.amount), 800)
 })
 
-test('commitments rank on euros, and what was never priced ranks last', async () => {
-  const user = await seedUser()
-  const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
-  const actor = await createActor(user, { name: 'Provider' })
-  const subscription = async (label: string, amount: number, currency?: string) =>
-    await createSubscription(
-      user,
-      {
-        label,
-        actorId: actor.id,
-        accountId: account.id,
-        amount,
-        periodUnit: 'month',
-        firstDueOn: '2026-04-05',
-        currency,
-      },
-      RATES,
-    )
-
-  await subscription('Cheap', 5)
-  await subscription('Yearly', 240)
-  // 100 USD at 0.5 is 50 euros a month: read on its face value it would rank
-  // above the 240 line, which is what ranking in euros prevents.
-  await subscription('Foreign', 100, 'USD')
-
-  const listed = await listCommitmentsWithProgress(user, true, RATES)
-  assert.deepEqual(
-    sortCommitments(listed).map((c) => c.label),
-    ['Yearly', 'Foreign', 'Cheap'],
-  )
-  assert.deepEqual(
-    sortCommitments(listed, { field: 'label', direction: 'asc' }).map((c) => c.label),
-    ['Cheap', 'Foreign', 'Yearly'],
-  )
-})
-
-test('commitments group by account then by what pays them, subscriptions and financings each in their own order', async () => {
-  const user = await seedUser()
-  const checking = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
-  const joint = await createAccount({ userId: user, name: 'Joint', behavior: 'payment' })
-  const card = await createCard(user, {
-    name: 'Visa',
-    accountId: checking.id,
-    expiryMonth: '2029-09',
-    debitMode: 'immediate',
-  })
-  const actor = await createActor(user, { name: 'Provider' })
-  const subscription = async (label: string, accountId: string, amount: number, extra = {}) =>
-    await createSubscription(user, {
-      label,
-      actorId: actor.id,
-      accountId,
-      amount,
-      periodUnit: 'month',
-      firstDueOn: '2026-04-05',
-      ...extra,
-    })
-  const financing = async (label: string, totalAmount: number, firstDueOn: string) =>
-    await createFinancing(user, {
-      label,
-      actorId: actor.id,
-      accountId: checking.id,
-      totalAmount,
-      installmentsTotal: 3,
-      firstDueOn,
-      cardId: card.id,
-    })
-  await subscription('Streaming', checking.id, 15, { cardId: card.id })
-  await subscription('Cloud', checking.id, 120, { cardId: card.id, periodUnit: 'year' })
-  await subscription('Phone', checking.id, 20)
-  await subscription('Energy', joint.id, 80)
-  await financing('Laptop', 300, '2026-04-20')
-  await financing('Bike', 900, '2026-04-10')
-
-  const listed = await listCommitmentsWithProgress(user)
-  const names = new Map([
-    [checking.id, 'Checking'],
-    [joint.id, 'Joint'],
-    [card.id, 'Visa'],
-  ])
-  const read = (order?: Parameters<typeof groupCommitments>[1]) =>
-    groupCommitments(listed, order).map((account) => ({
-      account: names.get(account.accountId),
-      monthly: account.monthlyEur,
-      means: account.means.map((m) => ({
-        card: m.cardId && names.get(m.cardId),
-        monthly: m.monthlyEur,
-        subscriptions: m.subscriptions.lines.map((c) => c.label),
-        financings: m.financings.lines.map((c) => c.label),
-      })),
-    }))
-
-  // What each account and each card has to cover a month, the heaviest first;
-  // subscriptions by what they cost, financings by what falls next.
-  const opening = [
-    {
-      account: 'Checking',
-      monthly: 445,
-      means: [
-        { card: 'Visa', monthly: 425, subscriptions: ['Streaming', 'Cloud'], financings: ['Bike', 'Laptop'] },
-        { card: null, monthly: 20, subscriptions: ['Phone'], financings: [] },
-      ],
-    },
-    {
-      account: 'Joint',
-      monthly: 80,
-      means: [{ card: null, monthly: 80, subscriptions: ['Energy'], financings: [] }],
-    },
-  ]
-  assert.deepEqual(read(), opening)
-
-  // Each kind carries what it costs a month on its own, the yearly plan
-  // brought back to a month: together they make the card's total.
-  const visa = groupCommitments(listed)[0]!.means[0]!
-  assert.deepEqual([visa.subscriptions.monthlyEur, visa.financings.monthlyEur], [25, 400])
-
-  // Each kind follows its own order, and neither moves the groups.
-  assert.deepEqual(
-    read({
-      subscriptions: { field: 'label', direction: 'asc' },
-      financings: { field: 'label', direction: 'desc' },
-    }),
-    opening.map((account) => ({
-      ...account,
-      means: account.means.map((m) =>
-        m.card === 'Visa'
-          ? { ...m, subscriptions: ['Cloud', 'Streaming'], financings: ['Laptop', 'Bike'] }
-          : m,
-      ),
-    })),
-  )
-})
-
 test('a criterion no list offers falls back to its default order', async () => {
   // A criterion belonging to another list is not one this one has.
   assert.deepEqual(
     resolveSort(MOVEMENT_SORTS, DEFAULT_MOVEMENT_SORT, 'balance', 'desc'),
     DEFAULT_MOVEMENT_SORT,
   )
-  assert.deepEqual(resolveSort(COMMITMENT_SORTS, DEFAULT_COMMITMENT_SORT, undefined, 'asc'), {
-    field: 'monthly',
-    direction: 'desc',
-  })
 })

@@ -4,19 +4,10 @@ import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
 import { closeActivity, createActivity } from '../src/services/catalog.ts'
 import { commitmentLinksOf, linkCommitment } from '../src/services/commitmentLinks.ts'
-import {
-  confirmNextOccurrence,
-  createFinancing,
-  createInvestmentPlan,
-  createSubscription,
-  financingSchedule,
-  reviseSchedule,
-  skipNextOccurrence,
-} from '../src/services/commitments.ts'
 import { declareAsset } from '../src/services/investments.ts'
-import { correctMovement } from '../src/services/movements.ts'
+import { createFinancing, createPlan, createSubscription } from './commitments.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, declareMovement, deleteMovement } from './ledger.ts'
+import { createAccount, createActor } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
@@ -44,14 +35,14 @@ async function fixture(as?: string) {
     totalAmount: 300,
     installmentsTotal: 3,
   })
-  const plan = await createInvestmentPlan(user, {
+  const plan = await createPlan(user, {
     ...monthly,
     label: 'House',
     targetAccountId: broker.id,
     assetId: asset.id,
     amount: 50,
   })
-  return { user, account, shop, activity, asset, subscription, financing, plan }
+  return { user, activity, asset, subscription, financing, plan }
 }
 
 const refused = (code: string) => (e: DomainError) => e.code === code
@@ -100,83 +91,10 @@ test('the links are read for the commitments asked for, the owner’s alone', as
   assert.deepEqual([...asked.keys()], [f.plan.id])
 })
 
-test('a closed activity is taken by the commitment, and refused by its later occurrences', async () => {
+test('a closed activity is taken by a commitment, which may outlive it', async () => {
   const f = await fixture()
   await closeActivity(f.user, f.activity.id, '2025-12-31')
   await linkCommitment(db(), f.user, f.subscription.id, { activityId: f.activity.id })
-  await assert.rejects(confirmNextOccurrence(f.user, f.subscription.id), refused('activity_closed'))
-  assert.deepEqual(await links(), [])
-})
-
-/** Every movement tied to a commitment, on its own row or in the table of the payments, with what each says. */
-const links = async () => [
-  ...(await db()`
-    select coalesce(m.id, p.movement_id) as movement, m.commitment_id as on_movement, p.commitment_id as on_payment
-    from movement m full join commitments.payment p on p.movement_id = m.id
-    where m.commitment_id is not null or p.commitment_id is not null
-    order by m.happened_on, m.id
-  `),
-]
-const link = (movement: string, commitment: string) => ({
-  movement,
-  onMovement: commitment,
-  onPayment: commitment,
-})
-
-test('an occurrence confirmed is tied in both places, whatever the kind of commitment', async () => {
-  const f = await fixture()
-  const confirmed = async (id: string, happenedOn: string, quantity?: number) =>
-    link(
-      (await confirmNextOccurrence(f.user, id, { happenedOn, ...(quantity && { quantity }) })).movement.id,
-      id,
-    )
-  assert.deepEqual(
-    [
-      await confirmed(f.subscription.id, '2026-01-10'),
-      await confirmed(f.financing.id, '2026-01-11'),
-      await confirmed(f.plan.id, '2026-01-12', 1),
-    ],
-    await links(),
-  )
-})
-
-test('an occurrence skipped or refused, and a movement of its own, tie nothing', async () => {
-  const f = await fixture()
-  await skipNextOccurrence(f.user, f.subscription.id)
-  await assert.rejects(confirmNextOccurrence(f.user, f.plan.id), refused('needs_quantity'))
-  await declareMovement(f.user, {
-    happenedOn: '2026-01-10',
-    amount: 900,
-    sourceAccountId: f.account.id,
-    targetActorId: f.shop.id,
-  })
-  assert.deepEqual(await links(), [])
-})
-
-test('a correction keeps the link in both places, and a deletion takes both away', async () => {
-  const f = await fixture()
-  const { movement: rent } = await confirmNextOccurrence(f.user, f.subscription.id)
-  const { movement: sofa } = await confirmNextOccurrence(f.user, f.financing.id, { happenedOn: '2026-01-11' })
-  await correctMovement(f.user, rent.id, { amount: 910 })
-  await correctMovement(f.user, sofa.id, { amount: 90 })
-  assert.deepEqual(await links(), [link(rent.id, f.subscription.id), link(sofa.id, f.financing.id)])
-
-  await deleteMovement(f.user, sofa.id)
-  assert.deepEqual(await links(), [link(rent.id, f.subscription.id)])
-  const [first] = await financingSchedule(f.user, f.financing.id)
-  assert.deepEqual([first?.amount, first?.movementId], ['90.00', null])
-  await deleteMovement(f.user, rent.id)
-  assert.deepEqual(await links(), [])
-})
-
-test('a schedule revised keeps the links of the paid lines it keeps, and only those', async () => {
-  const f = await fixture()
-  const { movement: first } = await confirmNextOccurrence(f.user, f.financing.id)
-  await confirmNextOccurrence(f.user, f.financing.id)
-  const [kept, , last] = await financingSchedule(f.user, f.financing.id)
-  await reviseSchedule(f.user, f.financing.id, [
-    { id: kept!.id, dueOn: '2026-01-15', amount: 120 },
-    { id: last!.id, dueOn: last!.dueOn, amount: 180 },
-  ])
-  assert.deepEqual(await links(), [link(first.id, f.financing.id)])
+  const links = await commitmentLinksOf(db(), f.user, [f.subscription.id])
+  assert.equal(links.get(f.subscription.id)?.activityId, f.activity.id)
 })

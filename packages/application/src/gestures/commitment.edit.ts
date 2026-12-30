@@ -51,7 +51,7 @@ export const editCommitment = defineEntry({
     const { kind } = await commitments.holdCommitment(sql, userId, id, today)
     const actors = actorsNamed(sql, userId)
     const said = stated({ ...edit, actorId: actor && (await actors.idOf(actor)) })
-    // The module knows nothing of assets, and the old code takes one for any commitment.
+    // The module knows nothing of assets.
     if (assetId !== undefined && kind !== 'investment_plan')
       throw new Refusal('not_a_placement', 'Only a scheduled placement buys an asset')
     const commitment = await commitments.editCommitment(sql, userId, id, said, today)

@@ -4,7 +4,13 @@ import type { CalendarDate, Rate } from '@abacus/kernel'
 import * as ledger from '@abacus/ledger'
 import { closeDb, db, inTransaction, Refusal } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
-import { holdPaidBy, realignInstallment, recordPayment, releaseMovement } from './payments.ts'
+import {
+  financingPaidBy,
+  holdPaidBy,
+  realignInstallment,
+  recordPayment,
+  releaseMovement,
+} from './payments.ts'
 
 assertTestDatabase(process.env.DATABASE_URL ?? 'postgresql://unset/')
 
@@ -223,6 +229,34 @@ async function someoneWaits(): Promise<void> {
   }
   assert.fail('nobody waited')
 }
+
+test('a movement names the financing it paid an installment of, and only that', async () => {
+  const [paid] = await db()`
+    insert into ledger.movement (user_id, happened_on, amount, source_account_id, target_actor_id)
+    values (${OWNER}, '2026-03-01', 900, ${CHECKING}, ${SHOP}) returning id
+  `
+  await recordPayment(db(), OWNER, RENT, paid!.id)
+
+  const sofa = await financingPaidBy(db(), OWNER, PAID, TODAY)
+  assert.deepEqual([sofa?.id, sofa?.totalAmount], [SOFA, '330.00'])
+  assert.equal(await financingPaidBy(db(), OWNER, paid!.id, TODAY), null)
+  assert.equal(await financingPaidBy(db(), OWNER, GROCERIES, TODAY), null)
+  assert.equal(await financingPaidBy(db(), STRANGER, PAID, TODAY), null)
+})
+
+test('the installment a movement paid is held once its financing is named', async () => {
+  await inTransaction(async (tx) => {
+    await financingPaidBy(tx, OWNER, PAID, TODAY)
+    const free = await db()`
+      select position from commitments.financing_installment where commitment_id = ${SOFA}
+      order by position for update skip locked
+    `
+    assert.deepEqual(
+      free.map((line) => line.position),
+      [2, 3],
+    )
+  })
+})
 
 test('the commitments some movements paid are held, and no other', async () => {
   await inTransaction(async (tx) => {

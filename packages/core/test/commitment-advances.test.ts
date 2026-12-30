@@ -4,7 +4,7 @@ import { listWithProgress } from '@abacus/commitments'
 import type { CalendarDate } from '@abacus/platform'
 import { db } from '../src/db/client.ts'
 import { advancesOn } from '../src/services/commitmentAdvances.ts'
-import { cancelCommitment, createFinancing, createSubscription } from '../src/services/commitments.ts'
+import { cancelCommitment, createFinancing, createSubscription } from './commitments.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 import { createAccount, createActor, declareMovement } from './ledger.ts'
 

@@ -3,9 +3,9 @@ import { after, before, beforeEach, test } from 'node:test'
 import { claimState } from '../src/domain/advance.ts'
 import type { DomainError } from '../src/domain/errors.ts'
 import { closeShare, openClaims, removeShare, setShareSchedule } from '../src/services/advances.ts'
-import { confirmNextOccurrence, createFinancing } from '../src/services/commitments.ts'
 import { correctMovement, refundShare } from '../src/services/movements.ts'
 import { flowTotals } from '../src/services/reports.ts'
+import { confirmOccurrence, createFinancing } from './commitments.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 import { createAccount, createActor, declareMovement, deleteMovement, listMovements } from './ledger.ts'
 
@@ -284,7 +284,7 @@ test('a claim on the total of a financing is paid back on its own rhythm, and sp
   assert.equal(claim!.commitment!.id, plan.id)
   assert.equal(claim!.remaining, 300)
 
-  await confirmNextOccurrence(user, plan.id)
+  await confirmOccurrence(user, plan.id)
   await income(lea.id, 50, '2026-07-10', { refundsShareId: claim!.share.id })
   await income(lea.id, 50, '2026-08-10', { refundsShareId: claim!.share.id })
   // July's instalment is back in full, in July: its net is zero.
@@ -293,7 +293,7 @@ test('a claim on the total of a financing is paid back on its own rhythm, and sp
   // A refund beyond what the paid instalments claim waits for the next one.
   await income(lea.id, 50, '2026-08-20', { refundsShareId: claim!.share.id })
   assert.equal((await flowTotals(user, '2026-07-01', '2026-07-31')).expenseNet, '0.00')
-  await confirmNextOccurrence(user, plan.id)
+  await confirmOccurrence(user, plan.id)
   assert.equal((await flowTotals(user, '2026-08-01', '2026-08-31')).expenseNet, '50.00')
 
   // The refund is never an income: it is money coming back.
@@ -307,7 +307,7 @@ test('a claim on the total of a financing is paid back on its own rhythm, and sp
 
 test('a refund linked to an instalment pays the claim its sender has on the total', async () => {
   const { user, lea, marc, plan, income } = await financed()
-  const { movement } = await confirmNextOccurrence(user, plan.id)
+  const movement = await confirmOccurrence(user, plan.id)
   const [claim] = await openClaims(user)
 
   // Lea owes on the total: linked to the instalment, the money goes to that claim.

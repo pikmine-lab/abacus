@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import type { DayShift } from '../src/domain/types.ts'
+import type { DayShift } from '@abacus/ledger/vocabulary'
 import { flowTotals } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 import { createAccount, createActor, createCard, declareMovement } from './ledger.ts'

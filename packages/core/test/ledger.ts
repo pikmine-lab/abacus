@@ -3,15 +3,10 @@ import type { HistoryFetcher } from '@abacus/market'
 import { type CalendarDate, decimalText } from '@abacus/platform'
 import { compact, db } from '../src/db/client.ts'
 import { type ClientTermsEdit, setClientTerms } from '../src/services/clientTerms.ts'
-import { currentDayOf } from '../src/services/day.ts'
+import { currentDayOf as dayOf } from '../src/services/day.ts'
 import { writeAtRates } from '../src/services/fx.ts'
-import { type LinkFilters, linkedIds, listedLinksOf } from '../src/services/movementLinks.ts'
-import {
-  type DeclareMovementInput,
-  declareMovementIn,
-  deleteMovementIn,
-  rateNeedsOf,
-} from '../src/services/movements.ts'
+import { type LinkFilters, linkedIds, listedLinksOf, releaseMovement } from '../src/services/movementLinks.ts'
+import { type DeclareMovementInput, declareMovementIn, rateNeedsOf } from '../src/services/movements.ts'
 
 /**
  * What the tests of core declare before they read: the accounts, the actors,
@@ -20,8 +15,6 @@ import {
  * No rule is written or proven here: a rule of the ledger is tested in its
  * module, a rule of a whole gesture at its entry.
  */
-
-const dayOf = async (userId: string) => (await currentDayOf(userId)) as CalendarDate
 
 type NewAccount = Omit<ledger.NewAccount, 'openingBalance' | 'openedOn'> & {
   userId: string
@@ -90,7 +83,10 @@ export async function declareMovement(userId: string, input: DeclareMovementInpu
 }
 
 export async function deleteMovement(userId: string, id: string) {
-  await db().begin((tx) => deleteMovementIn(tx, userId, id))
+  await db().begin(async (tx) => {
+    await releaseMovement(tx, userId, id)
+    await ledger.deleteMovement(tx, userId, id)
+  })
 }
 
 type MovementFilters = Omit<ledger.MovementFilters, 'from' | 'to' | 'among' | 'except'> &

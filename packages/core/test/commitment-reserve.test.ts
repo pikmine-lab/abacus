@@ -2,15 +2,15 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import type { DomainError } from '../src/domain/errors.ts'
 import { openClaims } from '../src/services/advances.ts'
-import {
-  cancelCommitment,
-  confirmNextOccurrence,
-  createFinancing,
-  createSubscription,
-  listCommitmentsWithProgress,
-} from '../src/services/commitments.ts'
 import { correctMovement, refundShare } from '../src/services/movements.ts'
 import { flowTotals } from '../src/services/reports.ts'
+import {
+  advancesOf,
+  cancelCommitment,
+  confirmOccurrence,
+  createFinancing,
+  createSubscription,
+} from './commitments.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 import { createAccount, createActor, declareMovement, listMovements } from './ledger.ts'
 
@@ -45,7 +45,7 @@ async function fixture(refundShares: { debtorActorId: string; amount: number }[]
     })
   const confirm = async (times: number, commitmentId = membership.id) => {
     const ids: string[] = []
-    for (let i = 0; i < times; i++) ids.push((await confirmNextOccurrence(user, commitmentId)).movement.id)
+    for (let i = 0; i < times; i++) ids.push((await confirmOccurrence(user, commitmentId)).id)
     return ids
   }
   return { user, account, gym, parent, employer, membership, received, confirm }
@@ -58,7 +58,7 @@ async function drawnOn(user: string, ids: string[]) {
 }
 
 async function reserveOf(user: string, commitmentId: string) {
-  return (await listCommitmentsWithProgress(user, false)).find((c) => c.id === commitmentId)!.reserve
+  return (await advancesOf(user, commitmentId)).reserve
 }
 
 test('each occurrence draws its whole amount from the reserve, and the last one what is left', async () => {
@@ -121,7 +121,7 @@ test('a financing draws from its whole reserve, whenever the money came', async 
     firstDueOn: '2026-02-01',
   })
   const paid = []
-  for (let i = 0; i < 2; i++) paid.push((await confirmNextOccurrence(user, bike.id)).movement.id)
+  for (let i = 0; i < 2; i++) paid.push((await confirmOccurrence(user, bike.id)).id)
   await received(150, '2026-05-01', bike.id)
 
   assert.deepEqual(await drawnOn(user, paid), ['100.00', '50.00'])
@@ -159,9 +159,9 @@ test('a financing paid off releases what its reserve holds beyond what it cost',
     firstDueOn: '2026-02-01',
   })
   await received(250, '2026-01-15', bike.id)
-  await confirmNextOccurrence(user, bike.id)
+  await confirmOccurrence(user, bike.id)
   assert.equal((await flowTotals(user, '2026-01-01', '2026-12-31')).income, '0.00')
-  await confirmNextOccurrence(user, bike.id)
+  await confirmOccurrence(user, bike.id)
 
   assert.equal((await reserveOf(user, bike.id))!.releasedOn, '2026-03-01')
   assert.equal((await flowTotals(user, '2026-03-01', '2026-03-31')).income, '50.00')

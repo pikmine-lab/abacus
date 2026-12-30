@@ -1,7 +1,7 @@
 import type { CalendarDate } from '@abacus/kernel'
 import type { LedgerMovement } from '@abacus/ledger'
 import { type Executor, Refusal } from '@abacus/platform'
-import { holdCommitment, resyncFinancing } from './rows.ts'
+import { type Commitment, commitmentOf, holdCommitment, resyncFinancing } from './rows.ts'
 
 /*
  * Which movement paid which commitment. The movement itself is the ledger's: a
@@ -48,6 +48,26 @@ export async function holdPaidBy(
     order by c.id
   `
   for (const { id } of paid) await holdCommitment(tx, userId, id, on)
+}
+
+/**
+ * The financing a movement paid an installment of, null when it paid none. The
+ * installment is held until the transaction ends: what others may owe of the
+ * movement is worked out from the part it is of the total.
+ */
+export async function financingPaidBy(
+  tx: Executor,
+  userId: string,
+  movementId: string,
+  on: CalendarDate,
+): Promise<Commitment | null> {
+  const [paid] = await tx<{ commitmentId: string }[]>`
+    select i.commitment_id from commitments.financing_installment i
+    join commitments.commitment c on c.id = i.commitment_id
+    where i.movement_id = ${movementId} and c.user_id = ${userId}
+    for update of i
+  `
+  return paid ? await commitmentOf(tx, userId, paid.commitmentId, on) : null
 }
 
 /**

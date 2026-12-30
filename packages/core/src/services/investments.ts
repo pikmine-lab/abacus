@@ -10,7 +10,7 @@ import {
 import type { CalendarDate } from '@abacus/platform'
 import { db, type Executor } from '../db/client.ts'
 import { getAccount } from '../db/datasources/accounts.ts'
-import { countPlansForAsset } from '../db/datasources/commitments.ts'
+import { countPlansForAsset } from '../db/datasources/commitmentLinks.ts'
 import {
   assetHistory as assetHistoryDs,
   assetPrices as assetPricesDs,

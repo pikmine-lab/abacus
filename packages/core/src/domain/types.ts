@@ -184,77 +184,7 @@ export type ClaimState = 'open' | 'settled' | 'written_off'
 /** What the movement list keeps of the advance mechanism: one claim state, or the refunds. */
 export type AdvanceFilter = ClaimState | 'refunds'
 
-/** When a card's purchases leave the account: one by one, or grouped on a later day. */
-export type DebitMode = 'immediate' | 'deferred'
-/** Where a scheduled day goes when it falls on a weekend. */
-export type DayShift = 'none' | 'previous' | 'next'
-
-/**
- * A payment card, never its number. A deferred one carries its schedule: the
- * cut-off day that closes a cycle of purchases and the day the total is
- * debited, each a day of the month clamped to its end, each with its own way
- * off a weekend.
- */
-export interface Card {
-  id: string
-  userId: string
-  name: string
-  accountId: string
-  /** The month printed on the card, as its first day: it works through its last. */
-  expiryMonth: string
-  debitMode: DebitMode
-  statementDay: number | null
-  statementShift: DayShift | null
-  debitDay: number | null
-  debitShift: DayShift | null
-}
-
-export type CommitmentKind = 'subscription' | 'financing' | 'investment_plan'
-export type CommitmentDirection = 'outgoing' | 'incoming'
 export type PeriodUnit = 'week' | 'month' | 'year'
-export type Judgment = 'essential' | 'reducible' | 'to_cancel'
-
-export interface Commitment {
-  id: string
-  userId: string
-  kind: CommitmentKind
-  direction: CommitmentDirection
-  label: string
-  /** Null on an investment plan alone: an internal transfer bills nobody. */
-  actorId: string | null
-  /**
-   * The account it hits today. What a commitment hits is a dated history (a
-   * recurring payment moves from one account to another on a date), so this is
-   * resolved on read; an occurrence reads the account of its own date.
-   */
-  accountId: string
-  /** Investment plan only: the investment account each occurrence feeds. */
-  targetAccountId: string | null
-  /** Investment plan only: what each occurrence buys there. */
-  assetId: string | null
-  /** The move already announced for a later date, when there is one. */
-  nextAccountMove: { accountId: string; effectiveOn: string } | null
-  categoryId: string | null
-  activityId: string | null
-  amount: string
-  currency: string
-  periodUnit: PeriodUnit
-  periodCount: number
-  nextDueOn: string
-  judgment: Judgment | null
-  judgmentNote: string | null
-  engagedUntil: string | null
-  cancelledOn: string | null
-  /**
-   * Financing only: the day its last installment was paid. A paid-off plan is
-   * over as surely as a cancelled one, without anyone having closed it.
-   */
-  settledOn: string | null
-  installmentsTotal: number | null
-  totalAmount: string | null
-  /** Outgoing subscription only: the card it is billed to. */
-  cardId: string | null
-}
 
 /**
  * Money received for a commitment, and what its occurrences drew from it.
@@ -281,26 +211,6 @@ export interface FinancingCoverage {
   refundsAhead: string | null
   covered: string
   ahead: string
-}
-
-export type CommitmentEventType =
-  | 'created'
-  | 'price_changed'
-  | 'judgment_changed'
-  | 'cancelled'
-  | 'account_changed'
-
-export interface CommitmentEvent {
-  id: string
-  commitmentId: string
-  occurredOn: string
-  type: CommitmentEventType
-  amount: string | null
-  /** The currency the amount was stated in that day; a price change can move it. */
-  currency: string | null
-  note: string | null
-  /** account_changed only: the account it hits from that date on. */
-  accountId: string | null
 }
 
 /**

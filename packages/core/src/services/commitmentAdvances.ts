@@ -1,8 +1,7 @@
 import { type ListedCommitment, monthlyEquivalent } from '@abacus/commitments'
 import { latestRates, toEur } from '@abacus/market'
 import type { Executor } from '../db/client.ts'
-import { sharesOfCommitments } from '../db/datasources/advances.ts'
-import { coveragesOf, reservesOf } from '../db/datasources/commitments.ts'
+import { coveragesOf, reservesOf, sharesOfCommitments } from '../db/datasources/advances.ts'
 import type { CommitmentReserve, FinancingCoverage, ShareState } from '../domain/types.ts'
 
 /**

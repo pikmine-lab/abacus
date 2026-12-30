@@ -2,7 +2,6 @@ import {
   correctionRateNeeds,
   correctMovement as correctLedgerMovement,
   declareMovement as declareLedgerMovement,
-  deleteMovement as deleteLedgerMovement,
   rateNeedsOf as ledgerRateNeedsOf,
   type MovementEdit,
   type MovementInput,
@@ -16,7 +15,7 @@ import { DomainError, throughModule } from '../domain/errors.ts'
 import type { Movement } from '../domain/types.ts'
 import { currentDayOf } from './day.ts'
 import { NO_RATES, type RateNeed, type Rates, writeAtRates } from './fx.ts'
-import { linkMovement, releaseMovement, relinkMovement, writeRefund } from './movementLinks.ts'
+import { linkMovement, relinkMovement, writeRefund } from './movementLinks.ts'
 
 export interface DeclareMovementInput {
   happenedOn: string
@@ -237,41 +236,17 @@ export async function correctMovement(
   input: CorrectMovementInput,
   history?: HistoryFetcher,
 ): Promise<Movement> {
+  const edit = movementSide<MovementEdit>(input)
   return await writeAtRates(
-    (sql) => correctionRateNeeds(sql, userId, id, movementSide<MovementEdit>(input)),
+    (sql) => correctionRateNeeds(sql, userId, id, edit),
     history,
-    (tx, rates) => correctMovementIn(tx, userId, id, input, rates),
+    async (tx, rates) => {
+      const before = await getMovement(tx, userId, id)
+      if (!before) throw new DomainError('movement_not_found', `No movement ${id} for this user`)
+      const after = await throughModule(() => correctLedgerMovement(tx, userId, id, edit, rates))
+      return await relinkMovement(tx, userId, before, after, input, rates)
+    },
   )
-}
-
-/**
- * Transaction-aware variant, so a schedule revision can correct the movements
- * of the installments it touches inside its own transaction. What it converts
- * at was read before that transaction opened (see writeAtRates).
- */
-export async function correctMovementIn(
-  tx: Executor,
-  userId: string,
-  id: string,
-  input: CorrectMovementInput,
-  rates: Rates = NO_RATES,
-): Promise<Movement> {
-  const before = await getMovement(tx, userId, id)
-  if (!before) throw new DomainError('movement_not_found', `No movement ${id} for this user`)
-  const after = await throughModule(() =>
-    correctLedgerMovement(tx, userId, id, movementSide<MovementEdit>(input), rates),
-  )
-  return await relinkMovement(tx, userId, before, after, input, rates)
-}
-
-/**
- * Removes a declared movement, and frees what was tied to it (see
- * releaseMovement), inside the transaction of its caller: dropping an
- * installment from a plan drops the movement that paid it.
- */
-export async function deleteMovementIn(tx: Executor, userId: string, id: string): Promise<void> {
-  await releaseMovement(tx, userId, id)
-  await throughModule(() => deleteLedgerMovement(tx, userId, id))
 }
 
 export { DEFAULT_MOVEMENT_SORT, MOVEMENT_SORTS } from '@abacus/ledger'

@@ -6,7 +6,6 @@ import type { HistoryFetcher } from '@abacus/market'
 import { db } from '../src/db/client.ts'
 import { DomainError } from '../src/domain/errors.ts'
 import { createActivity } from '../src/services/catalog.ts'
-import { changeAmount, confirmNextOccurrence, createSubscription } from '../src/services/commitments.ts'
 import { NO_RATES, readRates } from '../src/services/fx.ts'
 import { declareInvoice, settleInvoice } from '../src/services/invoices.ts'
 import { correctMovement } from '../src/services/movements.ts'
@@ -74,16 +73,6 @@ const expense = ({ checking, shop }: Ledger) => ({
   currency: 'USD',
   sourceAccountId: checking.id,
   targetActorId: shop.id,
-})
-
-const subscription = ({ checking, shop }: Ledger, currency = 'USD') => ({
-  label: 'US SaaS',
-  actorId: shop.id,
-  accountId: checking.id,
-  amount: 10,
-  currency,
-  periodUnit: 'month' as const,
-  firstDueOn: daysAgo(10),
 })
 
 test('each distinct need is read once, whatever the case of its code', async () => {
@@ -217,7 +206,6 @@ test('no source is asked when the gesture needs no rate', async () => {
   const { user, checking } = ledger
   const savings = await createAccount({ userId: user, name: 'Savings', behavior: 'savings' })
   const declared = await declareMovement(user, expense(ledger), quiet)
-  const paid = await createSubscription(user, subscription(ledger), quiet)
   await forgetRates()
   const { open, history } = watchedSource()
 
@@ -233,8 +221,6 @@ test('no source is asked when the gesture needs no rate', async () => {
   await correctMovement(user, declared.id, { amount: 90 }, history)
   await correctMovement(user, declared.id, { currency: 'USD', eurAmount: 91 }, history)
   await correctMovement(user, declared.id, { currency: 'EUR' }, history)
-  await changeAmount(user, paid.id, 12, undefined, { currency: 'usd', history })
-  await confirmNextOccurrence(user, paid.id, { eurAmount: 11 }, history)
-  assert.equal((await listMovements(user, { accountId: checking.id })).length, 3)
+  assert.equal((await listMovements(user, { accountId: checking.id })).length, 2)
   assert.deepEqual(open, [])
 })

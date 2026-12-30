@@ -1,4 +1,6 @@
+import { type Commitment, commitmentOf, financingPaidBy, financingSchedule } from '@abacus/commitments'
 import { DEFAULT_MOVEMENT_SORT, listMovements } from '@abacus/ledger'
+import type { CalendarDate } from '@abacus/platform'
 import { db, type Executor } from '../db/client.ts'
 import { getActor } from '../db/datasources/actors.ts'
 import {
@@ -16,20 +18,11 @@ import {
   sharesOfMovement,
   updateShareAmount,
 } from '../db/datasources/advances.ts'
-import { getCommitment } from '../db/datasources/commitments.ts'
-import { installmentByMovement, listInstallments } from '../db/datasources/installments.ts'
 import { getMovement, linkedIds, movementLinks } from '../db/datasources/movements.ts'
 import { checkShares, type ShareInput, type ShareProgress, shareProgress } from '../domain/advance.ts'
-import { DomainError } from '../domain/errors.ts'
+import { DomainError, throughModule } from '../domain/errors.ts'
 import { addPeriod } from '../domain/period.ts'
-import type {
-  AdvanceShare,
-  Commitment,
-  Movement,
-  PeriodUnit,
-  ShareInstallment,
-  ShareState,
-} from '../domain/types.ts'
+import type { AdvanceShare, Movement, PeriodUnit, ShareInstallment, ShareState } from '../domain/types.ts'
 import { currentDayOf } from './day.ts'
 
 /**
@@ -138,12 +131,11 @@ async function claimableOf(
   movement: Pick<Movement, 'id' | 'amount' | 'happenedOn'>,
 ): Promise<{ cost: number; onTotal: ShareState[] }> {
   const amount = Number(movement.amount)
-  const installment = await installmentByMovement(tx, movement.id)
-  if (!installment) return { cost: amount, onTotal: [] }
   // The account it hits is not read here, so any day gives the same answer.
-  const financing = await getCommitment(tx, userId, installment.commitmentId, movement.happenedOn)
-  const onTotal = (await sharesOfCommitments(tx, [installment.commitmentId])).filter((s) => !s.perOccurrence)
-  if (!financing || onTotal.length === 0) return { cost: amount, onTotal }
+  const financing = await financingPaidBy(tx, userId, movement.id, movement.happenedOn as CalendarDate)
+  if (!financing) return { cost: amount, onTotal: [] }
+  const onTotal = (await sharesOfCommitments(tx, [financing.id])).filter((s) => !s.perOccurrence)
+  if (onTotal.length === 0) return { cost: amount, onTotal }
   const claimed = onTotal.reduce((sum, s) => sum + Number(s.amount), 0)
   return { cost: Math.round(amount * (1 - claimed / Number(financing.totalAmount)) * 100) / 100, onTotal }
 }
@@ -228,7 +220,7 @@ export async function setCommitmentSharesIn(
     checkShares(whole, Number(commitment.totalAmount), 'the financing’s total')
     if (commitment.kind !== 'financing')
       checkShares(each, Number(commitment.amount), 'the price of one occurrence')
-    else await checkInstalments(tx, commitment, each, whole)
+    else await checkInstalments(tx, userId, commitment, each, whole)
   }
   if (shares === undefined) return
   await reconcile(tx, userId, current, wanted, { commitmentId: commitment.id })
@@ -241,6 +233,7 @@ export async function setCommitmentSharesIn(
  */
 async function checkInstalments(
   tx: Executor,
+  userId: string,
   commitment: Pick<Commitment, 'id' | 'totalAmount'>,
   each: ShareInput[],
   whole: ShareInput[],
@@ -249,7 +242,8 @@ async function checkInstalments(
   const perInstalment = each.reduce((sum, s) => sum + Math.round(s.amount * 100), 0)
   const claimed = whole.reduce((sum, s) => sum + Math.round(s.amount * 100), 0)
   const total = Math.round(Number(commitment.totalAmount) * 100)
-  for (const line of await listInstallments(tx, commitment.id)) {
+  const today = await currentDayOf(userId, tx)
+  for (const line of await throughModule(() => financingSchedule(tx, userId, commitment.id, today))) {
     const cents = Math.round(Number(line.amount) * 100)
     if (perInstalment + (cents * claimed) / total > cents + 0.5)
       throw new DomainError(
@@ -534,9 +528,7 @@ export async function openClaims(userId: string, on?: string): Promise<OpenClaim
   const claims = await Promise.all(
     shares.map(async (share): Promise<OpenClaim> => {
       const movement = share.movementId ? ((await getMovement(sql, userId, share.movementId)) ?? null) : null
-      const commitment = share.commitmentId
-        ? ((await getCommitment(sql, userId, share.commitmentId, today)) ?? null)
-        : null
+      const commitment = await commitmentOfShare(sql, userId, share, today)
       const plan = plans.filter((line) => line.shareId === share.id)
       return {
         share,
@@ -551,6 +543,17 @@ export async function openClaims(userId: string, on?: string): Promise<OpenClaim
   )
   // The oldest first, the order they were advanced in.
   return claims.sort((a, b) => claimDate(a).localeCompare(claimDate(b)))
+}
+
+/** The commitment a share is owed on, null when it is owed on a movement. */
+async function commitmentOfShare(
+  sql: Executor,
+  userId: string,
+  { commitmentId }: ShareState,
+  today: CalendarDate,
+): Promise<Commitment | null> {
+  if (!commitmentId) return null
+  return await throughModule(() => commitmentOf(sql, userId, commitmentId, today))
 }
 
 function claimDate(c: OpenClaim): string {
@@ -612,9 +615,7 @@ export async function describeShares(
     described.set(share.id, {
       share,
       movement: share.movementId ? ((await getMovement(sql, userId, share.movementId)) ?? null) : null,
-      commitment: share.commitmentId
-        ? ((await getCommitment(sql, userId, share.commitmentId, today)) ?? null)
-        : null,
+      commitment: await commitmentOfShare(sql, userId, share, today),
     })
   }
   return described

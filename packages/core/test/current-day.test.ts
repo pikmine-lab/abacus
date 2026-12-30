@@ -7,7 +7,6 @@ import { activityAlerts } from '../src/services/activityAlerts.ts'
 import { activityStatement, confirmNilReturn } from '../src/services/activityStatement.ts'
 import { describeShares, openClaims, setShareSchedule } from '../src/services/advances.ts'
 import { closeActivity, createActivity, setActivityAccounts } from '../src/services/catalog.ts'
-import { createFinancing, createSubscription, moveAccount } from '../src/services/commitments.ts'
 import { currentDayOf } from '../src/services/day.ts'
 import { declareAsset, portfolio, recordOperations, valuationHistory } from '../src/services/investments.ts'
 import {
@@ -19,6 +18,7 @@ import {
   settleInvoice,
 } from '../src/services/invoices.ts'
 import { refundShare } from '../src/services/movements.ts'
+import { createFinancing, createSubscription, moveAccount } from './commitments.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 import { createAccount, createActor, declareMovement, recordBalanceCheck } from './ledger.ts'
 

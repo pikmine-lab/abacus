@@ -4,7 +4,6 @@ import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
 import { closeShare } from '../src/services/advances.ts'
 import { createActivity } from '../src/services/catalog.ts'
-import { confirmNextOccurrence, createFinancing, createSubscription } from '../src/services/commitments.ts'
 import { declareInvoice } from '../src/services/invoices.ts'
 import {
   type LinkFilters,
@@ -19,6 +18,7 @@ import {
   type DeclareMovementInput,
   refundShare,
 } from '../src/services/movements.ts'
+import { confirmOccurrence, createFinancing, createSubscription } from './commitments.ts'
 import { seedUser, setupDb, shareOf, teardownDb, truncateAll } from './helpers.ts'
 import { createAccount, createActor, createCard, declareMovement, deleteMovement } from './ledger.ts'
 
@@ -405,7 +405,7 @@ async function linked(as?: string) {
   const backShare = await shareOf(back.id)
   const stopped = await declareMovement(f.user, f.expense(owes(20)))
   await closeShare(f.user, await shareOf(stopped.id))
-  const { movement: occurrence } = await confirmNextOccurrence(f.user, f.gym.id)
+  const occurrence = await confirmOccurrence(f.user, f.gym.id)
   const movements = {
     open: f.advance,
     back,
@@ -519,7 +519,7 @@ test('a listed movement says what came back of it, what it drew, and what it pay
 test('an occurrence draws from what was received for its commitment, a refund of the total names it', async () => {
   const f = await fixture()
   await declareMovement(f.user, f.income({ happenedOn: '2026-01-02', reservesCommitmentId: f.gym.id }))
-  const { movement: occurrence } = await confirmNextOccurrence(f.user, f.gym.id)
+  const occurrence = await confirmOccurrence(f.user, f.gym.id)
   const sofa = await createFinancing(f.user, {
     label: 'Sofa',
     actorId: f.shop.id,

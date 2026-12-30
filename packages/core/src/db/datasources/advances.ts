@@ -1,4 +1,10 @@
-import type { AdvanceShare, ShareInstallment, ShareState } from '../../domain/types.ts'
+import type {
+  AdvanceShare,
+  CommitmentReserve,
+  FinancingCoverage,
+  ShareInstallment,
+  ShareState,
+} from '../../domain/types.ts'
 import { compact, type Executor } from '../client.ts'
 
 export interface NewShare {
@@ -172,4 +178,22 @@ export async function sharedObjects(tx: Executor, fromActorId: string, toActorId
     where a.debtor_actor_id = ${fromActorId}
   `
   return row!.count
+}
+
+/** The reserves of some commitments: only those an income was received for have one. */
+export async function reservesOf(tx: Executor, commitmentIds: string[]): Promise<CommitmentReserve[]> {
+  if (commitmentIds.length === 0) return []
+  return await tx<CommitmentReserve[]>`
+    select commitment_id, received, drawn, remaining, released_on
+    from commitment_reserve where commitment_id in ${tx(commitmentIds)}
+  `
+}
+
+/** What covers some financings: only those claimed on their total or with a reserve have a row. */
+export async function coveragesOf(tx: Executor, commitmentIds: string[]): Promise<FinancingCoverage[]> {
+  if (commitmentIds.length === 0) return []
+  return await tx<FinancingCoverage[]>`
+    select commitment_id, refunds_covered, refunds_ahead, covered, ahead
+    from financing_coverage where commitment_id in ${tx(commitmentIds)}
+  `
 }

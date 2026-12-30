@@ -33,6 +33,17 @@ export async function writeCommitmentLinks(
 }
 
 /**
+ * The plans that buy an asset, cancelled ones included: a plan that ran is part
+ * of the history even once stopped, and its occurrences name the asset.
+ */
+export async function countPlansForAsset(tx: Executor, assetId: string): Promise<number> {
+  const [row] = await tx<[{ count: number }]>`
+    select count(*)::int as count from commitments.commitment where asset_id = ${assetId}
+  `
+  return row.count
+}
+
+/**
  * Keeps these commitments until the transaction ends, from whoever wants to
  * change them whole: gestures hold them first, so none is then halfway through
  * the movements of one of these. They are still read, and pointed at.

@@ -1,18 +1,6 @@
 {
   "tables": {
-    "commitments.commitment": [
-      "packages/core/src/db/datasources/actors.ts",
-      "packages/core/src/db/datasources/cards.ts",
-      "packages/core/src/db/datasources/commitmentLinks.ts",
-      "packages/core/src/db/datasources/commitments.ts",
-      "packages/core/src/db/datasources/installments.ts"
-    ],
-    "commitments.commitment_event": ["packages/core/src/db/datasources/commitments.ts"],
-    "commitments.financing_installment": [
-      "packages/core/src/db/datasources/commitments.ts",
-      "packages/core/src/db/datasources/installments.ts",
-      "packages/core/src/db/datasources/movements.ts"
-    ],
+    "commitments.commitment": ["packages/core/src/db/datasources/commitmentLinks.ts"],
     "commitments.payment": ["packages/core/src/db/datasources/movements.ts"],
     "ledger.account": [
       "packages/core/src/db/datasources/accounts.ts",
@@ -23,7 +11,6 @@
       "packages/core/src/db/datasources/measures.ts",
       "packages/core/src/db/datasources/reports.ts"
     ],
-    "ledger.card": ["packages/core/src/db/datasources/cards.ts"],
     "ledger.cash_entry": ["packages/core/src/db/datasources/investments.ts"],
     "ledger.category": [
       "packages/core/src/db/datasources/catalog.ts",

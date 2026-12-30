@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import type { DomainError } from '../src/domain/errors.ts'
-import { createInvestmentPlan } from '../src/services/commitments.ts'
 import { declareAsset, stopFollowing } from '../src/services/investments.ts'
+import { createPlan } from './commitments.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 import { createAccount } from './ledger.ts'
 
@@ -29,7 +29,7 @@ async function setup() {
   })
   const securities = await createAccount({ userId: user, name: 'Compte-titres', behavior: 'investment' })
   const world = await declareAsset(user, { name: 'World', instrument: WORLD })
-  const plan = await createInvestmentPlan(user, {
+  const plan = await createPlan(user, {
     label: 'Versement World',
     accountId: cash.id,
     targetAccountId: securities.id,

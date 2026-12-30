@@ -1,4 +1,4 @@
-import { commitmentsOnCard } from '@abacus/core/services/cards'
+import { commitmentsOnCard } from '@abacus/commitments'
 import * as ledger from '@abacus/ledger'
 import { compact } from '@abacus/platform'
 import { cardOutput } from '../card-output.ts'
