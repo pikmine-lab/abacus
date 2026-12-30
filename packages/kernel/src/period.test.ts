@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import {
   addDays,
   addMonths,
+  addPeriod,
   type CalendarDate,
   daysBetween,
   endOfMonth,
@@ -67,6 +68,34 @@ test('days are counted across months, leap days and years, both ways', () => {
     assert.equal(addDays(day(from), n), to, `${from} ${n}`)
 })
 
+test('adds periods with end-of-month clamping', () => {
+  assert.equal(addPeriod(day('2026-01-31'), 'month', 1), '2026-02-28')
+  assert.equal(addPeriod(day('2026-01-15'), 'month', 1), '2026-02-15')
+  assert.equal(addPeriod(day('2026-11-30'), 'month', 3), '2027-02-28')
+  assert.equal(addPeriod(day('2026-01-01'), 'week', 2), '2026-01-15')
+  assert.equal(addPeriod(day('2026-03-10'), 'year', 1), '2027-03-10')
+})
+
+test('a clamped day stays where it fell: the next period counts from it', () => {
+  const february = addPeriod(day('2027-01-31'), 'month', 1)
+  assert.equal(february, '2027-02-28')
+  assert.equal(addPeriod(february, 'month', 1), '2027-03-28')
+})
+
+test('a period reaches into leap years and crosses new years, both ways', () => {
+  for (const [from, unit, count, to] of [
+    ['2028-02-29', 'year', 1, '2029-02-28'],
+    ['2028-02-29', 'year', 4, '2032-02-29'],
+    ['2028-01-31', 'month', 1, '2028-02-29'],
+    ['2026-12-31', 'month', 1, '2027-01-31'],
+    ['2026-12-28', 'week', 1, '2027-01-04'],
+    ['2026-03-31', 'month', -1, '2026-02-28'],
+    ['2026-03-31', 'month', 0, '2026-03-31'],
+    ['0004-01-31', 'month', 1, '0004-02-29'],
+  ] as const)
+    assert.equal(addPeriod(day(from), unit, count), to, `${from} ${count} ${unit}`)
+})
+
 test('the days between two dates are whole, negative backwards, and ignore clock changes', () => {
   assert.equal(daysBetween(day('2026-10-24'), day('2026-10-26')), 2)
   assert.equal(daysBetween(day('2026-03-28'), day('2026-03-30')), 2)
@@ -92,6 +121,8 @@ test('a day past the four-digit years is refused, not written another way', () =
   assert.throws(() => addDays(day('9999-12-31'), 1), RangeError)
   assert.throws(() => addMonths(month('9999-12'), 1), RangeError)
   assert.throws(() => addDays(day('0000-01-01'), -1), RangeError)
+  for (const unit of ['week', 'month', 'year'] as const)
+    assert.throws(() => addPeriod(day('9999-12-31'), unit, 1), RangeError, unit)
 })
 
 test('a browser without Temporal counts the same', () => {

@@ -11,6 +11,8 @@ export type Month = string & { readonly __brand: 'Month' }
 /** From 0 for Sunday to 6 for Saturday. */
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6
 
+export type PeriodUnit = 'week' | 'month' | 'year'
+
 const DAY_MS = 86_400_000
 const FOUR_DIGIT_YEAR = /^\d{4}-/
 
@@ -48,6 +50,18 @@ export function addDays(date: CalendarDate, n: number): CalendarDate {
   const day = new Date(date)
   day.setUTCDate(day.getUTCDate() + n)
   return written(day)
+}
+
+/**
+ * The same day one period later, brought back to the end of the month when it does
+ * not exist there: the 31st of January, a month later, is the 28th of February.
+ */
+export function addPeriod(date: CalendarDate, unit: PeriodUnit, count: number): CalendarDate {
+  if (unit === 'week') return addDays(date, 7 * count)
+  const month = addMonths(monthOf(date), unit === 'month' ? count : 12 * count)
+  const sameDay = `${month}-${date.slice(8)}` as CalendarDate
+  const last = endOfMonth(month)
+  return sameDay > last ? last : sameDay
 }
 
 /** How many days `to` is after `from`: 0 on the same day, negative when it is before. */

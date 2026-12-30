@@ -115,10 +115,57 @@ export function round(m: Money): Money {
   return seal(value.toDecimalPlaces(decimalsOf(currency), Decimal.ROUND_HALF_UP), currency)
 }
 
+export function add(a: Money, b: Money): Money {
+  const [to, added] = [open(a), open(b)]
+  refuseTwoCurrencies(to.currency, added.currency)
+  return seal(to.value.plus(added.value), to.currency)
+}
+
+/** The currency is asked for: a list may be empty, and nothing is still an amount of something. */
+export function sum(amounts: readonly Money[], currency: Currency): Money {
+  return amounts.reduce(add, seal(new Exact(0), currency))
+}
+
 export function subtract(a: Money, b: Money): Money {
   const [from, taken] = [open(a), open(b)]
   refuseTwoCurrencies(from.currency, taken.currency)
   return seal(from.value.minus(taken.value), from.currency)
+}
+
+/**
+ * `m × numerator ÷ denominator`, rounded once to the decimals of its currency, the
+ * half going away from zero. The quotient is never written out: a twelfth has no
+ * end, and `Exact` would look for one over a thousand million digits.
+ */
+export function proportion(m: Money, numerator: number, denominator: number): Money {
+  if (!Number.isSafeInteger(numerator) || !Number.isSafeInteger(denominator) || denominator === 0)
+    throw new RangeError('A proportion is one whole number over another, never over zero')
+  const { value, currency } = open(m)
+  const decimals = decimalsOf(currency)
+  // In units of the last decimal, so that the whole part of the quotient is what is kept.
+  const product = value.times(numerator).times(`1e${decimals}`)
+  const divisor = Math.abs(denominator)
+  let units = product.abs().divToInt(divisor)
+  if (product.abs().minus(units.times(divisor)).times(2).gte(divisor)) units = units.plus(1)
+  const negative = product.isNegative() !== denominator < 0
+  return seal((negative ? units.negated() : units).times(`1e-${decimals}`), currency)
+}
+
+/**
+ * `parts` amounts that add up to `m` exactly: all but the last are the same whole
+ * number of cents, whatever the currency, and the last one carries what is left.
+ */
+export function split(m: Money, parts: number): Money[] {
+  if (!Number.isSafeInteger(parts) || parts < 1)
+    throw new RangeError('An amount splits into a whole, positive number of parts')
+  const { value, currency } = open(m)
+  const cents = value.times(100)
+  let each = cents.divToInt(parts)
+  // Cut downwards below zero too, not towards it.
+  if (each.times(parts).gt(cents)) each = each.minus(1)
+  const share = each.times('0.01')
+  const last = value.minus(share.times(parts - 1))
+  return Array.from({ length: parts }, (_, i) => seal(i === parts - 1 ? last : share, currency))
 }
 
 export function abs(m: Money): Money {
