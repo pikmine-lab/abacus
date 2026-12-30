@@ -28,6 +28,7 @@ import {
   period,
   refreshAll,
   refusal,
+  refused,
   scheduleFrom,
   str,
 } from '@/lib/actions/shared'
@@ -213,6 +214,14 @@ const occurrenceShown = (formData: FormData) => ({
   installmentId: opt(formData, 'installmentId'),
 })
 
+/** Why a row could not be settled, as the refreshed list says it: it has no panel to reopen. */
+async function occurrenceRefusal(e: unknown): Promise<string> {
+  const { code, message } = await refused(e)
+  return code === 'installment_not_found'
+    ? (await getTranslations('actions.occurrence'))('installmentGone')
+    : message
+}
+
 export async function confirmOccurrenceAction(formData: FormData): Promise<void> {
   const context = await requestContext()
   const n = await numbersOf(formData)
@@ -231,7 +240,7 @@ export async function confirmOccurrenceAction(formData: FormData): Promise<void>
       investedAmount: n.optAmount('investedAmount'),
     })
   } catch (e) {
-    errorRedirect(formData, await refusal(e))
+    errorRedirect(formData, await occurrenceRefusal(e))
   }
   refreshAll()
 }
@@ -241,7 +250,7 @@ export async function skipOccurrenceAction(formData: FormData): Promise<void> {
   try {
     await skipOccurrence(context, occurrenceShown(formData))
   } catch (e) {
-    errorRedirect(formData, await refusal(e))
+    errorRedirect(formData, await occurrenceRefusal(e))
   }
   refreshAll()
 }

@@ -287,3 +287,22 @@ test('the line of an installment revised meanwhile takes its new day and amount,
   assert.equal(await answer(await confirm(page, revised)), null)
   assert.deepEqual(await paid(revised), ['2026-06-06 666.66'])
 })
+
+test('an installment taken out of its plan meanwhile is said to be gone, in the words of the list', async (t) => {
+  const id = await finance('Matelas', [
+    { dueOn: '2026-06-07', amount: '40.00' },
+    { dueOn: '2026-08-07', amount: '60.00' },
+  ])
+  const page = await openTab(t)
+  const [, kept] = (await financingSchedule(context, { id })).installments
+  await reviseSchedule(context, {
+    id,
+    installments: [{ id: kept!.id, dueOn: kept!.dueOn, amount: kept!.amount.amount }],
+  })
+
+  assert.equal(
+    await answer(await confirm(page, id)),
+    'Cette échéance n’existe plus : son plan a été révisé. La liste est à jour.',
+  )
+  assert.deepEqual(await paid(id), [])
+})

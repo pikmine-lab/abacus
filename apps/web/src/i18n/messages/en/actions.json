@@ -11,6 +11,9 @@
   "schedule": {
     "installmentIncomplete": "Each installment needs a date and an amount greater than zero."
   },
+  "occurrence": {
+    "installmentGone": "This installment no longer exists: its plan was revised. The list is now up to date."
+  },
   "levy": {
     "payeeMissing": "Enter who was paid."
   }
