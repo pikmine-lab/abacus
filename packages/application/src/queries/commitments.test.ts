@@ -225,6 +225,26 @@ test('a commitment in another currency is converted at a rate read first, with w
   assert.deepEqual([totals.monthlyCost, totals.expectedBack], [eur('43.00'), eur('21.50')])
 })
 
+test('a rate is asked for the commitments read, and for no other', async () => {
+  const today = await contextFor(me.userId)
+  const { card, subscription } = await ledger()
+  const { id } = await subscription('Cloud', 100, { currency: 'USD' })
+  await cancelCommitment(today, { id })
+  await subscription('Radio', 100, { currency: 'GBP' })
+  await db()`delete from market.instrument`
+  const asked = async () =>
+    (await db()<{ ref: string }[]>`select price_source_ref as ref from market.instrument order by 1`).map(
+      ({ ref }) => ref,
+    )
+
+  await commitments(today, { cardId: card.id })
+  assert.deepEqual(await asked(), [])
+  await commitments(today, {})
+  assert.deepEqual(await asked(), ['GBPEUR=X'])
+  await commitments(today, { activeOnly: false })
+  assert.deepEqual(await asked(), ['GBPEUR=X', 'USDEUR=X'])
+})
+
 test('a currency without any rate leaves its euros empty, adds nothing and is listed last', async () => {
   const { friend, subscription, financing } = await ledger()
   await subscription('Small', 1)

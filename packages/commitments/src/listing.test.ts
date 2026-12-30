@@ -158,7 +158,22 @@ test('a commitment is listed with its cost a month in euros, at the last rate st
       { label: 'Unpriced', amount: '7.00', amountEur: null, monthlyEur: null, progress: null },
     ],
   )
-  assert.deepEqual(await currenciesOf(db(), OWNER), ['CHF', 'USD'])
+})
+
+test('the currencies are those of the commitments listed, whatever else is billed in', async () => {
+  await subscription('Dollars', { currency: 'USD', cardId: CARD })
+  await subscription('More dollars', { currency: 'USD' })
+  await subscription('Francs', { currency: 'CHF' })
+  await subscription('Euros')
+  await subscription('Cancelled', { currency: 'SEK', cancelledOn: '2026-03-01' })
+  await financing('Paid off', [{ dueOn: '2026-01-10', amount: '10', paid: true }], { currency: 'NOK' })
+  await subscription('Theirs', { userId: STRANGER, currency: 'GBP' })
+
+  const currencies = (more: { activeOnly?: boolean; cardId?: string }) =>
+    currenciesOf(db(), OWNER, { on: TODAY, activeOnly: true, ...more })
+  assert.deepEqual(await currencies({}), ['CHF', 'USD'])
+  assert.deepEqual(await currencies({ cardId: CARD }), ['USD'])
+  assert.deepEqual(await currencies({ activeOnly: false }), ['CHF', 'NOK', 'SEK', 'USD'])
 })
 
 test('a financing says what was paid, what remains, and its oldest line still due', async () => {

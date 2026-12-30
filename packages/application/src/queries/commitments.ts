@@ -227,10 +227,10 @@ function readOf(
  * An investment plan is in `commitments`, `totals` and `pending`, but in no
  * account: it moves money the person keeps.
  *
- * The rates of the currencies billed are brought up to date first, which may ask
- * a source over the network. When it does not answer, the last ones stored
- * stand. A currency without any leaves its amounts in euros null, and adds
- * nothing to a total.
+ * The rates of the currencies these commitments bill in are brought up to date
+ * first, which may ask a source over the network. When it does not answer, the
+ * last ones stored stand. A currency without any leaves its amounts in euros
+ * null, and adds nothing to a total.
  */
 export const commitments = defineEntry({
   name: 'commitments',
@@ -253,10 +253,11 @@ export const commitments = defineEntry({
     const { activeOnly = true, cardId, sort = DEFAULT_COMMITMENT_SORT, order = {}, until = today } = input
     if (until > addPeriod(today, 'year', YEARS_AHEAD))
       throw new Refusal('invalid_input', `Occurrences are listed ${YEARS_AHEAD} year ahead at most`)
-    await refreshRates(sql, await module.currenciesOf(sql, userId), today)
+    const selection = { on: today, activeOnly, ...stated({ cardId }) }
+    await refreshRates(sql, await module.currenciesOf(sql, userId, selection), today)
 
     const [listed, links, due] = await Promise.all([
-      module.listWithProgress(sql, userId, { on: today, activeOnly, ...stated({ cardId }) }),
+      module.listWithProgress(sql, userId, selection),
       throughLegacy(() => commitmentLinksOf(sql, userId)),
       module.pendingOccurrences(sql, userId, { today, until }),
     ])

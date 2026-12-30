@@ -57,11 +57,32 @@ export interface AccountCommitments<T> {
 
 const EUR = currency('EUR')
 
-/** The currencies other than the euro the commitments of a person bill in. */
-export async function currenciesOf(sql: Executor, userId: string): Promise<string[]> {
+/** Which commitments a list reads, as they stand `on` a day. */
+export interface CommitmentSelection {
+  on: CalendarDate
+  /** Leaves out what is cancelled or paid off. */
+  activeOnly: boolean
+  /** Keeps what one card is billed. */
+  cardId?: string
+}
+
+function selected(sql: Executor, userId: string, { on, activeOnly, cardId }: CommitmentSelection) {
+  return sql`
+    ${commitmentsOn(sql, on)}
+    where c.user_id = ${userId}
+    ${activeOnly ? sql`and c.cancelled_on is null and settled.settled_on is null` : sql``}
+    ${cardId ? sql`and c.card_id = ${cardId}` : sql``}
+  `
+}
+
+/** The currencies other than the euro the commitments a list reads bill in. */
+export async function currenciesOf(
+  sql: Executor,
+  userId: string,
+  selection: CommitmentSelection,
+): Promise<string[]> {
   const rows = await sql<{ currency: string }[]>`
-    select distinct currency from commitments.commitment
-    where user_id = ${userId} and currency <> ${EUR}
+    select distinct currency from (${selected(sql, userId, selection)} and c.currency <> ${EUR}) read
     order by currency
   `
   return rows.map((row) => row.currency)
@@ -109,22 +130,13 @@ function byName(a: Commitment, b: Commitment): number {
   return compareKeys(a.label, b.label) || compareKeys(a.id, b.id)
 }
 
-/**
- * The commitments as they stand on a day, the next to fall first. `activeOnly`
- * leaves out what is cancelled or paid off, `cardId` keeps what one card is
- * billed. Three queries, however many there are.
- */
+/** The commitments as they stand on a day, the next to fall first. Three queries, however many there are. */
 export async function listWithProgress(
   sql: Executor,
   userId: string,
-  { on, activeOnly, cardId }: { on: CalendarDate; activeOnly: boolean; cardId?: string },
+  selection: CommitmentSelection,
 ): Promise<ListedCommitment[]> {
-  const rows = await sql<Commitment[]>`
-    ${commitmentsOn(sql, on)}
-    where c.user_id = ${userId}
-    ${activeOnly ? sql`and c.cancelled_on is null and settled.settled_on is null` : sql``}
-    ${cardId ? sql`and c.card_id = ${cardId}` : sql``}
-  `
+  const rows = await sql<Commitment[]>`${selected(sql, userId, selection)}`
   const schedules = await schedulesOf(
     sql,
     rows.map((c) => c.id),
@@ -132,7 +144,7 @@ export async function listWithProgress(
   const rates = await latestRates(
     sql,
     rows.map((c) => c.currency).filter((code) => code !== EUR),
-    on,
+    selection.on,
   )
 
   const listed = rows.map((row): ListedCommitment => {
