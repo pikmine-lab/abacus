@@ -292,6 +292,32 @@ export async function shareOfEachOccurrence(
   return sums
 }
 
+/**
+ * Checks what others pay back of each occurrence against a new price. A share is
+ * an amount in the billing currency, never a percentage: the new price leaves it
+ * as it is, so a price below their sum, or another currency under them, would
+ * have every next occurrence claim back what was never paid.
+ */
+export async function checkSharesAfterPrice(
+  tx: Executor,
+  before: Pick<Commitment, 'id' | 'currency'>,
+  after: Pick<Commitment, 'amount' | 'currency'>,
+): Promise<void> {
+  const share = (await shareOfEachOccurrence(tx, [before.id])).get(before.id)
+  if (share === undefined) return
+  if (after.currency !== before.currency)
+    throw new DomainError(
+      'refund_share_keeps_currency',
+      'The share refunded is stated in the current currency: change or drop it before changing the currency',
+    )
+  const price = Number(after.amount)
+  if (price < share)
+    throw new DomainError(
+      'refund_share_above_price',
+      `The new price (${price}) is below the share refunded on each occurrence (${share}): lower that share first`,
+    )
+}
+
 /** How an income says what it pays back: one share, or an expense, the share then being its debtor's. */
 export interface RefundTarget {
   refundsShareId?: string | undefined

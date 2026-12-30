@@ -27,4 +27,9 @@ export const commitmentTrials: Trials = {
     asset: { id: asset },
     activityId: activity,
   }),
+  'commitment.edit': ({ commitment, otherActor }) => ({ id: commitment, actor: { id: otherActor } }),
+  'subscription.judge': ({ commitment }) => ({ id: commitment, judgment: 'reducible' }),
+  'commitment.change-account': ({ commitment, investment }) => ({ id: commitment, accountId: investment }),
+  'commitment.change-price': ({ commitment }) => ({ id: commitment, amount: '35' }),
+  'commitment.cancel': ({ commitment }) => ({ id: commitment }),
 }
