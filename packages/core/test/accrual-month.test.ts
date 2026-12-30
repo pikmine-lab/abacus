@@ -2,10 +2,9 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import { createAccount } from '../src/services/accounts.ts'
 import { createActor } from '../src/services/actors.ts'
-import { recordBalanceCheck } from '../src/services/balanceChecks.ts'
 import { confirmNextOccurrence, createSubscription } from '../src/services/commitments.ts'
 import { declareMovement, listMovements } from '../src/services/movements.ts'
-import { balanceSeries, flowTotals, monthlyFlows, spendingBreakdown } from '../src/services/reports.ts'
+import { flowTotals, monthlyFlows, spendingBreakdown } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 
 before(setupDb)
@@ -18,37 +17,6 @@ async function fixture(user: string) {
   const landlord = await createActor(user, { name: 'Landlord' })
   return { account, employer, landlord }
 }
-
-test('an attached movement counts in its month for analysis and in its day for balances', async () => {
-  const user = await seedUser()
-  const { account, employer } = await fixture(user)
-
-  // August's salary, paid on the 2nd of September.
-  await declareMovement(user, {
-    happenedOn: '2026-09-02',
-    amount: 2400,
-    sourceActorId: employer.id,
-    targetAccountId: account.id,
-    accrualMonth: '2026-08',
-  })
-
-  const augustCash = await flowTotals(user, '2026-08-01', '2026-08-31')
-  const augustAccrual = await flowTotals(user, '2026-08-01', '2026-08-31', 'accrual')
-  assert.equal(augustCash.income, '0.00')
-  assert.equal(augustAccrual.income, '2400.00')
-
-  const septemberCash = await flowTotals(user, '2026-09-01', '2026-09-30')
-  const septemberAccrual = await flowTotals(user, '2026-09-01', '2026-09-30', 'accrual')
-  assert.equal(septemberCash.income, '2400.00')
-  assert.equal(septemberAccrual.income, '0.00')
-
-  // The money is still on the account the day it arrived, and not before: no
-  // reading of the analysis moves a euro.
-  const [firstOfSeptember] = await balanceSeries(user, '2026-09-01', '2026-09-01')
-  assert.equal(firstOfSeptember!.balance, '0.00')
-  const check = await recordBalanceCheck(user, account.id, 0, '2026-09-01')
-  assert.equal(check.gap, 0)
-})
 
 test('a movement declared without a month, however that is said, counts in the month of its day', async () => {
   const user = await seedUser()

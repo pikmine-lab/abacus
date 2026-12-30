@@ -59,32 +59,6 @@ test('a ghost movement enters no analysis, in either reading', async () => {
   }
 })
 
-test('a movement is marked and unmarked after the fact, and a date fix keeps the mark', async () => {
-  const user = await seedUser()
-  const { account, insurer } = await fixture(user)
-
-  const movement = await declareMovement(user, {
-    happenedOn: '2026-08-12',
-    amount: 3200,
-    sourceActorId: insurer.id,
-    targetAccountId: account.id,
-  })
-  assert.equal(movement.ghost, false)
-  assert.equal((await flowTotals(user, '2026-08-01', '2026-08-31')).income, '3200.00')
-
-  const hidden = await correctMovement(user, movement.id, { ghost: true })
-  assert.equal(hidden.ghost, true)
-  assert.equal((await flowTotals(user, '2026-08-01', '2026-08-31')).income, '0.00')
-
-  // Correcting something else keeps what was stated on purpose.
-  const moved = await correctMovement(user, movement.id, { happenedOn: '2026-08-14' })
-  assert.equal(moved.ghost, true)
-
-  const back = await correctMovement(user, movement.id, { ghost: false })
-  assert.equal(back.ghost, false)
-  assert.equal((await flowTotals(user, '2026-08-01', '2026-08-31')).income, '3200.00')
-})
-
 test('a balance adjustment counts in the analysis unless it is declared a ghost', async () => {
   const user = await seedUser()
   const { account, shop } = await fixture(user)

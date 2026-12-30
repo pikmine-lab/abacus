@@ -4,14 +4,10 @@ import { DomainError } from '@abacus/core/domain/errors'
 import { createAccount, listAccounts } from '@abacus/core/services/accounts'
 import { createActor, listActors } from '@abacus/core/services/actors'
 import { createSubscription, editCommitment, listCommitments } from '@abacus/core/services/commitments'
-import {
-  correctMovement,
-  declareMovement,
-  listMovements,
-  readMovement,
-} from '@abacus/core/services/movements'
+import { listMovements, readMovement } from '@abacus/core/services/movements'
 import { directsToSignIn, eur, type Steps } from '@abacus/use-case-language'
-import { amountOf, type PreparationContext } from './context.ts'
+import { contextFor, correctMovement, declareMovement, Refusal } from '../src/index.ts'
+import type { PreparationContext } from './context.ts'
 
 /** A refusal of the back, as the case reads it; anything else is not one. */
 async function refusedOr(gesture: () => Promise<unknown>): Promise<'corrected' | 'refused'> {
@@ -19,7 +15,7 @@ async function refusedOr(gesture: () => Promise<unknown>): Promise<'corrected' |
     await gesture()
     return 'corrected'
   } catch (error) {
-    if (error instanceof DomainError) return 'refused'
+    if (error instanceof Refusal || error instanceof DomainError) return 'refused'
     throw error
   }
 }
@@ -42,11 +38,11 @@ export function identitySteps({ user, mcpUrl, webUrl }: PreparationContext): Par
       })
       const created = await createAccount({ userId: other.id, name: account, behavior: 'payment' })
       const actor = await createActor(other.id, { name: payee })
-      const movement = await declareMovement(other.id, {
+      const { movement } = await declareMovement(await contextFor(other.id), {
         happenedOn: on,
-        amount: amountOf(amount),
+        ...amount,
         sourceAccountId: created.id,
-        targetActorId: actor.id,
+        targetActor: { id: actor.id },
       })
       const commitment = await createSubscription(other.id, {
         label: subscription,
@@ -77,7 +73,8 @@ export function identitySteps({ user, mcpUrl, webUrl }: PreparationContext): Par
       )
     },
     async correctSomeoneElsesMovement(movementId, amount) {
-      return refusedOr(() => correctMovement(user.id, movementId, { amount: amountOf(amount) }))
+      const person = await contextFor(user.id)
+      return refusedOr(() => correctMovement(person, { id: movementId, amount: amount.amount }))
     },
     async correctSomeoneElsesCommitment(commitmentId, label) {
       return refusedOr(() => editCommitment(user.id, commitmentId, { label }))

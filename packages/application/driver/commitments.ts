@@ -18,8 +18,8 @@ import {
   skipNextOccurrence,
 } from '@abacus/core/services/commitments'
 import { listAssets } from '@abacus/core/services/investments'
-import { declareMovement } from '@abacus/core/services/movements'
 import { eur, type Steps } from '@abacus/use-case-language'
+import { contextFor, declareMovement } from '../src/index.ts'
 import { amountOf, type PreparationContext } from './context.ts'
 
 const money = (value: string | number) => eur(Number(value).toFixed(2))
@@ -122,10 +122,10 @@ export function commitmentsSteps({ user, accountId, actorId }: PreparationContex
       await cancelCommitment(user.id, await idOf(label), on)
     },
     async receiveForCommitment({ commitment: label, account, payer, amount, on }) {
-      await declareMovement(user.id, {
+      await declareMovement(await contextFor(user.id), {
         happenedOn: on,
-        amount: amountOf(amount),
-        sourceActorId: await actorId(payer),
+        ...amount,
+        sourceActor: { id: await actorId(payer) },
         targetAccountId: await accountId(account),
         reservesCommitmentId: await idOf(label),
       })

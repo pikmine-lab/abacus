@@ -1,3 +1,4 @@
+import { contextFor, declareMovement } from '@abacus/application'
 import { addPeriod } from '@abacus/core/domain/period'
 import { openClaims, setShareSchedule } from '@abacus/core/services/advances'
 import {
@@ -7,7 +8,7 @@ import {
   defaultSchedule,
   setJudgment,
 } from '@abacus/core/services/commitments'
-import { declareMovement, refundShare } from '@abacus/core/services/movements'
+import { refundShare } from '@abacus/core/services/movements'
 import { addDays, dayOfMonthAgo, daysAgo, firstMonthlyDue, TODAY } from './calendar.ts'
 import type { Cards } from './cards.ts'
 import type { Ledger } from './ledger.ts'
@@ -20,6 +21,7 @@ import { confirmEach, dueDates } from './schedule.ts'
  */
 export async function commitments(userId: string, { accounts, categories, actors }: Ledger, cards: Cards) {
   const yesterday = daysAgo(1)
+  const person = await contextFor(userId)
 
   const subscription = async (
     input: Omit<Parameters<typeof createSubscription>[1], 'accountId' | 'periodUnit' | 'firstDueOn'> & {
@@ -144,10 +146,10 @@ export async function commitments(userId: string, { accounts, categories, actors
   await confirmEach(userId, gym, dueDates(gymFirst, 'month', 1, yesterday))
   // A birthday gift given for the membership: the months after it draw on it,
   // and what is left waits for the next one.
-  await declareMovement(userId, {
+  await declareMovement(person, {
     happenedOn: dayOfMonthAgo(3, 1),
-    amount: 150,
-    sourceActorId: actors.family,
+    amount: '150',
+    sourceActor: { id: actors.family },
     targetAccountId: accounts.checking,
     reservesCommitmentId: gym,
     note: 'Cadeau pour la salle',
@@ -220,10 +222,10 @@ export async function commitments(userId: string, { accounts, categories, actors
     firstDueOn: washerFirst,
   })
   await confirmEach(userId, washer.id, dueDates(washerFirst, 'month', 1, yesterday))
-  await declareMovement(userId, {
+  await declareMovement(person, {
     happenedOn: dayOfMonthAgo(2, 3),
-    amount: 300,
-    sourceActorId: actors.family,
+    amount: '300',
+    sourceActor: { id: actors.family },
     targetAccountId: accounts.checking,
     reservesCommitmentId: washer.id,
     note: 'Participation au lave-linge',
@@ -268,10 +270,10 @@ export async function commitments(userId: string, { accounts, categories, actors
   const laptopClaim = (await openClaims(userId)).find((c) => c.commitment?.id === laptop.id)!
   await setShareSchedule(userId, laptopClaim.share.id, { count: 6, firstDueOn: dayOfMonthAgo(3, 15) })
   for (const monthsAgo of [3, 2])
-    await declareMovement(userId, {
+    await declareMovement(person, {
       happenedOn: dayOfMonthAgo(monthsAgo, 16),
-      amount: 150,
-      sourceActorId: actors.nora,
+      amount: '150',
+      sourceActor: { id: actors.nora },
       targetAccountId: accounts.checking,
       refundsShareId: laptopClaim.share.id,
     })

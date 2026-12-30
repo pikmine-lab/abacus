@@ -6,7 +6,6 @@ import { createAccount } from '../src/services/accounts.ts'
 import { createActor } from '../src/services/actors.ts'
 import { recordBalanceCheck } from '../src/services/balanceChecks.ts'
 import { confirmStatement, createCard } from '../src/services/cards.ts'
-import { closeActivity, createActivity } from '../src/services/catalog.ts'
 import {
   confirmNextOccurrence,
   createFinancing,
@@ -15,7 +14,7 @@ import {
   financingSchedule,
   moveAccount,
 } from '../src/services/commitments.ts'
-import { declareMovement, listMovements } from '../src/services/movements.ts'
+import { declareMovement } from '../src/services/movements.ts'
 import { flowTotals } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 
@@ -65,90 +64,6 @@ test('a deferred purchase counts in the month it was bought when read by the mon
   assert.equal((await flowTotals(user, '2026-09-01', '2026-09-30', 'accrual')).expenseGross, '120.00')
   assert.equal((await flowTotals(user, '2026-09-01', '2026-09-30')).expenseGross, '0.00')
   assert.equal((await flowTotals(user, '2026-10-01', '2026-10-31')).expenseGross, '120.00')
-})
-
-test('a deferred purchase belongs to the activity it was bought under, and says whether its debit is stated', async () => {
-  const { user, checking, shop } = await seedLedger()
-  const card = await deferredCard(user, checking.id)
-  // Closed at the end of June: a purchase of the 26th is debited on July
-  // 31st, after the close, and still belongs to it.
-  const activity = await createActivity(user, { name: 'Side project' })
-  await closeActivity(user, activity.id, '2026-06-30')
-  const purchase = await declareMovement(user, {
-    happenedOn: '2026-06-26',
-    amount: 40,
-    sourceAccountId: checking.id,
-    targetActorId: shop.id,
-    activityId: activity.id,
-    cardId: card.id,
-  })
-  assert.equal(purchase.happenedOn, '2026-07-31')
-  assert.equal(purchase.activityId, activity.id)
-  assert.equal(purchase.awaitingDebit, true)
-  await assert.rejects(
-    declareMovement(user, {
-      happenedOn: '2026-07-01',
-      amount: 40,
-      sourceAccountId: checking.id,
-      targetActorId: shop.id,
-      activityId: activity.id,
-      cardId: card.id,
-    }),
-    (e: DomainError) => e.code === 'activity_closed',
-  )
-
-  // Declared after its statement was validated, it is already in the balance.
-  await confirmStatement(user, purchase.cardStatementId!, '2026-07-31')
-  const late = await declareMovement(user, {
-    happenedOn: '2026-07-02',
-    amount: 10,
-    sourceAccountId: checking.id,
-    targetActorId: shop.id,
-    cardId: card.id,
-  })
-  assert.equal(late.happenedOn, '2026-07-31')
-  assert.equal(late.awaitingDebit, false)
-})
-
-test('a merchant refund comes back through the card, an advance comes back to the account', async () => {
-  const { user, checking, shop } = await seedLedger()
-  const card = await deferredCard(user, checking.id)
-  const friend = await createActor(user, { name: 'Friend' })
-
-  const merchantRefund = await declareMovement(user, {
-    happenedOn: '2026-09-27',
-    amount: 15,
-    sourceActorId: shop.id,
-    targetAccountId: checking.id,
-    cardId: card.id,
-  })
-  assert.equal(merchantRefund.happenedOn, '2026-10-30')
-
-  const advance = await declareMovement(user, {
-    happenedOn: '2026-09-26',
-    amount: 80,
-    sourceAccountId: checking.id,
-    targetActorId: shop.id,
-    cardId: card.id,
-    refundShares: [{ debtorActorId: friend.id, amount: 40 }],
-    refundedNow: true,
-  })
-  const [refund] = await listMovements(user, { actorId: friend.id })
-  assert.equal(refund!.refundsMovementId, advance.id)
-  assert.equal(refund!.cardId, null)
-  assert.equal(refund!.happenedOn, '2026-09-26')
-
-  await assert.rejects(
-    declareMovement(user, {
-      happenedOn: '2026-09-28',
-      amount: 40,
-      sourceActorId: friend.id,
-      targetAccountId: checking.id,
-      refundsMovementId: advance.id,
-      cardId: card.id,
-    }),
-    (e: DomainError) => e.code === 'refund_has_no_card',
-  )
 })
 
 test('a subscription billed to a deferred card is confirmed as a purchase on it', async () => {
@@ -273,26 +188,4 @@ test('a financing is charged to a card of its own account, and the card can be s
   assert.equal(plain.cardId, null)
   assert.equal((await editCommitment(user, plain.id, { cardId: card.id })).cardId, card.id)
   assert.equal((await editCommitment(user, plain.id, { cardId: null })).cardId, null)
-})
-
-test('a deferred purchase abroad converts at the rate of the purchase day', async () => {
-  const { user, checking, shop } = await seedLedger()
-  const card = await deferredCard(user, checking.id)
-  // One close, on the purchase day: the debit day, four weeks later, has none near it.
-  const history = async () => [{ quotedOn: '2026-01-02', price: '0.9' }]
-
-  const movement = await declareMovement(
-    user,
-    {
-      happenedOn: '2026-01-02',
-      amount: 100,
-      currency: 'USD',
-      sourceAccountId: checking.id,
-      targetActorId: shop.id,
-      cardId: card.id,
-    },
-    history,
-  )
-  assert.equal(movement.happenedOn, '2026-01-30')
-  assert.equal(movement.amount, '90.00')
 })

@@ -1,8 +1,8 @@
+import { contextFor, declareMovement } from '@abacus/application'
 import { activityStatement, confirmLevyPayment } from '@abacus/core/services/activityStatement'
 import { createActor } from '@abacus/core/services/actors'
 import { createSubscription } from '@abacus/core/services/commitments'
 import { declareInvoice, settleInvoice } from '@abacus/core/services/invoices'
-import { declareMovement } from '@abacus/core/services/movements'
 import { applyRegime } from '@abacus/core/services/regimes'
 import {
   addDays,
@@ -27,6 +27,7 @@ import { confirmEach, dueDates } from './schedule.ts'
  */
 export async function activity(userId: string, { accounts, categories }: Ledger, cards: Cards) {
   const next = random(82)
+  const person = await contextFor(userId)
   const { activity } = await applyRegime(userId, {
     name: 'Conseil indépendant',
     modelId: 'fr-micro-flat',
@@ -99,11 +100,11 @@ export async function activity(userId: string, { accounts, categories }: Ledger,
     await confirmEach(userId, id, dueDates(first, 'month', 1, daysAgo(1)))
   }
 
-  await declareMovement(userId, {
+  await declareMovement(person, {
     happenedOn: dayOfMonthAgo(7, 16),
-    amount: 1290,
+    amount: '1290',
     sourceAccountId: accounts.business,
-    targetActorId: hardware,
+    targetActor: { id: hardware },
     categoryId: categories.equipment,
     cardId: cards.business,
     note: 'Ordinateur portable',
@@ -111,9 +112,9 @@ export async function activity(userId: string, { accounts, categories }: Ledger,
 
   // What the activity pays its owner, once a month.
   for (const day of dueDates(firstMonthlyDue(15), 'month', 1, daysAgo(1)))
-    await declareMovement(userId, {
+    await declareMovement(person, {
       happenedOn: day,
-      amount: 1300,
+      amount: '1300',
       sourceAccountId: accounts.business,
       targetAccountId: accounts.checking,
     })

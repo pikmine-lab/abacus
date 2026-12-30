@@ -5,7 +5,7 @@ import { createAccount } from '../src/services/accounts.ts'
 import { createActor } from '../src/services/actors.ts'
 import { closeShare, openClaims } from '../src/services/advances.ts'
 import { createCategory } from '../src/services/catalog.ts'
-import { correctMovement, declareMovement, listMovements, refundShare } from '../src/services/movements.ts'
+import { declareMovement, listMovements, refundShare } from '../src/services/movements.ts'
 import { balanceSeries, spendingBreakdown } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 
@@ -165,93 +165,4 @@ test('an advance refunded on the spot writes both movements at once', async () =
   assert.equal(movements.length, 2)
   assert.equal(movements.find((m) => m.kind === 'income')!.refundsMovementId, advance.id)
   assert.equal(movements.find((m) => m.id === advance.id)!.shares![0]!.refunded, '25.00')
-})
-
-test('a claim is correctable, unless a refund already contradicts the correction', async () => {
-  const user = await seedUser()
-  const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
-  const restaurant = await createActor(user, { name: 'Restaurant' })
-  const friend = await createActor(user, { name: 'Alex' })
-  const other = await createActor(user, { name: 'Sam' })
-
-  const advance = await declareMovement(user, {
-    happenedOn: '2026-08-20',
-    amount: 100,
-    sourceAccountId: account.id,
-    targetActorId: restaurant.id,
-    refundShares: [{ debtorActorId: friend.id, amount: 100 }],
-  })
-
-  // The share was wrong, and so was the debtor.
-  await correctMovement(user, advance.id, { refundShares: [{ debtorActorId: other.id, amount: 40 }] })
-  const [fixed] = await openClaims(user)
-  assert.equal(fixed!.share.debtorActorId, other.id)
-  assert.equal(fixed!.share.amount, '40.00')
-
-  // Never more than what left the account.
-  await assert.rejects(
-    correctMovement(user, advance.id, { refundShares: [{ debtorActorId: other.id, amount: 140 }] }),
-    (e: DomainError) => e.code === 'advance_amount_too_large',
-  )
-  // Not even by correcting the expense below its shares.
-  await assert.rejects(
-    correctMovement(user, advance.id, { amount: 30 }),
-    (e: DomainError) => e.code === 'advance_amount_too_large',
-  )
-
-  await refundShare(user, fixed!.share.id, { amount: 40, on: '2026-08-21' })
-
-  // What came back is a fact: the claim cannot be dropped under it, nor shrunk
-  // below it.
-  await assert.rejects(
-    correctMovement(user, advance.id, { refundShares: null }),
-    (e: DomainError) => e.code === 'advance_has_refund',
-  )
-  await assert.rejects(
-    correctMovement(user, advance.id, { refundShares: [{ debtorActorId: other.id, amount: 10 }] }),
-    (e: DomainError) => e.code === 'advance_below_refunds',
-  )
-})
-
-test('a claim needs an amount, an actor, and an expense to sit on', async () => {
-  const user = await seedUser()
-  const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
-  const savings = await createAccount({ userId: user, name: 'Savings', behavior: 'savings' })
-  const restaurant = await createActor(user, { name: 'Restaurant' })
-  const friend = await createActor(user, { name: 'Alex' })
-  const base = { happenedOn: '2026-08-22', amount: 30, sourceAccountId: account.id }
-
-  await assert.rejects(
-    declareMovement(user, {
-      ...base,
-      targetActorId: restaurant.id,
-      refundShares: [{ debtorActorId: friend.id, amount: undefined as unknown as number }],
-    }),
-    (e: DomainError) => e.code === 'advance_needs_amount',
-  )
-  await assert.rejects(
-    declareMovement(user, {
-      ...base,
-      targetActorId: restaurant.id,
-      refundShares: [{ debtorActorId: '', amount: 10 }],
-    }),
-    (e: DomainError) => e.code === 'advance_needs_actor',
-  )
-  await assert.rejects(
-    declareMovement(user, {
-      ...base,
-      targetActorId: restaurant.id,
-      refundShares: [{ debtorActorId: friend.id, amount: 31 }],
-    }),
-    (e: DomainError) => e.code === 'advance_amount_too_large',
-  )
-  // A transfer between owned accounts cannot be owed back by anyone.
-  await assert.rejects(
-    declareMovement(user, {
-      ...base,
-      targetAccountId: savings.id,
-      refundShares: [{ debtorActorId: friend.id, amount: 10 }],
-    }),
-    (e: DomainError) => e.code === 'advance_is_expense',
-  )
 })

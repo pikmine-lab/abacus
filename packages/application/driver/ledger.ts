@@ -5,18 +5,16 @@ import { listActivities, listCategories } from '@abacus/core/services/catalog'
 import { listCommitments } from '@abacus/core/services/commitments'
 import { listInvoices } from '@abacus/core/services/invoices'
 import {
-  correctMovement,
   DEFAULT_MOVEMENT_SORT,
-  declareMovement,
-  deleteMovement,
   listMovements,
   MOVEMENT_SORTS,
   readMovement,
+  correctMovement as unlinkRefund,
 } from '@abacus/core/services/movements'
 import { spendingBreakdown } from '@abacus/core/services/reports'
 import { eur, type Steps } from '@abacus/use-case-language'
-import { contextFor, preferences } from '../src/index.ts'
-import { amountOf, type PreparationContext } from './context.ts'
+import { contextFor, correctMovement, declareMovement, deleteMovement, preferences } from '../src/index.ts'
+import type { PreparationContext } from './context.ts'
 
 type MovementRef = Parameters<Steps['deleteMovement']>[0]
 
@@ -52,37 +50,44 @@ function idOf(entries: { id: string; name: string }[], name: string): string {
 }
 
 export function ledgerSteps({ user, accountId, actorId }: PreparationContext): Partial<Steps> {
+  const declare = async (movement: Parameters<typeof declareMovement>[1]) => {
+    await declareMovement(await contextFor(user.id), movement)
+  }
+  const correct = async (ref: MovementRef, correction: Omit<Parameters<typeof correctMovement>[1], 'id'>) => {
+    const { id } = await movementOf(user.id, ref)
+    await correctMovement(await contextFor(user.id), { id, ...correction })
+  }
+
   return {
     async declareExpense({ account, amount, payee, on }) {
-      await declareMovement(user.id, {
+      await declare({
         happenedOn: on,
-        amount: amountOf(amount),
+        ...amount,
         sourceAccountId: await accountId(account),
-        targetActorId: await actorId(payee),
+        targetActor: { id: await actorId(payee) },
       })
     },
     async declareForeignExpense({ account, paid, debited, payee, on }) {
-      await declareMovement(user.id, {
+      await declare({
         happenedOn: on,
-        amount: amountOf(paid),
-        currency: paid.currency,
-        eurAmount: amountOf(debited),
+        ...paid,
+        eurAmount: debited.amount,
         sourceAccountId: await accountId(account),
-        targetActorId: await actorId(payee),
+        targetActor: { id: await actorId(payee) },
       })
     },
     async declareIncome({ account, amount, payer, on }) {
-      await declareMovement(user.id, {
+      await declare({
         happenedOn: on,
-        amount: amountOf(amount),
-        sourceActorId: await actorId(payer),
+        ...amount,
+        sourceActor: { id: await actorId(payer) },
         targetAccountId: await accountId(account),
       })
     },
     async declareTransfer({ from, to, amount, on }) {
-      await declareMovement(user.id, {
+      await declare({
         happenedOn: on,
-        amount: amountOf(amount),
+        ...amount,
         sourceAccountId: await accountId(from),
         targetAccountId: await accountId(to),
       })
@@ -90,32 +95,33 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
     async declareSharedExpense({ account, amount, payee, on, shares }) {
       const refundShares = []
       for (const share of shares)
-        refundShares.push({ debtorActorId: await actorId(share.debtor), amount: amountOf(share.amount) })
-      await declareMovement(user.id, {
+        refundShares.push({ debtor: { id: await actorId(share.debtor) }, amount: share.amount.amount })
+      await declare({
         happenedOn: on,
-        amount: amountOf(amount),
+        ...amount,
         sourceAccountId: await accountId(account),
-        targetActorId: await actorId(payee),
+        targetActor: { id: await actorId(payee) },
         refundShares,
       })
     },
     async declareRefund({ account, amount, debtor, on, refunds }) {
-      await declareMovement(user.id, {
+      await declare({
         happenedOn: on,
-        amount: amountOf(amount),
-        sourceActorId: await actorId(debtor),
+        ...amount,
+        sourceActor: { id: await actorId(debtor) },
         targetAccountId: await accountId(account),
         refundsMovementId: (await movementOf(user.id, refunds)).id,
       })
     },
     async correctMovementAmount({ movement, amount }) {
-      await correctMovement(user.id, (await movementOf(user.id, movement)).id, { amount: amountOf(amount) })
+      await correct(movement, { amount: amount.amount })
     },
     async deleteMovement(movement) {
-      await deleteMovement(user.id, (await movementOf(user.id, movement)).id)
+      const { id } = await movementOf(user.id, movement)
+      await deleteMovement(await contextFor(user.id), { id })
     },
     async unlinkRefund(refund) {
-      await correctMovement(user.id, (await movementOf(user.id, refund)).id, {
+      await unlinkRefund(user.id, (await movementOf(user.id, refund)).id, {
         refundsMovementId: null,
         refundsShareId: null,
       })
@@ -133,10 +139,10 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
     async fileMovement({ movement, category }) {
       const found = (await listCategories(user.id)).find((c) => c.name === category)
       if (!found) throw new Error(`no category named "${category}"`)
-      await correctMovement(user.id, (await movementOf(user.id, movement)).id, { categoryId: found.id })
+      await correct(movement, { categoryId: found.id })
     },
     async attachMovementToMonth({ movement, month }) {
-      await correctMovement(user.id, (await movementOf(user.id, movement)).id, { accrualMonth: month })
+      await correct(movement, { accrualMonth: month })
     },
     async readMovements({ account, actor, category, activity, sort, direction, ...stated }) {
       const [accounts, actors, categories, activities, { reading }] = await Promise.all([

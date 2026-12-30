@@ -3,7 +3,7 @@ import { after, afterEach, before, beforeEach, mock, test } from 'node:test'
 import { setTimeZone } from '@abacus/identity'
 import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
-import { createAccount, listAccounts } from '../src/services/accounts.ts'
+import { createAccount } from '../src/services/accounts.ts'
 import { activityAlerts } from '../src/services/activityAlerts.ts'
 import { activityStatement, confirmNilReturn } from '../src/services/activityStatement.ts'
 import { createActor } from '../src/services/actors.ts'
@@ -34,7 +34,7 @@ import {
   remindInvoice,
   settleInvoice,
 } from '../src/services/invoices.ts'
-import { declareMovement, listMovements, refundShare } from '../src/services/movements.ts'
+import { declareMovement, refundShare } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 
 /**
@@ -124,25 +124,6 @@ test('the day is read in the transaction it is given', async () => {
     // Nothing is committed yet: any other connection still reads the instance's day.
     assert.equal(await currentDayOf(user), LAST_OF_OCTOBER)
   })
-})
-
-test('an expense of the day counts in the balance of the day', async () => {
-  const { user, checking, shop } = await aucklander()
-  const balance = async () => (await listAccounts(user)).find((a) => a.id === checking.id)!.balance
-
-  await declareMovement(user, {
-    happenedOn: await currentDayOf(user),
-    amount: 40,
-    sourceAccountId: checking.id,
-    targetActorId: shop.id,
-  })
-  const [expense] = await listMovements(user)
-  assert.equal(expense!.happenedOn, FIRST_OF_NOVEMBER)
-  assert.equal(await balance(), '960.00')
-
-  // Back where it is still October, that expense has not happened yet.
-  await livesIn(user, 'America/New_York')
-  assert.equal(await balance(), '1000.00')
 })
 
 test('changing time zone moves no declared date', async () => {

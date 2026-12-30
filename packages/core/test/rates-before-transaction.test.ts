@@ -6,7 +6,7 @@ import type { HistoryFetcher } from '@abacus/market'
 import { db } from '../src/db/client.ts'
 import { DomainError } from '../src/domain/errors.ts'
 import { addPeriod } from '../src/domain/period.ts'
-import { closeAccount, createAccount } from '../src/services/accounts.ts'
+import { createAccount } from '../src/services/accounts.ts'
 import { createActor } from '../src/services/actors.ts'
 import { createActivity } from '../src/services/catalog.ts'
 import {
@@ -66,11 +66,6 @@ function watchedSource() {
 /** Drops every stored rate, so the next gesture has to ask the source. */
 async function forgetRates(): Promise<void> {
   await db()`delete from market.instrument where kind = 'currency'`
-}
-
-async function storedCloses(): Promise<number> {
-  const [row] = await db()<{ closes: number }[]>`select count(*)::int as closes from market.instrument_price`
-  return row!.closes
 }
 
 async function seedLedger() {
@@ -188,11 +183,6 @@ test('once a rate is refused the source is left alone, and the stored closes sti
 
 /** Each gesture that converts, set up in dollars; it hands back the gesture itself. */
 const GESTURES: Record<string, (ledger: Ledger) => Promise<(history: HistoryFetcher) => Promise<unknown>>> = {
-  declareMovement: async (ledger) => (history) => declareMovement(ledger.user, expense(ledger), history),
-  correctMovement: async (ledger) => {
-    const { id } = await declareMovement(ledger.user, expense(ledger), quiet)
-    return (history) => correctMovement(ledger.user, id, { amount: 80, currency: 'USD' }, history)
-  },
   createSubscription: async (ledger) => (history) =>
     createSubscription(ledger.user, subscription(ledger), history),
   createFinancing: async (ledger) => (history) => createFinancing(ledger.user, financing(ledger), history),
@@ -266,15 +256,6 @@ test('the source is asked with no transaction open: settleInvoice', async () => 
     server.closeAllConnections()
     await new Promise((resolve) => server.close(resolve))
   }
-})
-
-test('a refused gesture writes no movement and keeps the closes it read', async () => {
-  const ledger = await seedLedger()
-  await closeAccount(ledger.user, ledger.checking.id, daysAgo(20))
-
-  await rejects(declareMovement(ledger.user, expense(ledger), quiet), 'account_closed')
-  assert.deepEqual(await listMovements(ledger.user), [])
-  assert.equal(await storedCloses(), 365)
 })
 
 test('an unknown currency does not hide the refusal that came before it', async () => {
@@ -480,22 +461,6 @@ test('a plan is revised even when one of its lines is confirmed elsewhere meanwh
       .slice(0, 2)
       .map(({ dueOn }) => ({ happenedOn: dueOn, amount: eurosOn(dueOn, 60), originalAmount: '60.00' })),
   )
-})
-
-test('a currency is corrected even when the day of the movement is corrected elsewhere meanwhile', async () => {
-  const ledger = await seedLedger()
-  const { user } = ledger
-  const { id } = await declareMovement(user, expense(ledger), quiet)
-
-  const corrected = await overtaken(
-    (history) => correctMovement(user, id, { amount: 40, currency: 'GBP' }, history),
-    () => correctMovement(user, id, { happenedOn: daysAgo(30) }),
-  )
-  assert.equal(corrected.originalCurrency, 'GBP')
-  // The day corrected elsewhere stands, and the rate is the one of that day.
-  assert.deepEqual(await written(user), [
-    { happenedOn: daysAgo(30), amount: eurosOn(daysAgo(30), 40), originalAmount: '40.00' },
-  ])
 })
 
 test('a gesture overtaken each time it starts again is refused for that reason, and writes nothing', async () => {

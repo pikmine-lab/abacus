@@ -45,9 +45,6 @@
     "ledger.movement has the generated column kind"
   ],
   "entries": [
-    "movement.declare",
-    "movement.correct",
-    "movement.delete",
     "refund.unlink",
     "share.remove",
     "share.plan",

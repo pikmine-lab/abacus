@@ -1,6 +1,7 @@
+import { contextFor, decimalText, declareMovement } from '@abacus/application'
 import { closeAccount } from '@abacus/core/services/accounts'
 import { closeShare, openClaims } from '@abacus/core/services/advances'
-import { declareMovement, refundShare } from '@abacus/core/services/movements'
+import { refundShare } from '@abacus/core/services/movements'
 import {
   addDays,
   amountBetween,
@@ -22,22 +23,25 @@ import type { Ledger } from './ledger.ts'
  */
 export async function everyday(userId: string, { accounts, categories, actors }: Ledger, cards: Cards) {
   const next = random(147)
-  const spend = (
+  const person = await contextFor(userId)
+  const spend = async (
     happenedOn: string,
-    targetActorId: string,
+    actorId: string,
     categoryId: string,
     amount: number,
     extra: Partial<Parameters<typeof declareMovement>[1]> = {},
-  ) =>
-    declareMovement(userId, {
+  ) => {
+    const { movement } = await declareMovement(person, {
       happenedOn,
-      amount,
+      amount: decimalText(amount),
       sourceAccountId: accounts.checking,
-      targetActorId,
+      targetActor: { id: actorId },
       categoryId,
       cardId: cards.deferred,
       ...extra,
     })
+    return movement
+  }
 
   for (const day of historyDays()) {
     const dow = weekday(day)
@@ -58,9 +62,9 @@ export async function everyday(userId: string, { accounts, categories, actors }:
       await spend(day, actors.train, categories.train, amountBetween(next, 28, 96), { cardId: undefined })
     // Every month on the 5th, part of the salary goes to savings.
     if (dom === 5)
-      await declareMovement(userId, {
+      await declareMovement(person, {
         happenedOn: day,
-        amount: 600,
+        amount: '600',
         sourceAccountId: accounts.checking,
         targetAccountId: accounts.savings,
       })
@@ -70,9 +74,9 @@ export async function everyday(userId: string, { accounts, categories, actors }:
   // figure is given, as it shows on the statement.
   const trip = dayOfMonthAgo(5, 11)
   for (const [offset, actorId, pounds, euros] of [
-    [0, actors.londonHotel, 312, 364.21],
-    [1, actors.londonMuseum, 24.5, 28.6],
-    [1, actors.londonPub, 41.8, 48.79],
+    [0, actors.londonHotel, 312, '364.21'],
+    [1, actors.londonMuseum, 24.5, '28.6'],
+    [1, actors.londonPub, 41.8, '48.79'],
   ] as const)
     await spend(addDays(trip, offset), actorId, categories.travel, pounds, {
       currency: 'GBP',
@@ -87,16 +91,16 @@ export async function everyday(userId: string, { accounts, categories, actors }:
   // A dinner and a concert shared with a friend: the dinner was paid back, the
   // concert is still owed and leads the movements screen.
   const repaid = await spend(dayOfMonthAgo(2, 6), actors.bistro, categories.restaurants, 96, {
-    refundShares: [{ debtorActorId: actors.friend, amount: 48 }],
+    refundShares: [{ debtor: { id: actors.friend }, amount: '48' }],
   })
   await refundShare(userId, await claimOn(repaid.id, actors.friend), { on: dayOfMonthAgo(2, 19) })
   await spend(daysAgo(12), actors.concert, categories.outings, 120, {
-    refundShares: [{ debtorActorId: actors.friend, amount: 60 }],
+    refundShares: [{ debtor: { id: actors.friend }, amount: '60' }],
   })
   // A pizza night three months ago: half of the share came back, the rest was
   // let go, so the claim reads as written off.
   const forgiven = await spend(dayOfMonthAgo(3, 14), actors.pizzeria, categories.restaurants, 64, {
-    refundShares: [{ debtorActorId: actors.friend, amount: 32 }],
+    refundShares: [{ debtor: { id: actors.friend }, amount: '32' }],
   })
   const forgivenClaim = await claimOn(forgiven.id, actors.friend)
   await refundShare(userId, forgivenClaim, { amount: 16, on: dayOfMonthAgo(3, 20) })
@@ -107,9 +111,9 @@ export async function everyday(userId: string, { accounts, categories, actors }:
   // half, Alex has not yet.
   const birthday = await spend(dayOfMonthAgo(1, 9), actors.bistro, categories.restaurants, 184, {
     refundShares: [
-      { debtorActorId: actors.friend, amount: 46 },
-      { debtorActorId: actors.nora, amount: 46 },
-      { debtorActorId: actors.jules, amount: 46 },
+      { debtor: { id: actors.friend }, amount: '46' },
+      { debtor: { id: actors.nora }, amount: '46' },
+      { debtor: { id: actors.jules }, amount: '46' },
     ],
   })
   await refundShare(userId, await claimOn(birthday.id, actors.nora), { on: dayOfMonthAgo(1, 10) })
@@ -119,10 +123,10 @@ export async function everyday(userId: string, { accounts, categories, actors }:
   })
 
   // A birthday gift: it reached the account but says nothing about the flows.
-  await declareMovement(userId, {
+  await declareMovement(person, {
     happenedOn: dayOfMonthAgo(4, 21),
-    amount: 150,
-    sourceActorId: actors.family,
+    amount: '150',
+    sourceActor: { id: actors.family },
     targetAccountId: accounts.checking,
     categoryId: categories.gifts,
     ghost: true,
@@ -131,9 +135,9 @@ export async function everyday(userId: string, { accounts, categories, actors }:
 
   // An old joint account, emptied into the current one and closed.
   const emptied = addDays(HISTORY_START, 20)
-  await declareMovement(userId, {
+  await declareMovement(person, {
     happenedOn: emptied,
-    amount: 320,
+    amount: '320',
     sourceAccountId: accounts.joint,
     targetAccountId: accounts.checking,
   })
