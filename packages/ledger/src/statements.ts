@@ -78,6 +78,12 @@ export async function dropEmptyStatements(tx: Executor, cardId: string): Promise
  * said when it happened.
  */
 export async function replacePending(tx: Executor, card: Card): Promise<void> {
+  // Before their statements, and before they are read: one of them may be moving to another day.
+  await tx`
+    select from ledger.movement
+    where card_id = ${card.id} and card_statement_id is not null
+    order by id for no key update
+  `
   const purchases = await tx<{ id: string; purchasedOn: CalendarDate }[]>`
     select m.id, m.purchased_on
     from ledger.movement m
@@ -166,6 +172,8 @@ export async function confirmStatement(
       'statement_debit_before_cut_off',
       `The cycle of "${statement.cardName}" closes on ${statement.cutOffOn}: it cannot be debited before`,
     )
+  // Before the statement: a purchase being corrected may be waiting for it.
+  await tx`select from ledger.movement where card_statement_id = ${id} order by id for no key update`
   await tx`update ledger.card_statement set debited_on = ${debitedOn}, updated_at = now() where id = ${id}`
   await tx`
     update ledger.movement m

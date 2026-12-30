@@ -412,6 +412,10 @@ export async function correctMovement(
   input: MovementEdit,
   rates: RateLookup = NO_RATES,
 ): Promise<LedgerMovement> {
+  // Held before it is read, or what another correction says meanwhile would be
+  // written over. No stronger than the update below: what is only being tied to
+  // the movement need not wait.
+  await tx`select from ledger.movement where user_id = ${userId} and id = ${id} for no key update`
   const current = await movementOf(tx, userId, id)
   const said = correctedBy(current, input)
   // Compared rather than tested for presence: a form sends the whole movement
@@ -434,7 +438,7 @@ export async function correctMovement(
   )
   const money = paidAfter(current, input, said, rates)
   await check(tx, userId, said, placement.happenedOn)
-  // Left out when the purchase stays where it is: its debit may be stated meanwhile.
+  // Left out when the purchase stays where it is.
   const row = { ...columnsOf(said), ...(stays ? {} : placed(placement)), ...money }
   await tx`
     update ledger.movement set ${tx(row)}, updated_at = now() where user_id = ${userId} and id = ${id}

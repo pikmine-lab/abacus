@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
+import { setTimeout as wait } from 'node:timers/promises'
 import { type CalendarDate, currency, type Rate } from '@abacus/kernel'
-import { closeDb, db, Refusal, type RefusalCode } from '@abacus/platform'
+import { closeDb, db, type Executor, inTransaction, Refusal, type RefusalCode } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import { type CardInput, createCard, editCard } from './cards.ts'
 import {
@@ -502,6 +503,85 @@ test('a statement left with no purchase goes', async () => {
   await deleteMovement(db(), OWNER, other.id)
   assert.deepEqual(await cutOffs(), [])
 })
+
+/** What `second` gives, started once `first` has written, and before `then` and the commit. */
+async function meanwhile<T>(
+  first: (tx: Executor) => Promise<unknown>,
+  second: (tx: Executor) => Promise<T>,
+  then: (tx: Executor) => Promise<unknown> = async () => {},
+): Promise<T> {
+  let started: Promise<T> | undefined
+  await inTransaction(async (tx) => {
+    await first(tx)
+    started = inTransaction(second)
+    // Awaited below: until then, a failure of the first one is the one to report.
+    started.catch(() => {})
+    await wait(100)
+    await then(tx)
+  })
+  return (await started) ?? assert.fail('the second gesture never started')
+}
+
+for (const to of ['no card', 'another card'])
+  test(`a correction made while a purchase goes to ${to} keeps what the other one said`, async () => {
+    const gold = await deferredCard()
+    const other = await deferredCard({ name: 'Other', debitDay: 5, debitShift: 'none' })
+    const cardId = to === 'no card' ? null : other.id
+    const { id } = await declareMovement(db(), OWNER, expense({ cardId: gold.id }))
+    const noted = await meanwhile(
+      (tx) => correctMovement(tx, OWNER, id, { cardId }),
+      (tx) => correctMovement(tx, OWNER, id, { note: 'lunch' }),
+    )
+    assert.deepEqual([noted.cardId, noted.note], [cardId, 'lunch'])
+    // Off any card it counts on its own day; on one, it sits on a statement of that card.
+    assert.deepEqual(
+      [noted.happenedOn, noted.purchasedOn, noted.cardStatementId !== null],
+      cardId === null ? ['2026-09-10', null, false] : ['2026-10-05', '2026-09-10', true],
+    )
+    assert.equal((await cardStatements(db(), OWNER, gold.id)).length, 0)
+  })
+
+test('a schedule corrected while the day of a purchase is keeps that day', async () => {
+  const card = await deferredCard()
+  const { id } = await declareMovement(db(), OWNER, expense({ cardId: card.id }))
+  await meanwhile(
+    (tx) => correctMovement(tx, OWNER, id, { happenedOn: day('2026-09-12') }),
+    (tx) => editCard(tx, OWNER, card.id, { debitDay: 5, debitShift: 'none' }, { commitments: 0 }),
+  )
+  const [moved] = await getMovements(db(), OWNER, [id])
+  assert.deepEqual([moved?.purchasedOn, moved?.happenedOn], ['2026-09-12', '2026-10-05'])
+})
+
+const AT_ONCE: [
+  string,
+  (cardId: string, statementId: string) => (tx: Executor) => Promise<unknown>,
+  string,
+][] = [
+  [
+    'a debit stated',
+    (_, statementId) => (tx) =>
+      confirmStatement(tx, OWNER, statementId, day('2026-09-28'), day('2026-12-01')),
+    '2026-09-28',
+  ],
+  [
+    'a schedule corrected',
+    (cardId) => (tx) => editCard(tx, OWNER, cardId, { debitDay: 5, debitShift: 'none' }, { commitments: 0 }),
+    '2026-10-05',
+  ],
+]
+for (const [what, gesture, debit] of AT_ONCE)
+  test(`${what} while a purchase is corrected waits for it, and neither blocks the other`, async () => {
+    const card = await deferredCard()
+    const purchase = await declareMovement(db(), OWNER, expense({ cardId: card.id }))
+    await meanwhile(
+      (tx) => correctMovement(tx, OWNER, purchase.id, { note: 'lunch' }),
+      gesture(card.id, purchase.cardStatementId ?? assert.fail('no statement')),
+      // Its new day asks for the statement that the other gesture writes to.
+      (tx) => correctMovement(tx, OWNER, purchase.id, { happenedOn: day('2026-09-11') }),
+    )
+    const [corrected] = await getMovements(db(), OWNER, [purchase.id])
+    assert.deepEqual([corrected?.purchasedOn, corrected?.happenedOn], ['2026-09-11', debit])
+  })
 
 test('a correction keeps what it does not name, clears what it nulls, and leaves the check it settles', async () => {
   const [check] = await db()<[{ id: string }]>`
