@@ -206,6 +206,8 @@ interface Settled {
   settledDueOn?: string
   nextDueOn?: string
   amount?: number
+  expected?: number
+  reference?: string
 }
 
 async function settle(userId: string, ...items: Record<string, unknown>[]): Promise<Settled[]> {
@@ -232,6 +234,49 @@ test('confirm_due_movements settles the lines around one that is refused', async
   assert.equal(before?.settledDueOn, '2026-03-05')
   assert.deepEqual(refused, { commitment: 'Canapé', ok: false, error: REFUSALS.cannot_skip_financing })
   assert.equal(after?.settledDueOn, '2026-03-05')
+})
+
+test('confirm_due_movements expects of an installment what its own line says', async () => {
+  const { userId, finance } = await buyer()
+  await finance('100', '150', '150')
+  const [, asPlanned, less] = await settle(
+    userId,
+    { commitment: 'Canapé' },
+    { commitment: 'Canapé', amount: 150 },
+    { commitment: 'Canapé', amount: 100 },
+  )
+  assert.deepEqual(
+    [asPlanned?.amount, asPlanned?.expected, asPlanned?.reference],
+    [150, undefined, undefined],
+  )
+  assert.deepEqual([less?.amount, less?.expected], [100, 150])
+  assert.match(less?.reference ?? '', /^Left at 150 EUR/)
+})
+
+test('a new usual amount on a financing changes nothing to come, and the answer says so', async () => {
+  const { userId, finance } = await buyer()
+  await finance('100', '150', '150')
+  const [first, second] = await settle(
+    userId,
+    { commitment: 'Canapé', amount: 120, amountIsTheNewNorm: true },
+    { commitment: 'Canapé' },
+  )
+  assert.deepEqual([first?.amount, first?.expected], [120, 100])
+  assert.match(first?.reference ?? '', /^Unchanged: .*manage_financing_schedule\.$/)
+  assert.equal(second?.amount, 150)
+})
+
+test('a new usual amount on a subscription is recorded, and the next occurrence expects it', async () => {
+  const { userId, subscribe } = await buyer()
+  await subscribe('Streaming')
+  const [first, second] = await settle(
+    userId,
+    { commitment: 'Streaming', amount: 14, amountIsTheNewNorm: true },
+    { commitment: 'Streaming' },
+  )
+  assert.equal(first?.expected, 12)
+  assert.equal(first?.reference, 'Updated to 14 EUR and recorded as a dated price change.')
+  assert.deepEqual([second?.amount, second?.expected], [14, undefined])
 })
 
 test('the same commitment twice settles two occurrences, or one when both lines name the same day', async () => {

@@ -807,7 +807,7 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
       let lists = listsFor(userId)
       for (const item of items) {
         try {
-          const { id, label, amount: usual } = await requireCommitment(userId, item.commitment, lists)
+          const { id, label, kind } = await requireCommitment(userId, item.commitment, lists)
           if (item.action === 'skip') {
             const { nextDueOn } = await skipOccurrence(context, { id, dueOn: item.dueOn })
             results.push({ commitment: label, skipped: true, nextDueOn })
@@ -824,9 +824,8 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
             })
             // A financing paid off is no longer among those an unknown name is answered with.
             if (nextDueOn === null) lists = listsFor(userId)
-            const { currency } = usual
-            const expected = Number(usual.amount)
-            const diverged = item.amount !== undefined && item.amount !== expected
+            const { currency } = settled.expected
+            const expected = Number(settled.expected.amount)
             results.push({
               commitment: label,
               settledDueOn: settled.dueOn,
@@ -849,12 +848,14 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
               ...(movement.awaitingDebit
                 ? { expectedDebitOn: movement.happenedOn, awaitingDebit: true }
                 : {}),
-              ...(diverged
+              ...(settled.differs
                 ? {
                     expected,
-                    reference: item.amountIsTheNewNorm
+                    reference: settled.usualChanged
                       ? `Updated to ${item.amount} ${currency} and recorded as a dated price change.`
-                      : `Left at ${expected} ${currency}, treated as a one-off. Pass amountIsTheNewNorm if it is permanent.`,
+                      : kind === 'financing' && item.amountIsTheNewNorm
+                        ? 'Unchanged: the amounts of a financing are those of its schedule, so amountIsTheNewNorm does nothing here. If the installments to come change too, revise them with manage_financing_schedule.'
+                        : `Left at ${expected} ${currency}, treated as a one-off. Pass amountIsTheNewNorm if it is permanent.`,
                   }
                 : {}),
             })
