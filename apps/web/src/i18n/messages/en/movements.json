@@ -34,6 +34,7 @@
     "ghostHint": "Counted in the balances, in no analysis",
     "more": "Show more ({shown} of {total})",
     "loadingMore": "Loading…",
+    "moreFailed": "The rest of the list did not load. Try again.",
     "invoiceOption": "{name} · {remaining} left",
     "paysBack": "Pays back: {what}",
     "receivedFor": "Received for: {what}",

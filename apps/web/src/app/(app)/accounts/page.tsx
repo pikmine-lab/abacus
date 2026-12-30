@@ -301,7 +301,7 @@ export default async function AccountsPage({
                             <div data-keeps-fold className={RAIL_CELL}>
                               <CheckRail
                                 name={account.name}
-                                checks={checks.checks}
+                                checks={checks.rows}
                                 today={now}
                                 staleDays={STALE_AFTER_DAYS}
                               />
