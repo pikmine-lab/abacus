@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { createAccount, listAccounts } from '../src/services/accounts.ts'
-import { createActor } from '../src/services/actors.ts'
-import { recordBalanceCheck } from '../src/services/balanceChecks.ts'
+import { createAccount } from '../src/services/accounts.ts'
 import {
   declareAsset,
   portfolio,
@@ -10,44 +8,11 @@ import {
   setManualPrice,
   valuationHistory,
 } from '../src/services/investments.ts'
-import { declareMovement } from '../src/services/movements.ts'
-import { flowTotals } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
 after(teardownDb)
-
-test('an account taken over starts at what it already held, and no flow says so', async () => {
-  const user = await seedUser()
-  const account = await createAccount({
-    userId: user,
-    name: 'Checking',
-    behavior: 'payment',
-    openingBalance: 3000,
-    openedOn: '2026-01-01',
-  })
-  const shop = await createActor(user, { name: 'Shop' })
-  await declareMovement(user, {
-    happenedOn: '2026-02-10',
-    amount: 200,
-    sourceAccountId: account.id,
-    targetActorId: shop.id,
-  })
-
-  const [listed] = await listAccounts(user)
-  assert.equal(listed!.balance, '2800.00')
-
-  // The reason the whole thing exists: the bank says 2800 and the ledger
-  // agrees, where without an opening it would have reported 3000 missing.
-  const check = await recordBalanceCheck(user, account.id, 2800, '2026-02-28')
-  assert.equal(check.gap, 0)
-
-  // The opening is not a flow: the month it lands in shows the spending alone.
-  const totals = await flowTotals(user, '2026-01-01', '2026-02-28')
-  assert.equal(totals.income, '0.00')
-  assert.equal(totals.expenseGross, '200.00')
-})
 
 test('on an investment account the opening is cash put in, never performance', async () => {
   const user = await seedUser()

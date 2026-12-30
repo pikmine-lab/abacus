@@ -3,7 +3,7 @@ import { after, afterEach, before, beforeEach, mock, test } from 'node:test'
 import { setTimeZone } from '@abacus/identity'
 import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
-import { closeAccount, createAccount, listAccounts } from '../src/services/accounts.ts'
+import { createAccount, listAccounts } from '../src/services/accounts.ts'
 import { activityAlerts } from '../src/services/activityAlerts.ts'
 import { activityStatement, confirmNilReturn } from '../src/services/activityStatement.ts'
 import { createActor } from '../src/services/actors.ts'
@@ -198,7 +198,6 @@ test('what is recorded without a day is dated on the day of the person', async (
 
   const activity = await createActivity(user, { name: 'Choir' })
   assert.equal((await closeActivity(user, activity.id)).closedOn, FIRST_OF_NOVEMBER)
-  assert.equal((await closeAccount(user, checking.id)).closedOn, FIRST_OF_NOVEMBER)
 })
 
 test('a card statement can be debited on the day of the person, and not after', async () => {

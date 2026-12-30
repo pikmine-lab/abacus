@@ -1,12 +1,16 @@
+import {
+  type Context,
+  closeAccount,
+  createAccount,
+  decimalText,
+  editAccount,
+  reopenAccount,
+} from '@abacus/application'
 import { resolveSort } from '@abacus/core/domain/sort'
 import {
   ACCOUNT_SORTS,
-  closeAccount,
-  createAccount,
   DEFAULT_ACCOUNT_SORT,
-  editAccount,
   listAccounts,
-  reopenAccount,
   sortAccounts,
 } from '@abacus/core/services/accounts'
 import { latestCheck } from '@abacus/core/services/balanceChecks'
@@ -16,7 +20,8 @@ import * as z from 'zod'
 import { requireAccountByName } from '../resolve.ts'
 import { clearable, fail, isoDate, ok, orderedBy, run, sortDirection } from './shared.ts'
 
-export function registerAccountTools(server: McpServer, userId: string): void {
+export function registerAccountTools(server: McpServer, context: Context): void {
+  const { userId } = context
   server.registerTool(
     'manage_accounts',
     {
@@ -100,26 +105,27 @@ export function registerAccountTools(server: McpServer, userId: string): void {
             }),
           })
         }
+        const openingBalance = a.openingBalance === undefined ? undefined : decimalText(a.openingBalance)
         if (!a.name) return fail(`${a.action} requires name.`)
         if (a.action === 'create') {
           if (!a.behavior) return fail('create requires behavior (payment, savings or investment).')
-          const account = await createAccount({
-            userId,
+          const account = await createAccount(context, {
             name: a.name,
             behavior: a.behavior,
-            institution: a.institution ?? null,
-            openingBalance: a.openingBalance,
+            institution: a.institution || null,
+            openingBalance,
             openedOn: a.openedOn ?? null,
           })
           return ok({ accountId: account.id, name: account.name })
         }
         const account = await requireAccountByName(userId, a.name)
         if (a.action === 'update') {
-          const updated = await editAccount(userId, account.id, {
+          const updated = await editAccount(context, {
+            id: account.id,
             name: a.newName,
-            institution: clearable(a.institution),
+            institution: a.institution === '' ? null : clearable(a.institution),
             behavior: a.behavior,
-            openingBalance: a.openingBalance,
+            openingBalance,
             openedOn: a.openedOn,
           })
           return ok({
@@ -127,15 +133,15 @@ export function registerAccountTools(server: McpServer, userId: string): void {
             name: updated.name,
             behavior: updated.behavior,
             institution: updated.institution ?? undefined,
-            openingBalance: Number(updated.openingBalance) || undefined,
+            openingBalance: Number(updated.openingBalance.amount) || undefined,
             openedOn: updated.openedOn ?? undefined,
           })
         }
         if (a.action === 'reopen') {
-          const reopened = await reopenAccount(userId, account.id)
+          const reopened = await reopenAccount(context, { id: account.id })
           return ok({ accountId: reopened.id, name: reopened.name, closedOn: null })
         }
-        const closed = await closeAccount(userId, account.id, a.closedOn)
+        const closed = await closeAccount(context, { id: account.id, closedOn: a.closedOn })
         return ok({ accountId: closed.id, closedOn: closed.closedOn })
       }),
   )

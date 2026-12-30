@@ -1,10 +1,4 @@
-import {
-  closeAccount,
-  createAccount,
-  editAccount,
-  listAccounts,
-  reopenAccount,
-} from '@abacus/core/services/accounts'
+import { listAccounts } from '@abacus/core/services/accounts'
 import {
   correctBalanceCheck,
   createAdjustment,
@@ -22,6 +16,7 @@ import {
 } from '@abacus/core/services/cards'
 import { declareMovement } from '@abacus/core/services/movements'
 import { eur, type Steps } from '@abacus/use-case-language'
+import { closeAccount, contextFor, createAccount, editAccount, reopenAccount } from '../src/index.ts'
 import { amountOf, type PreparationContext } from './context.ts'
 
 const money = (value: string | number) => eur(Number(value).toFixed(2))
@@ -47,11 +42,10 @@ export function accountsSteps({ user, accountId, actorId }: PreparationContext):
 
   return {
     async createAccount({ name, opening, openedOn }) {
-      await createAccount({
-        userId: user.id,
+      await createAccount(await contextFor(user.id), {
         name,
         behavior: 'payment',
-        openingBalance: opening ? amountOf(opening) : undefined,
+        openingBalance: opening?.amount,
         openedOn: opening ? (openedOn ?? '2026-01-01') : openedOn,
       })
     },
@@ -61,18 +55,19 @@ export function accountsSteps({ user, accountId, actorId }: PreparationContext):
       return eur(Number(found.balance).toFixed(2))
     },
     async editAccount({ account, name, institution, opening, openedOn }) {
-      await editAccount(user.id, await accountId(account), {
+      await editAccount(await contextFor(user.id), {
+        id: await accountId(account),
         name,
         institution,
-        openingBalance: opening ? amountOf(opening) : undefined,
+        openingBalance: opening?.amount,
         openedOn,
       })
     },
     async closeAccount(account, on) {
-      await closeAccount(user.id, await accountId(account), on)
+      await closeAccount(await contextFor(user.id), { id: await accountId(account), closedOn: on })
     },
     async reopenAccount(account) {
-      await reopenAccount(user.id, await accountId(account))
+      await reopenAccount(await contextFor(user.id), { id: await accountId(account) })
     },
     async readAccount(account) {
       const found = (await listAccounts(user.id)).find((a) => a.name === account)

@@ -1,9 +1,10 @@
-import type { Account, Activity, Actor, Asset, Card, Category, Commitment } from '@abacus/core/domain'
+import { categories as categoriesOf, contextFor } from '@abacus/application'
+import type { Account, Activity, Actor, Asset, Card, Commitment } from '@abacus/core/domain'
 import { DomainError } from '@abacus/core/domain/errors'
 import { listAccounts } from '@abacus/core/services/accounts'
 import { createActor, resolveActor } from '@abacus/core/services/actors'
 import { listCards } from '@abacus/core/services/cards'
-import { listActivities, listCategories } from '@abacus/core/services/catalog'
+import { listActivities } from '@abacus/core/services/catalog'
 import { listCommitments } from '@abacus/core/services/commitments'
 import { listAssets } from '@abacus/core/services/investments'
 import { type InvoiceView, listInvoices } from '@abacus/core/services/invoices'
@@ -42,8 +43,8 @@ export async function requireCardByName(userId: string, name: string): Promise<C
   return card
 }
 
-export async function requireCategoryByName(userId: string, name: string): Promise<Category> {
-  const categories = await listCategories(userId)
+export async function requireCategoryByName(userId: string, name: string) {
+  const categories = await categoriesOf(await contextFor(userId), {})
   const category = byName(categories, name)
   if (!category)
     throw new DomainError(
