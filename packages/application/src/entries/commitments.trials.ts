@@ -1,3 +1,23 @@
 import type { Trials } from './trials.ts'
 
-export const commitmentTrials: Trials = {}
+const monthly = { label: 'Lessons', amount: '5', periodUnit: 'month', firstDueOn: '2026-02-10' }
+
+export const commitmentTrials: Trials = {
+  'subscription.create': ({ account, actor, category, activity }) => ({
+    ...monthly,
+    actor: { id: actor },
+    accountId: account,
+    categoryId: category,
+    activityId: activity,
+  }),
+  'financing.create': ({ account, actor, category, activity }) => ({
+    label: 'Mixer',
+    actor: { id: actor },
+    accountId: account,
+    installmentsTotal: 2,
+    totalAmount: '50',
+    firstDueOn: '2026-02-10',
+    categoryId: category,
+    activityId: activity,
+  }),
+}
