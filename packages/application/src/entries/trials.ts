@@ -1,4 +1,4 @@
-/** What the first person of entries.test.ts owns in the ledger, by id. */
+/** What the first person of entries.test.ts owns, by id. */
 export interface Owned {
   account: string
   /** An investment account, without any operation. */
@@ -13,10 +13,21 @@ export interface Owned {
   movement: string
   /** A balance check of `account`, with a gap that nothing settles. */
   check: string
+  /** A subscription paid from `account` to `actor`, which nothing has paid yet. */
+  commitment: string
+  /** A financing paid from `account` to `actor`, and its next installment, the only one due. */
+  financing: string
+  installment: string
+  /** An investment plan from `account` to `investment`, which buys `asset`. */
+  plan: string
+  /** A personal activity, open. */
+  activity: string
+  /** An asset nobody quotes, without any operation. */
+  asset: string
 }
 
 /**
- * For entries.test.ts, which calls every entry of the ledger as someone else:
+ * For entries.test.ts, which calls every entry of the ledger and of the commitments as someone else:
  * by the name of an entry, an input it accepts from the person who owns this.
  *
  * An input that names one of these ids has to be refused as something that does

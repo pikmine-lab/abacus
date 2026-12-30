@@ -6,11 +6,16 @@ import { assertTestDatabase } from '@abacus/test-harness/database'
 import * as z from 'zod'
 import { accountTrials } from './entries/accounts.trials.ts'
 import { actorTrials } from './entries/actors.trials.ts'
+import { commitmentReadTrials } from './entries/commitment-reads.trials.ts'
+import { commitmentTrials } from './entries/commitments.trials.ts'
 import { movementTrials } from './entries/movements.trials.ts'
+import { occurrenceTrials } from './entries/occurrences.trials.ts'
 import type { Owned, Trials } from './entries/trials.ts'
 import {
   accountEntries,
   actorEntries,
+  commitmentEntries,
+  commitmentReadEntries,
   contextFor,
   defineEntry,
   type Entry,
@@ -19,6 +24,7 @@ import {
   type InstrumentVenue,
   instrumentVenues,
   movementEntries,
+  occurrenceEntries,
   type Preferences,
   preferences,
   REFUSAL_CODES,
@@ -61,7 +67,7 @@ const settled = { reading: 'accrual', rankingView: 'bars', language: 'en', timeZ
 
 /**
  * An input each gesture on the preferences accepts, by the name of its entry. A
- * gesture of the ledger has its own beside its entries, in entries/*.trials.ts.
+ * gesture on what a person recorded has its own beside its entries, in entries/*.trials.ts.
  */
 const ACCEPTED: Record<string, unknown> = {
   'preferences.reading': { reading: settled.reading },
@@ -70,15 +76,34 @@ const ACCEPTED: Record<string, unknown> = {
   'preferences.time-zone': { timeZone: settled.timeZone },
 }
 
-const ledgerEntries = [...accountEntries, ...movementEntries, ...actorEntries]
-const gestures = entries.filter((entry) => entry.kind === 'gesture' && !ledgerEntries.includes(entry))
+/** The entries on what a person recorded, and what their owner gives each. */
+const recordEntries = [
+  ...accountEntries,
+  ...movementEntries,
+  ...actorEntries,
+  ...commitmentEntries,
+  ...occurrenceEntries,
+  ...commitmentReadEntries,
+]
+const recordTrials: Trials = {
+  ...accountTrials,
+  ...movementTrials,
+  ...actorTrials,
+  ...commitmentTrials,
+  ...occurrenceTrials,
+  ...commitmentReadTrials,
+}
+const gestures = entries.filter((entry) => entry.kind === 'gesture' && !recordEntries.includes(entry))
 
-test('every gesture, and every query of the ledger, is tried by the tests below', () => {
+test('every gesture, and every query on what a person recorded, is tried by the tests below', () => {
   const names = (listed: readonly Entry[]) => listed.map(({ entryName }) => entryName).sort()
   assert.deepEqual(names(gestures), Object.keys(ACCEPTED).sort())
   assert.deepEqual(names(accountEntries), Object.keys(accountTrials).sort())
   assert.deepEqual(names(movementEntries), Object.keys(movementTrials).sort())
   assert.deepEqual(names(actorEntries), Object.keys(actorTrials).sort())
+  assert.deepEqual(names(commitmentEntries), Object.keys(commitmentTrials).sort())
+  assert.deepEqual(names(occurrenceEntries), Object.keys(occurrenceTrials).sort())
+  assert.deepEqual(names(commitmentReadEntries), Object.keys(commitmentReadTrials).sort())
 })
 
 test('an entry reserved to its owner refuses a call without a person', async () => {
@@ -103,7 +128,7 @@ test('no gesture of someone changes what someone else settled', async () => {
   assert.deepEqual(await preferences(second, {}), settled)
 })
 
-/** Everything the ledger keeps for the first person, one text per row. */
+/** Everything the first person recorded, one text per row. */
 async function kept(): Promise<string[]> {
   const rows = await db()<{ row: string }[]>`
     select a::text as row from ledger.account a where user_id = 'first'
@@ -117,13 +142,27 @@ async function kept(): Promise<string[]> {
     union all select m::text from ledger.movement m where user_id = 'first'
     union all select b::text from ledger.balance_check b where user_id = 'first'
     union all select e::text from ledger.cash_entry e where user_id = 'first'
+    union all select o::text from commitments.commitment o where user_id = 'first'
+    union all
+      select v::text from commitments.commitment_event v
+      join commitments.commitment o on o.id = v.commitment_id where o.user_id = 'first'
+    union all
+      select i::text from commitments.financing_installment i
+      join commitments.commitment o on o.id = i.commitment_id where o.user_id = 'first'
+    union all
+      select p::text from commitments.payment p
+      join commitments.commitment o on o.id = p.commitment_id where o.user_id = 'first'
+    union all select y::text from activity y where user_id = 'first'
+    union all select t::text from asset t where user_id = 'first'
+    union all select h::text from advance_share h where user_id = 'first'
+    union all select n::text from investment_operation n where user_id = 'first'
     order by 1
   `
   return rows.map(({ row }) => row)
 }
 
 /** Gives the first person what the trials name. */
-async function firstLedger(): Promise<Owned> {
+async function firstRecords(): Promise<Owned> {
   const [owned] = await db()<[Owned]>`
     with accounts as (
       insert into ledger.account (user_id, name, behavior)
@@ -153,6 +192,29 @@ async function firstLedger(): Promise<Owned> {
     checks as (
       insert into ledger.balance_check (user_id, account_id, checked_on, declared_balance, computed_balance)
       select 'first', id, '2026-01-31', 100, -12 from accounts where behavior = 'payment' returning id
+    ),
+    activities as (
+      insert into activity (user_id, name, kind) values ('first', 'Garden', 'personal') returning id
+    ),
+    assets as (
+      insert into asset (user_id, name, nature) values ('first', 'Index fund', 'fund') returning id
+    ),
+    commitments as (
+      insert into commitments.commitment (user_id, kind, label, actor_id, account_id, amount, period_unit, next_due_on,
+                                          installments_total, total_amount, target_account_id,
+                                          target_account_behavior, asset_id)
+      select 'first', d.kind, d.label, case when d.kind <> 'investment_plan' then b.id end, a.id, 30, 'month', '2026-02-01',
+             case when d.kind = 'financing' then 1 end, case when d.kind = 'financing' then 30 end,
+             case when d.kind = 'investment_plan' then i.id end,
+             case when d.kind = 'investment_plan' then i.behavior end,
+             case when d.kind = 'investment_plan' then t.id end
+      from (values ('subscription', 'Bread'), ('financing', 'Oven'), ('investment_plan', 'Savings plan')) d (kind, label),
+           accounts a, accounts i, actors b, assets t
+      where a.behavior = 'payment' and i.behavior = 'investment' and b.name = 'Bakery' returning id, kind
+    ),
+    installments as (
+      insert into commitments.financing_installment (commitment_id, position, due_on, amount)
+      select id, 1, '2026-02-01', 30 from commitments where kind = 'financing' returning id
     )
     select (select id from accounts where behavior = 'payment') as account,
            (select id from accounts where behavior = 'investment') as investment,
@@ -162,7 +224,13 @@ async function firstLedger(): Promise<Owned> {
            (select id from cards) as card,
            (select id from statements) as statement,
            (select id from movements) as movement,
-           (select id from checks) as check
+           (select id from checks) as check,
+           (select id from commitments where kind = 'subscription') as commitment,
+           (select id from commitments where kind = 'financing') as financing,
+           (select id from installments) as installment,
+           (select id from commitments where kind = 'investment_plan') as plan,
+           (select id from activities) as activity,
+           (select id from assets) as asset
   `
   return owned
 }
@@ -170,7 +238,7 @@ async function firstLedger(): Promise<Owned> {
 /** What goes wrong when someone else gives an entry the input its trial says its owner can give. */
 async function leaksOf(entry: Entry, trial: Trials[string]): Promise<string[]> {
   await twoPeople()
-  const owned = await firstLedger()
+  const owned = await firstRecords()
   const input = trial(owned)
   const names = (value: unknown) => Object.values(owned).some((id) => JSON.stringify(value)?.includes(id))
   const answerTo = async (userId: string) => {
@@ -196,10 +264,9 @@ async function leaksOf(entry: Entry, trial: Trials[string]): Promise<string[]> {
   )
 }
 
-test('no entry of the ledger shows or changes what belongs to someone else', async () => {
-  const trials = { ...accountTrials, ...movementTrials, ...actorTrials }
-  for (const entry of ledgerEntries)
-    assert.deepEqual(await leaksOf(entry, trials[entry.entryName] ?? assert.fail(entry.entryName)), [])
+test('no entry shows or changes what someone else recorded', async () => {
+  for (const entry of recordEntries)
+    assert.deepEqual(await leaksOf(entry, recordTrials[entry.entryName] ?? assert.fail(entry.entryName)), [])
 })
 
 test('an entry that forgets whose data it is does not pass that test', async () => {
@@ -253,7 +320,7 @@ async function uncodedRefusals(entry: Entry, trial: Trials[string]): Promise<str
   for (const field of Object.keys((entry.input as z.ZodObject).shape)) {
     // Started again for each field: a mistake that is accepted changes what the next one meets.
     await twoPeople()
-    const owned = await firstLedger()
+    const owned = await firstRecords()
     const first = await contextFor('first')
     const input = trial(owned) as Record<string, unknown>
     const ids = Object.values(owned)
@@ -271,11 +338,10 @@ async function uncodedRefusals(entry: Entry, trial: Trials[string]): Promise<str
 
 // Every code of the register has its text: refusals.test.ts says so for the AI
 // clients, errors.test.ts for the web, in French and in English.
-test('whatever a field holds, an entry of the ledger refuses with a code of the register', async () => {
-  const trials = { ...accountTrials, ...movementTrials, ...actorTrials }
-  for (const entry of ledgerEntries)
+test('whatever a field holds, an entry on what a person recorded refuses with a code of the register', async () => {
+  for (const entry of recordEntries)
     assert.deepEqual(
-      await uncodedRefusals(entry, trials[entry.entryName] ?? assert.fail(entry.entryName)),
+      await uncodedRefusals(entry, recordTrials[entry.entryName] ?? assert.fail(entry.entryName)),
       [],
     )
 })
