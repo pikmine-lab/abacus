@@ -1,6 +1,6 @@
-import { contextFor, createActor, listActors, Refusal } from '@abacus/application'
+import { contextFor, createActor, decimalText, listActors, Refusal } from '@abacus/application'
+import type { PeriodUnit } from '@abacus/application/vocabulary'
 import { auth } from '@abacus/auth'
-import type { PeriodUnit } from '@abacus/core/domain'
 import { DomainError } from '@abacus/core/domain/errors'
 import { revalidatePath } from 'next/cache'
 import { headers } from 'next/headers'
@@ -142,18 +142,41 @@ export interface Numbers {
   num(key: string): number
   /** An amount left empty is an absence, not a zero. */
   optNum(key: string): number | undefined
+  /**
+   * The same as the plain decimal text the application layer takes, digit for
+   * digit as typed. What is not a number comes back as it was read, for the
+   * gesture to refuse under its own code.
+   */
+  text(raw: string): string
+  amount(key: string): string
+  optAmount(key: string): string | undefined
 }
+
+const PLAIN_DECIMAL = /^-?(0|[1-9]\d*)(\.\d+)?$/
 
 export async function numbersOf(formData: FormData): Promise<Numbers> {
   const parts = new Intl.NumberFormat(INTL_LOCALE[await getLocale()]).formatToParts(1234.5)
   const group = parts.find((part) => part.type === 'group')?.value ?? ''
   const decimal = parts.find((part) => part.type === 'decimal')?.value ?? '.'
-  const parse = (raw: string) => {
+  const read = (raw: string) => {
     const text = raw.replace(/[\s\u202f\u00a0]/g, '')
-    return Number((group ? text.replaceAll(group, '') : text).replace(decimal, '.'))
+    return (group ? text.replaceAll(group, '') : text).replace(decimal, '.')
+  }
+  const parse = (raw: string) => Number(read(raw))
+  const text = (raw: string) => {
+    const said = read(raw)
+    if (said === '' || PLAIN_DECIMAL.test(said)) return said
+    // Written another way, such as ".5" or "007".
+    const value = Number(said)
+    return Number.isFinite(value) ? decimalText(value) : said
   }
   const num = (key: string) => parse(String(formData.get(key) ?? ''))
-  return { parse, num, optNum: (key) => (opt(formData, key) === undefined ? undefined : num(key)) }
+  const amount = (key: string) => text(str(formData, key))
+  const unlessEmpty =
+    <T>(of: (key: string) => T) =>
+    (key: string) =>
+      opt(formData, key) === undefined ? undefined : of(key)
+  return { parse, num, optNum: unlessEmpty(num), text, amount, optAmount: unlessEmpty(amount) }
 }
 
 export function str(formData: FormData, key: string): string {
