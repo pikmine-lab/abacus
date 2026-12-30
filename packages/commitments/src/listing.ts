@@ -13,6 +13,9 @@ import { type CommitmentSort, DEFAULT_COMMITMENT_SORT, DEFAULT_FINANCING_SORT } 
  * Euros are those of the last rate stored, however old: a list never asks a
  * source. Whoever wants rates of the day brings them up to date first
  * (`refreshRates` of `@abacus/market`), outside any transaction.
+ *
+ * Lines, accounts and means that tie on what orders them keep one order, by
+ * name then id: a line does not move because it was written last.
  */
 export interface ListedCommitment extends Commitment {
   /** `amount` in euros; null while no rate of its currency was ever stored. */
@@ -101,6 +104,11 @@ function inEuros(amount: string, code: string, rates: Map<string, Rate>): string
   return rate ? amountOf(round(convert(money(amount, rate.from), rate))) : null
 }
 
+/** By name, then id: what settles a tie, whichever way a list runs. */
+function byName(a: Commitment, b: Commitment): number {
+  return compareKeys(a.label, b.label) || compareKeys(a.id, b.id)
+}
+
 /**
  * The commitments as they stand on a day, the next to fall first. `activeOnly`
  * leaves out what is cancelled or paid off, `cardId` keeps what one card is
@@ -153,7 +161,7 @@ export async function listWithProgress(
         : null,
     }
   })
-  return listed.sort((a, b) => compareKeys(a.nextDueOn, b.nextDueOn))
+  return listed.sort((a, b) => compareKeys(a.nextDueOn, b.nextDueOn) || byName(a, b))
 }
 
 /** What a list is ordered on. Money ranks in euros, never on the amount billed. */
@@ -178,7 +186,7 @@ export function sortCommitments<T extends ListedCommitment>(
   listed: readonly T[],
   sort: CommitmentSort = DEFAULT_COMMITMENT_SORT,
 ): T[] {
-  return sortBy([...listed], (c) => keyOf(c, sort.field), sort.direction)
+  return sortBy(listed.toSorted(byName), (c) => keyOf(c, sort.field), sort.direction)
 }
 
 /**
@@ -211,8 +219,10 @@ export function groupCommitments<T extends ListedCommitment>(
     lines: sortCommitments(lines, sort),
   })
 
+  // Grouped in the order of the names: of two groups that cost the same, the
+  // one holding the first name comes first.
   return heaviestFirst(
-    [...Map.groupBy(listed, (c) => c.accountId)].map(([accountId, lines]) => ({
+    [...Map.groupBy(listed.toSorted(byName), (c) => c.accountId)].map(([accountId, lines]) => ({
       accountId,
       monthlyEur: monthly(lines),
       means: heaviestFirst(

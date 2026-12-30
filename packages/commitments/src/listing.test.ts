@@ -235,6 +235,23 @@ test('what is over leaves the active list, and a card shows what is billed to it
   )
 })
 
+test('equal keys keep one order, by name then id, whichever way the list runs and whatever was written last', async () => {
+  const second = await subscription('Same', { id: id(12) })
+  await subscription('Same', { id: id(11) })
+  await subscription('Alpha', { id: id(13) })
+  await financing('Beta', [{ dueOn: '2026-04-01', amount: '10' }], { id: id(14) })
+  const expected = [id(13), id(14), id(11), id(12)]
+  const ids = (listed: readonly ListedCommitment[]) => listed.map((c) => c.id)
+
+  // An update moves a row to the end of its table.
+  await db()`update commitments.commitment set judgment = 'essential' where id = ${second}`
+  const listed = await list()
+  assert.deepEqual(ids(listed), expected)
+  for (const field of ['amount', 'monthly', 'next'] as const)
+    for (const direction of ['asc', 'desc'] as const)
+      assert.deepEqual(ids(sortCommitments(listed.toReversed(), { field, direction })), expected)
+})
+
 test('a list ranks on euros, and what was never priced ranks last', async () => {
   await quote('USD', '0.5')
   await subscription('Cheap', { amount: '5' })
@@ -312,6 +329,31 @@ test('commitments group by account then by what pays them, the heaviest first, e
   })
   assert.deepEqual(labels(byName[1]!.means[0]!.subscriptions.lines), ['Streaming', 'Cloud'])
   assert.deepEqual(labels(byName[1]!.means[0]!.financings.lines), ['Laptop', 'Bike'])
+})
+
+test('accounts and means that cost the same keep one order, by the first of their names then id', async () => {
+  await subscription('Beta', { accountId: CHECKING })
+  await subscription('Alpha', { accountId: JOINT })
+  await subscription('Gamma', { accountId: CHECKING, cardId: CARD })
+  const listed = await list()
+
+  for (const given of [listed, listed.toReversed()]) {
+    const groups = groupCommitments(given)
+    assert.deepEqual(
+      groups.map((g) => g.accountId),
+      [CHECKING, JOINT],
+    )
+  }
+  // Checking holds two lines; with one each, the names decide.
+  const even = groupCommitments(listed.filter((c) => c.label !== 'Gamma'))
+  assert.deepEqual(
+    even.map((g) => g.accountId),
+    [JOINT, CHECKING],
+  )
+  assert.deepEqual(
+    groupCommitments(listed)[0]!.means.map((m) => m.cardId),
+    [null, CARD],
+  )
 })
 
 test('financings rank on what remains to be paid of them, in euros', async () => {
