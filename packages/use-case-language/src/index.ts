@@ -94,6 +94,7 @@ export async function recordExercised(entry: Exercised): Promise<void> {
 }
 
 export type * from './steps/catalog.ts'
+export type * from './steps/commitments.ts'
 export type * from './steps/investments.ts'
 export type * from './steps/reporting.ts'
 

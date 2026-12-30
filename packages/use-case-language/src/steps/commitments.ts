@@ -19,6 +19,8 @@ export interface CommitmentView {
   remainingDue?: Money
   /** What was received for it and is not drawn yet. */
   reserveLeft?: Money
+  /** The card it is billed to; absent on a direct debit. */
+  card?: string
 }
 
 /**
@@ -39,25 +41,50 @@ export interface Installment {
   amount: Money
 }
 
+/** How often a commitment falls: every `count` units. */
+export interface Rhythm {
+  unit: 'week' | 'month' | 'year'
+  count: number
+}
+
+/** What the person says when confirming an occurrence that did not go as expected. */
+export interface Confirmation {
+  /** What really moved, in the commitment's currency. */
+  amount?: Money
+  /** The day it really moved. */
+  on?: string
+  /** That amount is what every later occurrence is worth. */
+  usualFromNowOn?: boolean
+  /** A commitment in another currency: the euros the bank statement shows. */
+  euros?: Money
+}
+
 /** The steps of subscriptions, recurring incomes, investment plans, financings and their occurrences. */
 export interface CommitmentsSteps {
-  /** A monthly subscription, debited from an account. */
+  /** A subscription debited from an account, monthly unless said otherwise, billed in the amount's currency. */
   createSubscription(input: {
     label: string
     payee: string
     account: string
     amount: Money
     firstDueOn: string
+    every?: Rhythm
+    /** The card it is billed to, which debits that account. */
+    card?: string
   }): Promise<void>
-  /** A monthly income, credited to an account. */
+  /** An income credited to an account, monthly unless said otherwise. */
   createRecurringIncome(input: {
     label: string
     payer: string
     account: string
     amount: Money
     firstDueOn: string
+    every?: Rhythm
   }): Promise<void>
-  /** A monthly placement: a sum leaving an account for an investment account, buying an asset there. */
+  /**
+   * A placement, monthly unless said otherwise: a sum leaving an account for an
+   * investment account, buying an asset there.
+   */
   createInvestmentPlan(input: {
     label: string
     from: string
@@ -65,8 +92,12 @@ export interface CommitmentsSteps {
     asset: string
     amount: Money
     firstDueOn: string
+    every?: Rhythm
   }): Promise<void>
-  /** A purchase paid in monthly instalments, its plan computed from the total. */
+  /**
+   * A purchase paid in monthly instalments, in the total's currency: its plan
+   * computed from the total, unless its lines are written one by one.
+   */
   createFinancing(input: {
     label: string
     creditor: string
@@ -74,22 +105,33 @@ export interface CommitmentsSteps {
     total: Money
     instalments: number
     firstDueOn: string
+    plan?: Installment[]
+    /** The card its instalments are charged to, which debits that account. */
+    card?: string
   }): Promise<void>
-  /** Replaces the plan of a financing with the one given, whole and in order. */
+  /**
+   * Replaces the plan of a financing with the one given, whole and in order.
+   * When every day given is already one of the plan, each line is the line of
+   * its day, and the lines left out are dropped. Otherwise lines are matched
+   * in order.
+   */
   reviseSchedule(input: { financing: string; plan: Installment[] }): Promise<void>
   readSchedule(financing: string): Promise<Installment[]>
-  /** Confirms the oldest occurrence still pending, as expected. */
-  confirmOccurrence(commitment: string): Promise<void>
-  /** Confirms the oldest pending occurrence of a placement, with the units the order bought. */
-  confirmPlacement(input: { plan: string; quantity: string }): Promise<void>
+  /** Confirms the oldest occurrence still pending: as expected, unless said otherwise. */
+  confirmOccurrence(commitment: string, said?: Confirmation): Promise<void>
+  /**
+   * Confirms the oldest pending occurrence of a placement, with the units the
+   * order bought, and what was invested when it was not the whole instalment.
+   */
+  confirmPlacement(input: { plan: string; quantity: string; invested?: Money }): Promise<void>
   /** The oldest pending occurrence will not happen: a free month, a paused service. */
   skipOccurrence(commitment: string): Promise<void>
   /** Judges a subscription, with a note when the person writes one. */
   judgeSubscription(input: { subscription: string; judgment: Judgment; note?: string }): Promise<void>
   /** Corrects the name a commitment goes by. */
   renameCommitment(input: { commitment: string; label: string }): Promise<void>
-  /** From today on, the commitment hits another account. */
-  changeCommitmentAccount(input: { commitment: string; account: string }): Promise<void>
+  /** From that day on, today unless said otherwise, the commitment hits another account. */
+  changeCommitmentAccount(input: { commitment: string; account: string; on?: string }): Promise<void>
   /** From today on, each occurrence is worth that much. */
   changeCommitmentAmount(input: { commitment: string; amount: Money }): Promise<void>
   /** Ends a commitment, today unless said otherwise: no more occurrences. */

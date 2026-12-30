@@ -1,0 +1,336 @@
+'use server'
+
+import type { Judgment } from '@abacus/core/domain'
+import {
+  cancelCommitment,
+  changeAmount,
+  confirmNextOccurrence,
+  createFinancing,
+  createInvestmentPlan,
+  createSubscription,
+  editCommitment,
+  moveAccount,
+  reviseSchedule,
+  setJudgment,
+  skipNextOccurrence,
+} from '@abacus/core/services/commitments'
+import { getTranslations } from 'next-intl/server'
+import { assetIdFrom } from '@/lib/actions/assets'
+import {
+  actorIdFromName,
+  checkFields,
+  errorRedirect,
+  type FieldRule,
+  type FormState,
+  fieldError,
+  numbersOf,
+  opt,
+  period,
+  refreshAll,
+  refusal,
+  requireUserId,
+  scheduleFrom,
+  sharesOf,
+  str,
+} from '@/lib/actions/shared'
+
+export async function createSubscriptionAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const userId = await requireUserId()
+  const n = await numbersOf(formData)
+  const invalid = await checkFields(formData, [
+    { name: 'label' },
+    { name: 'actor' },
+    { name: 'accountId' },
+    { name: 'amount', kind: 'amount' },
+    { name: 'firstDueOn', kind: 'date' },
+  ])
+  if (invalid) return { fields: invalid }
+  const every = period(formData)
+  if (!every) return { fields: { period: await fieldError('required') } }
+  try {
+    await createSubscription(userId, {
+      label: str(formData, 'label'),
+      actorId: await actorIdFromName(userId, str(formData, 'actor')),
+      accountId: str(formData, 'accountId'),
+      direction: str(formData, 'direction') === 'incoming' ? 'incoming' : 'outgoing',
+      amount: n.num('amount'),
+      currency: opt(formData, 'currency'),
+      ...every,
+      firstDueOn: str(formData, 'firstDueOn'),
+      categoryId: opt(formData, 'categoryId'),
+      activityId: opt(formData, 'activityId'),
+      judgment: opt(formData, 'judgment') as Judgment | undefined,
+      engagedUntil: opt(formData, 'engagedUntil'),
+      cardId: str(formData, 'direction') === 'incoming' ? undefined : opt(formData, 'cardId'),
+      refundShares: (await sharesOf(userId, formData, n))?.map(({ perOccurrence: _, ...share }) => share),
+    })
+  } catch (e) {
+    return { error: await refusal(e) }
+  }
+  refreshAll()
+  return { ok: true }
+}
+
+/**
+ * A scheduled placement: the two accounts, what it buys, and how often. No
+ * actor and no category, because what it produces is an internal transfer.
+ */
+export async function createInvestmentPlanAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const userId = await requireUserId()
+  const n = await numbersOf(formData)
+  const rules: FieldRule[] = [
+    { name: 'label' },
+    { name: 'accountId' },
+    { name: 'targetAccountId' },
+    { name: 'amount', kind: 'amount' },
+    { name: 'firstDueOn', kind: 'date' },
+  ]
+  // Looked up on the spot, the asset arrives as its instrument reference and is
+  // declared by this submit, exactly as in the operation panel.
+  if (opt(formData, 'reference') === undefined) rules.push({ name: 'assetId' })
+  const invalid = await checkFields(formData, rules)
+  if (invalid) return { fields: invalid }
+  const every = period(formData)
+  if (!every) return { fields: { period: await fieldError('required') } }
+  try {
+    await createInvestmentPlan(userId, {
+      label: str(formData, 'label'),
+      accountId: str(formData, 'accountId'),
+      targetAccountId: str(formData, 'targetAccountId'),
+      assetId: (await assetIdFrom(userId, formData))!,
+      amount: n.num('amount'),
+      ...every,
+      firstDueOn: str(formData, 'firstDueOn'),
+      activityId: opt(formData, 'activityId'),
+    })
+  } catch (e) {
+    return { error: await refusal(e) }
+  }
+  refreshAll()
+  return { ok: true }
+}
+
+export async function createFinancingAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const userId = await requireUserId()
+  const n = await numbersOf(formData)
+  const invalid = await checkFields(formData, [
+    { name: 'label' },
+    { name: 'actor' },
+    { name: 'accountId' },
+    { name: 'totalAmount', kind: 'amount' },
+    { name: 'installmentsTotal', kind: 'count' },
+    { name: 'firstDueOn', kind: 'date' },
+  ])
+  if (invalid) return { fields: invalid }
+  const every = period(formData)
+  if (!every) return { fields: { period: await fieldError('required') } }
+  try {
+    await createFinancing(userId, {
+      label: str(formData, 'label'),
+      actorId: await actorIdFromName(userId, str(formData, 'actor')),
+      accountId: str(formData, 'accountId'),
+      totalAmount: n.num('totalAmount'),
+      installmentsTotal: n.num('installmentsTotal'),
+      currency: opt(formData, 'currency'),
+      firstDueOn: str(formData, 'firstDueOn'),
+      ...every,
+      // Present only when the schedule editor was opened; otherwise the plan
+      // is generated from the total.
+      installments: scheduleFrom(formData, n),
+      categoryId: opt(formData, 'categoryId'),
+      activityId: opt(formData, 'activityId'),
+      cardId: opt(formData, 'cardId'),
+      refundShares: await sharesOf(userId, formData, n),
+    })
+  } catch (e) {
+    return { error: await refusal(e) }
+  }
+  refreshAll()
+  return { ok: true }
+}
+
+/**
+ * Revises the plan of an existing financing. The panel sends the whole plan,
+ * one parallel list per column, in the order the rows were rendered: that
+ * order is the contractual order, and an empty id marks a line being added.
+ */
+export async function reviseScheduleAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const userId = await requireUserId()
+  const n = await numbersOf(formData)
+  const ids = formData.getAll('installmentId').map(String)
+  const lines = scheduleFrom(formData, n)
+  if (!lines) return { error: (await getTranslations('errors'))('schedule_empty') }
+  if (lines.some((line) => !/^\d{4}-\d{2}-\d{2}$/.test(line.dueOn) || !(line.amount > 0)))
+    return { error: (await getTranslations('actions.schedule'))('installmentIncomplete') }
+  try {
+    await reviseSchedule(
+      userId,
+      str(formData, 'commitmentId'),
+      lines.map((line, index) => ({ id: ids[index] || undefined, ...line })),
+    )
+  } catch (e) {
+    return { error: await refusal(e) }
+  }
+  refreshAll()
+  return { ok: true }
+}
+
+export async function confirmOccurrenceAction(formData: FormData): Promise<void> {
+  const userId = await requireUserId()
+  const n = await numbersOf(formData)
+  try {
+    await confirmNextOccurrence(userId, str(formData, 'commitmentId'), {
+      amount: opt(formData, 'amount') ? n.num('amount') : undefined,
+      happenedOn: opt(formData, 'date'),
+      // "It is the new normal": historises the change instead of treating it
+      // as a one-off month.
+      updateReference: formData.get('newAmount') !== null,
+      eurAmount: n.optNum('eurAmount'),
+      // A placement also buys: the quantity is required there, and the amount
+      // invested only differs when the broker left a remainder in cash.
+      quantity: n.optNum('quantity'),
+      investedAmount: n.optNum('investedAmount'),
+    })
+  } catch (e) {
+    errorRedirect(formData, await refusal(e))
+  }
+  refreshAll()
+}
+
+export async function skipOccurrenceAction(formData: FormData): Promise<void> {
+  const userId = await requireUserId()
+  try {
+    await skipNextOccurrence(userId, str(formData, 'commitmentId'))
+  } catch (e) {
+    errorRedirect(formData, await refusal(e))
+  }
+  refreshAll()
+}
+
+/**
+ * Judges a subscription. Called straight from the row rather than through a
+ * form: the judgment travels as an argument, so there is no empty field to
+ * swallow, and a refusal comes back to the row that asked for it. The note
+ * comes from the panel that annotates the judgment; the row's selector sends
+ * none, which keeps the note already written.
+ */
+export async function setJudgmentAction(
+  commitmentId: string,
+  judgment: Judgment,
+  note?: string,
+): Promise<string | null> {
+  const userId = await requireUserId()
+  try {
+    await setJudgment(userId, commitmentId, judgment, note?.trim())
+  } catch (e) {
+    return refusal(e)
+  }
+  refreshAll()
+  return null
+}
+
+/**
+ * Corrects what a commitment says about itself. Neither the amount nor the
+ * account is here: both are dated histories with their own gesture, and a
+ * financing's amount comes from its schedule.
+ */
+export async function editCommitmentAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const userId = await requireUserId()
+  // A placement pays nobody, so its panel shows no actor and asks for what it
+  // buys instead: the two shapes are validated for what they each carry.
+  const placement = formData.get('placement') !== null
+  const invalid = await checkFields(
+    formData,
+    placement
+      ? [{ name: 'label' }, { name: 'targetAccountId' }, { name: 'assetId' }]
+      : [{ name: 'label' }, { name: 'actor' }],
+  )
+  if (invalid) return { fields: invalid }
+  const every = period(formData)
+  if (!every) return { fields: { period: await fieldError('required') } }
+  try {
+    await editCommitment(userId, str(formData, 'commitmentId'), {
+      label: str(formData, 'label'),
+      ...(placement
+        ? {
+            targetAccountId: str(formData, 'targetAccountId'),
+            assetId: str(formData, 'assetId'),
+          }
+        : {
+            actorId: await actorIdFromName(userId, str(formData, 'actor')),
+            categoryId: opt(formData, 'categoryId') ?? null,
+            // Financings never carry one, and the panel does not show the field
+            // for them: an empty value clears it rather than being refused.
+            engagedUntil: opt(formData, 'engagedUntil') ?? null,
+          }),
+      activityId: opt(formData, 'activityId') ?? null,
+      ...every,
+      // Only where the panel offered one: an empty choice then means a direct debit.
+      ...(formData.get('cardField') !== null && { cardId: opt(formData, 'cardId') ?? null }),
+      // Only where the panel offered them: every row removed drops the shares.
+      refundShares: await sharesOf(userId, formData, await numbersOf(formData)),
+    })
+  } catch (e) {
+    return { error: await refusal(e) }
+  }
+  refreshAll()
+  return { ok: true }
+}
+
+/**
+ * Moves the debit (or credit) to another account, from a date. Dated because a
+ * move is usually known before it happens, and because an occurrence confirmed
+ * afterwards must still land on the account the money really left.
+ */
+export async function changeCommitmentAccountAction(
+  _prev: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  const userId = await requireUserId()
+  const invalid = await checkFields(formData, [{ name: 'accountId' }, { name: 'effectiveOn', kind: 'date' }])
+  if (invalid) return { fields: invalid }
+  try {
+    await moveAccount(
+      userId,
+      str(formData, 'commitmentId'),
+      str(formData, 'accountId'),
+      str(formData, 'effectiveOn'),
+    )
+  } catch (e) {
+    return { error: await refusal(e) }
+  }
+  refreshAll()
+  return { ok: true }
+}
+
+export async function changePriceAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const userId = await requireUserId()
+  const n = await numbersOf(formData)
+  const invalid = await checkFields(formData, [
+    { name: 'amount', kind: 'amount' },
+    { name: 'effectiveOn', kind: 'date' },
+  ])
+  if (invalid) return { fields: invalid }
+  try {
+    await changeAmount(userId, str(formData, 'commitmentId'), n.num('amount'), str(formData, 'effectiveOn'), {
+      currency: opt(formData, 'currency'),
+    })
+  } catch (e) {
+    return { error: await refusal(e) }
+  }
+  refreshAll()
+  return { ok: true }
+}
+
+export async function cancelCommitmentAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const userId = await requireUserId()
+  const invalid = await checkFields(formData, [{ name: 'effectiveOn', kind: 'date' }])
+  if (invalid) return { fields: invalid }
+  try {
+    await cancelCommitment(userId, str(formData, 'commitmentId'), str(formData, 'effectiveOn'))
+  } catch (e) {
+    return { error: await refusal(e) }
+  }
+  refreshAll()
+  return { ok: true }
+}

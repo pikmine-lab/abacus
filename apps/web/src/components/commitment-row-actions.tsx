@@ -36,7 +36,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { cancelCommitmentAction, changePriceAction } from '@/lib/actions'
+import { cancelCommitmentAction, changePriceAction } from '@/lib/actions/commitments'
 import { useFormat } from '@/lib/format'
 
 /**

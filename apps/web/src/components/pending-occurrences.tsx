@@ -22,7 +22,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet'
-import { confirmOccurrenceAction, skipOccurrenceAction } from '@/lib/actions'
+import { confirmOccurrenceAction, skipOccurrenceAction } from '@/lib/actions/commitments'
 import { useFormat } from '@/lib/format'
 
 export interface PendingItem {

@@ -20,6 +20,14 @@ test('a refusal of a module keeps its code and its message', async () => {
   })
 })
 
+test('a refusal of a module keeps the values its sentence fills in', async () => {
+  await assert.rejects(failing(new Refusal('bad_day', 'why', { day: '2026-02-31' })), (error) => {
+    assert.ok(error instanceof DomainError)
+    assert.deepEqual(error.values, { day: '2026-02-31' })
+    return true
+  })
+})
+
 test('a refusal of the old code and a crash come out as they were', async () => {
   for (const error of [new DomainError('no_gap', 'why'), new TypeError('broken')])
     await assert.rejects(failing(error), (thrown) => thrown === error)

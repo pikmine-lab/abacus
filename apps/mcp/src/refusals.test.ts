@@ -31,6 +31,13 @@ test('a refusal answers with its text and its code, never the message meant for 
   }
 })
 
+test('the values of a refusal leave its text as it is', async () => {
+  const reply = await run(async () => {
+    throw new Refusal('bad_day', 'for developers', { day: '2026-02-31' })
+  })
+  assert.equal(reply.content[0]!.text, REFUSALS.bad_day)
+})
+
 test('a statement debited on a wrong day answers with the message that names the day, and its code', async () => {
   for (const code of WITH_THEIR_DAY)
     assert.deepEqual(
@@ -66,7 +73,7 @@ test('a code of the register reads the same text when packages/core still raises
 })
 
 test('a name that resolves to nothing answers with what exists, not with the text of its code', () => {
-  for (const code of ['account_not_found', 'actor_unknown', 'activity_not_found']) {
+  for (const code of ['account_not_found', 'actor_unknown', 'activity_not_found', 'asset_not_found']) {
     const message = `No such thing. Existing ones: Joint, Broker (${code})`
     assert.equal(lineError(new DomainError(code, message)), message)
   }

@@ -16,6 +16,9 @@ import { assertLocalDatabase, demoUser, settleTimeZone, wipe } from './user.ts'
  * The order is the order of reality: where the person lives, the referential,
  * then what happened, then what the person checks against it. Balance checks
  * come last because each one freezes the balance the books gave on its day.
+ *
+ * It must run offline: `nr setup` calls it. What needs a price source is left
+ * out, with a line saying so, rather than stopping the run.
  */
 export async function seedDemo(): Promise<string> {
   assertLocalDatabase()

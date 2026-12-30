@@ -16,6 +16,7 @@ export {
 } from './date.ts'
 export {
   abs,
+  add,
   amountOf,
   type Currency,
   compare,
@@ -25,18 +26,23 @@ export {
   decimalText,
   type Money,
   money,
+  proportion,
   type Rate,
   round,
+  split,
   subtract,
+  sum,
 } from './money.ts'
 export {
   addDays,
   addMonths,
+  addPeriod,
   daysBetween,
   endOfMonth,
   firstDayOf,
   type Month,
   monthOf,
+  type PeriodUnit,
   type Weekday,
   weekday,
 } from './period.ts'

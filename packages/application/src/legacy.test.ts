@@ -23,6 +23,14 @@ test('a refusal of the old code keeps its code and its message', async () => {
     })
 })
 
+test('a refusal of the old code keeps the values its sentence fills in', async () => {
+  await assert.rejects(failing(new DomainError('bad_day', 'why', { day: '2026-02-31' })), (error) => {
+    assert.ok(error instanceof Refusal)
+    assert.deepEqual(error.values, { day: '2026-02-31' })
+    return true
+  })
+})
+
 test('a code the register does not have, a refusal and a crash come out as they were', async () => {
   for (const error of [
     new DomainError('not_registered', 'why'),
@@ -51,14 +59,8 @@ function behindTheEntries(): URL[] {
   return [...reached.values()].filter(({ pathname }) => pathname.includes('/packages/core/'))
 }
 
-/** Raised by the plan of a share and by the shares of a commitment, which no entry carries yet. */
-const NOT_ENTERED = [
-  'bad_count',
-  'claim_needs_eur',
-  'claim_needs_financing',
-  'schedule_empty',
-  'schedule_sum_mismatch',
-]
+/** Raised by the plan of a share, which no entry carries yet. */
+const NOT_ENTERED = ['bad_count']
 
 test('every code packages/core raises behind an entry is in the register', () => {
   const raised = behindTheEntries().flatMap((file) =>

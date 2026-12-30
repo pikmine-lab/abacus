@@ -4,21 +4,72 @@ import { compare, isClean, report } from './compare.mjs'
 
 const [CURRENT, SHARES] = ['a0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000002']
 const MOVEMENT = 'b0000000-0000-4000-8000-000000000001'
+const [RENT, SOFA] = ['c0000000-0000-4000-8000-000000000001', 'c0000000-0000-4000-8000-000000000002']
 
-/** One person with a current account and an investment account that carries a purchase of 30. */
+/** A subscription and a financing under way, as each version reads them. */
+function commitments() {
+  return [
+    {
+      id: RENT,
+      pending: [`2026-03-01 850.00 ${CURRENT} false`, `2026-04-01 850.00 ${CURRENT} true`],
+      monthly: '850.00',
+      expectedBack: '40.00',
+      progress: null,
+      reserve: null,
+      coverage: null,
+      listed: {
+        nextDueOn: '2026-03-01',
+        accountId: CURRENT,
+        nextAccountMove: { accountId: SHARES, effectiveOn: '2026-05-01' },
+        cancelledOn: null,
+        settledOn: null,
+        cardId: 'd1',
+        assetId: null,
+        targetAccountId: null,
+        remainingDueEur: null,
+      },
+    },
+    {
+      id: SOFA,
+      pending: [],
+      monthly: '33.33',
+      expectedBack: '0.00',
+      progress: {
+        paid: 1,
+        paidTotal: '33.33',
+        remainingDue: '66.67',
+        nextDueOn: '2026-03-05',
+        nextAmount: '33.33',
+      },
+      reserve: { received: '50.00', drawn: '33.33', remaining: '16.67', releasedOn: null },
+      coverage: { covered: '33.33', ahead: '16.67', refunds: null },
+      listed: {
+        nextDueOn: '2026-03-05',
+        accountId: CURRENT,
+        nextAccountMove: null,
+        cancelledOn: null,
+        settledOn: null,
+        cardId: null,
+        assetId: 'e1',
+        targetAccountId: SHARES,
+        remainingDueEur: 66.67,
+      },
+    },
+  ]
+}
+
+/** One person with two accounts and two commitments. */
 function before() {
   return {
     people: [
       {
         userId: 'user-1',
-        today: '2026-03-02',
         days: ['2026-03-01', '2026-03-02'],
         accounts: [
-          { id: CURRENT, balance: '90.00', opening: '100.00', openedOn: '2026-03-01' },
-          { id: SHARES, balance: '-30.00', opening: '0.00', openedOn: null },
+          { id: CURRENT, balance: '90.00' },
+          { id: SHARES, balance: '-30.00' },
         ],
-        curve: { [CURRENT]: ['100.00', '90.00'], [SHARES]: ['0.00', '0.00'] },
-        checked: { [SHARES]: ['0.00', '-30.00'] },
+        curve: { [CURRENT]: ['100.00', '90.00'], [SHARES]: ['0.00', '-30.00'] },
         months: [
           {
             reading: 'cash',
@@ -28,6 +79,7 @@ function before() {
             income: '0.00',
           },
         ],
+        commitments: commitments(),
       },
     ],
     tables: {
@@ -36,27 +88,19 @@ function before() {
   }
 }
 
-/** What the new code reads when nothing is lost: the curve now counts the purchase. */
-function after() {
-  const { people, tables } = before()
-  for (const person of people) {
-    delete person.checked
-    person.curve[SHARES] = ['0.00', '-30.00']
-  }
-  return { people, tables }
-}
+/** What the new code reads when nothing is lost. */
+const after = () => before()
 
-const checkOf = (checks, title) => checks.find((check) => check.title === title)
 const gapsOf = (checks) =>
   Object.fromEntries(checks.filter(({ gaps }) => gaps.length).map(({ title, gaps }) => [title, gaps]))
 
-test('nothing lost: only the curve of the investment account changes, and it is counted apart', () => {
+test('nothing lost: every check is identical, and nothing is counted apart', () => {
   const checks = compare(before(), after())
   assert.deepEqual(gapsOf(checks), {})
   assert.equal(isClean(checks), true)
-  assert.equal(checkOf(checks, 'Courbe des soldes').expected.V1, 1)
-  assert.match(report(checks), /^Courbe des soldes : identique\n {2}attendu, V1 \(.+\) : 1 compte$/m)
+  assert.doesNotMatch(report(checks), /à part|attendu,/)
   assert.match(report(checks), /^Soldes du jour : identique$/m)
+  assert.match(report(checks), /^Coût mensuel : identique$/m)
 })
 
 test('a balance off by a cent is a gap, named by its account alone', () => {
@@ -69,26 +113,7 @@ test('a balance off by a cent is a gap, named by its account alone', () => {
   assert.doesNotMatch(report(checks), /90/)
 })
 
-test('an opening dated ahead no longer counts: expected when it explains the whole difference', () => {
-  const old = before()
-  old.people[0].accounts[0].openedOn = '2026-04-01'
-  const changed = after()
-  changed.people[0].accounts[0].balance = '-10.00'
-  const checks = compare(old, changed)
-  assert.deepEqual(gapsOf(checks), {})
-  assert.equal(checkOf(checks, 'Soldes du jour').expected.V6, 1)
-
-  changed.people[0].accounts[0].balance = '-10.01'
-  assert.deepEqual(Object.keys(gapsOf(compare(old, changed))), ['Soldes du jour'])
-})
-
-test('an opening that has started counting excuses no difference', () => {
-  const changed = after()
-  changed.people[0].accounts[0].balance = '-10.00'
-  assert.deepEqual(Object.keys(gapsOf(compare(before(), changed))), ['Soldes du jour'])
-})
-
-test('a curve that is neither the old one nor what the old code gives to a check is a gap, from its first day', () => {
+test('a curve that moves is a gap, from its first day', () => {
   const changed = after()
   changed.people[0].curve[SHARES] = ['0.00', '-29.99']
   assert.deepEqual(gapsOf(compare(before(), changed)), {
@@ -99,6 +124,88 @@ test('a curve that is neither the old one nor what the old code gives to a check
   assert.deepEqual(gapsOf(compare(before(), changed)), {
     'Courbe des soldes': [`compte ${CURRENT} à partir du 2026-03-01, utilisateur user-1`],
   })
+})
+
+test('a monthly figure a cent off is counted apart, two cents off is a gap', () => {
+  const figures = [
+    ['Coût mensuel', 'monthly', ['849.99', '850.01'], ['849.98', '850.02']],
+    ['Attendu en retour', 'expectedBack', ['39.99', '40.01'], ['39.98', '40.02']],
+  ]
+  for (const [title, figure, oneOff, twoOff] of figures) {
+    for (const value of oneOff) {
+      const changed = after()
+      changed.people[0].commitments[0][figure] = value
+      const checks = compare(before(), changed)
+      assert.deepEqual(gapsOf(checks), {})
+      assert.equal(isClean(checks), true)
+      assert.match(
+        report(checks),
+        new RegExp(`^${title} : identique\\n {2}à part, écart d'un centime : 1 engagement$`, 'm'),
+      )
+    }
+    for (const value of twoOff) {
+      const changed = after()
+      changed.people[0].commitments[0][figure] = value
+      const checks = compare(before(), changed)
+      assert.deepEqual(gapsOf(checks), { [title]: [`engagement ${RENT}, utilisateur user-1`] })
+      assert.equal(isClean(checks), false)
+      assert.ok(!report(checks).includes(value))
+    }
+  }
+})
+
+test('anything else that moves on a commitment is a gap, named by the commitment alone', () => {
+  const changes = [
+    ['Échéances en attente', 0, (c) => c.pending.pop()],
+    ['Échéances en attente', 0, (c) => (c.pending[0] = `2026-03-02 850.00 ${CURRENT} false`)],
+    ['Échéances en attente', 0, (c) => (c.pending[0] = `2026-03-01 850.01 ${CURRENT} false`)],
+    ['Échéances en attente', 0, (c) => (c.pending[0] = `2026-03-01 850.00 ${SHARES} false`)],
+    ['Échéances en attente', 0, (c) => (c.pending[0] = `2026-03-01 850.00 ${CURRENT} true`)],
+    ['Avancement des financements', 1, (c) => (c.progress.paid = 2)],
+    ['Avancement des financements', 1, (c) => (c.progress.paidTotal = '33.34')],
+    ['Avancement des financements', 1, (c) => (c.progress.remainingDue = '66.66')],
+    ['Avancement des financements', 1, (c) => (c.progress.nextDueOn = '2026-03-06')],
+    ['Avancement des financements', 1, (c) => (c.progress.nextAmount = '33.34')],
+    ['Avancement des financements', 1, (c) => (c.progress = null)],
+    ['Réserves et couvertures', 1, (c) => (c.reserve.remaining = '16.68')],
+    ['Réserves et couvertures', 1, (c) => (c.reserve = null)],
+    ['Réserves et couvertures', 1, (c) => (c.coverage.covered = '33.34')],
+    ['Réserves et couvertures', 1, (c) => (c.coverage.refunds = { covered: '1.00', ahead: '0.00' })],
+    ['Ce que disent les listes', 0, (c) => (c.listed.nextDueOn = '2026-03-02')],
+    ['Ce que disent les listes', 0, (c) => (c.listed.accountId = SHARES)],
+    ['Ce que disent les listes', 0, (c) => (c.listed.nextAccountMove = null)],
+    ['Ce que disent les listes', 0, (c) => (c.listed.nextAccountMove.accountId = CURRENT)],
+    ['Ce que disent les listes', 0, (c) => (c.listed.nextAccountMove.effectiveOn = '2026-05-02')],
+    ['Ce que disent les listes', 0, (c) => (c.listed.cancelledOn = '2026-02-01')],
+    ['Ce que disent les listes', 0, (c) => (c.listed.cardId = null)],
+    ['Ce que disent les listes', 1, (c) => (c.listed.settledOn = '2026-02-01')],
+    ['Ce que disent les listes', 1, (c) => (c.listed.assetId = null)],
+    ['Ce que disent les listes', 1, (c) => (c.listed.targetAccountId = CURRENT)],
+    ['Ce que disent les listes', 1, (c) => (c.listed.remainingDueEur = 66.66)],
+  ]
+  for (const [title, at, change] of changes) {
+    const changed = after()
+    change(changed.people[0].commitments[at])
+    const id = changed.people[0].commitments[at].id
+    assert.deepEqual(gapsOf(compare(before(), changed)), {
+      [title]: [`engagement ${id}, utilisateur user-1`],
+    })
+  }
+})
+
+test('a commitment that is gone, or that appears, is a gap in every check of commitments', () => {
+  const without = after()
+  without.people[0].commitments.pop()
+  const titles = [
+    'Échéances en attente',
+    'Coût mensuel',
+    'Attendu en retour',
+    'Avancement des financements',
+    'Réserves et couvertures',
+    'Ce que disent les listes',
+  ]
+  assert.deepEqual(Object.keys(gapsOf(compare(before(), without))), titles)
+  assert.deepEqual(Object.keys(gapsOf(compare(without, after()))), titles)
 })
 
 test('an account, a curve or a person that is gone, or that appears, is a gap', () => {
@@ -114,6 +221,12 @@ test('an account, a curve or a person that is gone, or that appears, is a gap', 
     'Soldes du jour',
     'Courbe des soldes',
     'Totaux mensuels',
+    'Échéances en attente',
+    'Coût mensuel',
+    'Attendu en retour',
+    'Avancement des financements',
+    'Réserves et couvertures',
+    'Ce que disent les listes',
   ])
 })
 
@@ -157,7 +270,7 @@ test('a value that changes, a row or a table that is gone, and a row that appear
 
 test('a long list of gaps is cut, and says how many are left', () => {
   const gaps = Array.from({ length: 23 }, (_, i) => `movement ${i}`)
-  const text = report([{ title: 'Liens', gaps, expected: {} }])
+  const text = report([{ title: 'Liens', gaps }])
   assert.match(text, /^Liens : 23 écarts$/m)
   assert.match(text, /^ {2}et 3 autres$/m)
   assert.equal(text.split('\n').length, 22)

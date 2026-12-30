@@ -4,17 +4,13 @@
 // A gap names rows by their identifiers, a month or a day, never by what they
 // hold: the result is pasted in a public pull request.
 //
-// Two differences are expected, and each has to be explained to the cent to
-// count as such. Everything else is a gap.
-// - V1: the curve of an investment account counts the money of its operations.
-//   The new curve is then what the old code gave to a balance check that day.
-// - V6: an opening counts from its day. An account opened ahead of today is
-//   then worth its opening less in the list of accounts.
+// One difference is let through, counted apart: a monthly figure one cent off,
+// cost or expected back, which is a rounding and not a loss. Everything else is
+// a gap.
 
-const EXPECTED = {
-  V1: "la courbe d'un compte de placement compte l'argent de ses opérations",
-  V6: "une ouverture datée dans le futur ne compte qu'à partir de son jour",
-}
+import { isDeepStrictEqual } from 'node:util'
+
+const APART = { cent: { label: "écart d'un centime", one: 'engagement' } }
 
 /** An amount as Postgres writes it with two decimals, in cents. */
 const cents = (amount) => BigInt(amount.replace('.', ''))
@@ -24,13 +20,8 @@ const union = (...lists) => [...new Set(lists.flat())]
 
 function compareBalances(old, now, on) {
   const [olds, news] = [byId(old.accounts), byId(now.accounts)]
-  for (const id of union([...olds.keys()], [...news.keys()])) {
-    const [was, is] = [olds.get(id), news.get(id)]
-    if (was && is && was.balance === is.balance) continue
-    const ahead = was?.openedOn > old.today
-    if (is && ahead && cents(was.balance) - cents(is.balance) === cents(was.opening)) on.expected('V6')
-    else on.gap(`compte ${id}`)
-  }
+  for (const id of union([...olds.keys()], [...news.keys()]))
+    if (olds.get(id)?.balance !== news.get(id)?.balance) on.gap(`compte ${id}`)
 }
 
 function compareCurves(old, now, on) {
@@ -40,10 +31,8 @@ function compareCurves(old, now, on) {
       on.gap(`compte ${id}`)
       continue
     }
-    const changed = was.flatMap((balance, i) => (balance === is[i] ? [] : [i]))
-    const unexplained = changed.find((i) => old.checked[id]?.[i] !== is[i])
-    if (unexplained !== undefined) on.gap(`compte ${id} à partir du ${old.days[unexplained]}`)
-    else if (changed.length) on.expected('V1')
+    const changed = was.findIndex((balance, i) => balance !== is[i])
+    if (changed >= 0) on.gap(`compte ${id} à partir du ${old.days[changed]}`)
   }
 }
 
@@ -55,17 +44,45 @@ function compareMonths(old, now, on) {
     if (was.get(month) !== is.get(month)) on.gap(month)
 }
 
-const NOBODY = { accounts: [], curve: {}, checked: {}, months: [] }
+/** One figure of each commitment, picked by `pick`. `apart` names the rule that lets a difference through. */
+const perCommitment =
+  (pick, apart = () => undefined) =>
+  (old, now, on) => {
+    const [olds, news] = [byId(old.commitments), byId(now.commitments)]
+    for (const id of union([...olds.keys()], [...news.keys()])) {
+      const [was, is] = [olds.get(id), news.get(id)]
+      if (was && is && isDeepStrictEqual(pick(was), pick(is))) continue
+      const rule = was && is && apart(pick(was), pick(is))
+      if (rule) on.apart(rule)
+      else on.gap(`engagement ${id}`)
+    }
+  }
+
+const aCentOff = (was, is) => {
+  const difference = cents(is) - cents(was)
+  return difference === 1n || difference === -1n ? 'cent' : undefined
+}
+
+const COMMITMENT_CHECKS = [
+  ['Échéances en attente', perCommitment(({ pending }) => pending)],
+  ['Coût mensuel', perCommitment(({ monthly }) => monthly, aCentOff)],
+  ['Attendu en retour', perCommitment(({ expectedBack }) => expectedBack, aCentOff)],
+  ['Avancement des financements', perCommitment(({ progress }) => progress)],
+  ['Réserves et couvertures', perCommitment(({ reserve, coverage }) => ({ reserve, coverage }))],
+  ['Ce que disent les listes', perCommitment(({ listed }) => listed)],
+]
+
+const NOBODY = { accounts: [], curve: {}, months: [], commitments: [] }
 
 /** One check on the figures of every person. */
 function perPerson(title, before, after, comparePerson) {
-  const check = { title, gaps: [], expected: {} }
+  const check = { title, gaps: [], apart: {} }
   const now = new Map(after.people.map((person) => [person.userId, person]))
   for (const person of before.people)
     comparePerson(person, now.get(person.userId) ?? NOBODY, {
       gap: (what) => check.gaps.push(`${what}, utilisateur ${person.userId}`),
-      expected: (rule) => {
-        check.expected[rule] = (check.expected[rule] ?? 0) + 1
+      apart: (rule) => {
+        check.apart[rule] = (check.apart[rule] ?? 0) + 1
       },
     })
   return check
@@ -91,8 +108,8 @@ function compareRows(before, after) {
     }
   }
   return [
-    { title: 'Liens', gaps: links, expected: {} },
-    { title: 'Autres valeurs enregistrées', gaps: values, expected: {} },
+    { title: 'Liens', gaps: links },
+    { title: 'Autres valeurs enregistrées', gaps: values },
   ]
 }
 
@@ -101,6 +118,7 @@ export function compare(before, after) {
     perPerson('Soldes du jour', before, after, compareBalances),
     perPerson('Courbe des soldes', before, after, compareCurves),
     perPerson('Totaux mensuels', before, after, compareMonths),
+    ...COMMITMENT_CHECKS.map(([title, check]) => perPerson(title, before, after, check)),
     ...compareRows(before, after),
   ]
 }
@@ -113,12 +131,12 @@ const count = (n, one) => `${n} ${one}${n > 1 ? 's' : ''}`
 /** Each check in a line, then its gaps. `none` and `some` are how a check that compares nothing says it. */
 export function report(checks) {
   return checks
-    .flatMap(({ title, gaps, expected = {}, none = 'identique', some = 'écart' }) => [
+    .flatMap(({ title, gaps, apart = {}, none = 'identique', some = 'écart' }) => [
       `${title} : ${gaps.length ? count(gaps.length, some) : none}`,
       ...gaps.slice(0, SHOWN).map((gap) => `  ${gap}`),
       ...(gaps.length > SHOWN ? [`  et ${count(gaps.length - SHOWN, 'autre')}`] : []),
-      ...Object.entries(expected).map(
-        ([rule, accounts]) => `  attendu, ${rule} (${EXPECTED[rule]}) : ${count(accounts, 'compte')}`,
+      ...Object.entries(apart).map(
+        ([rule, n]) => `  à part, ${APART[rule].label} : ${count(n, APART[rule].one)}`,
       ),
     ])
     .join('\n')
