@@ -24,6 +24,7 @@ import { AccountExpenses, BAND, ExpenseKind, ExpenseRow } from '@/components/exp
 import { FoldSection } from '@/components/fold-section'
 import { EmptyLine, PageBody, PageHeader, Rows } from '@/components/page-shell'
 import { PendingOccurrences } from '@/components/pending-occurrences'
+import { RefusedGesture } from '@/components/refused-gesture'
 import { SortMenu } from '@/components/sort'
 import { getFormat } from '@/lib/format-server'
 import { cardChoices } from '@/lib/movement-form-data'
@@ -212,11 +213,7 @@ export default async function RecurringExpensesPage({
       <PageBody className="@container">
         {/* A movement tied to a commitment lands on its row. */}
         <CommitmentFocus />
-        {error && (
-          <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive">
-            {error}
-          </p>
-        )}
+        <RefusedGesture message={error} />
 
         {/* The figure that dominates with its two parts under it, beside what
             waits on the user: the occurrences that fell. */}

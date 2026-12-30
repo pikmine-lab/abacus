@@ -289,14 +289,44 @@ as(
   },
 )
 
-as('a gesture refused comes back to its list with its reason', busy, async (read, page) => {
-  for (const path of ['/recurring-expenses', '/recurring-income']) {
-    await read(`${path}?error=${encodeURIComponent('Le montant est refusé')}`)
-    assert.equal(await page.getByText('Le montant est refusé', { exact: true }).count(), 1, path)
-    await read(path)
-    assert.equal(await page.getByText('Le montant est refusé', { exact: true }).count(), 0, path)
-  }
-})
+as(
+  'a gesture refused comes back to its page with its reason, which its address then forgets',
+  async (steps) => {
+    await busy(steps)
+    await steps.createActivity({ name: 'Conseil', startedOn: '2026-01-01', accounts: ['Compte courant'] })
+    await steps.createCategory({ name: 'Cotisations' })
+    // Without a rule, the screen of an activity has no gesture to refuse.
+    await steps.createLevy({
+      activity: 'Conseil',
+      name: 'Cotisations sociales',
+      kind: 'social',
+      validFrom: '2026-01-01',
+      rate: '20',
+      period: 'month',
+      source: { url: 'https://example.test/rule', readOn: '2026-06-01' },
+      settledIn: 'Cotisations',
+    })
+  },
+  async (read, page) => {
+    const reason = page.getByText('Le montant est refusé', { exact: true })
+    for (const path of [
+      '/recurring-expenses',
+      '/recurring-income',
+      '/investments',
+      '/movements?sort=amount',
+      '/activity',
+    ]) {
+      await read(
+        `${path}${path.includes('?') ? '&' : '?'}error=${encodeURIComponent('Le montant est refusé')}`,
+      )
+      assert.equal(await reason.count(), 1, path)
+      await page.waitForURL(`${environment().webUrl}${path}`)
+      assert.equal(await reason.count(), 1, path)
+      await page.reload()
+      assert.equal(await reason.count(), 0, path)
+    }
+  },
+)
 
 as(
   'a plan written out of order is read from its oldest line',

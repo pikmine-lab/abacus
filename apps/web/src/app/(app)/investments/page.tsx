@@ -37,6 +37,7 @@ import { MassFocus } from '@/components/mass-strip'
 import { EmptyLine, PageBody, PageHeader, Rows } from '@/components/page-shell'
 import { PendingOccurrences } from '@/components/pending-occurrences'
 import { PositionList } from '@/components/position-list'
+import { RefusedGesture } from '@/components/refused-gesture'
 import { SortMenu } from '@/components/sort'
 import { UrlTabs } from '@/components/url-tabs'
 import { WindowTabs } from '@/components/window-tabs'
@@ -215,6 +216,7 @@ export default async function InvestmentsPage({
       <PageBody className="@container gap-10">
         {/* A movement tied to a commitment lands on its row. */}
         <CommitmentFocus />
+        <RefusedGesture message={params.error} />
         {investmentAccounts.length === 0 ? (
           <EmptyLine>
             {t.rich('page.noAccount', {

@@ -1,7 +1,7 @@
 import type { Installment, Money, Rhythm, Steps } from '@abacus/use-case-language'
 import type { Locator } from 'playwright'
 import { amountsIn, dayShown } from './accounts.ts'
-import { moneyOf, typed, type WebContext } from './context.ts'
+import { gestureRefusal, moneyOf, typed, type WebContext } from './context.ts'
 
 type View = Awaited<ReturnType<Steps['readCommitment']>>
 
@@ -210,9 +210,9 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
 
   /** A confirmation is a plain form: done once its occurrence left the card, refused when the page says why. */
   async function confirmed(occurrence: Locator) {
-    await Promise.race([occurrence.waitFor({ state: 'detached' }), page.waitForURL(/[?&]error=/)])
-    const error = new URL(page.url()).searchParams.get('error')
-    if (error) throw new Error(error)
+    const refusal = gestureRefusal(page)
+    await Promise.race([occurrence.waitFor({ state: 'detached' }), refusal.waitFor()])
+    if (await refusal.count()) throw new Error(await refusal.innerText())
   }
 
   async function readRows(path: string): Promise<string[]> {

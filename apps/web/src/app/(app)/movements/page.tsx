@@ -21,6 +21,7 @@ import { MovementList } from '@/components/movement-rows'
 import { OutstandingAdvances } from '@/components/outstanding-advances'
 import { PageBody } from '@/components/page-shell'
 import { PeriodHeader } from '@/components/period-header'
+import { RefusedGesture } from '@/components/refused-gesture'
 import { linkChoices, openClaims } from '@/lib/advance-data'
 import { getFormat } from '@/lib/format-server'
 import { movementFormOptions } from '@/lib/movement-form-data'
@@ -172,6 +173,7 @@ export default async function MovementsPage({
         </PeriodHeader>
 
         <PageBody className="gap-6">
+          <RefusedGesture message={params.error} />
           {openClaimRows.length > 0 && (
             <ActionCard label={t('list.toRecover')}>
               <OutstandingAdvances claims={openClaimRows} today={today} back={PATH} />

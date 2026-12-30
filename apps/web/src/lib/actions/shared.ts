@@ -238,7 +238,8 @@ export function refreshAll() {
 /**
  * Where to send an error that cannot be shown in place (actions returning
  * void, submitted from a plain form). The caller passes its own pathname, so
- * the same action serves the pages that share these forms.
+ * the same action serves the pages that share these forms, each showing the
+ * error with `RefusedGesture`.
  */
 export function errorRedirect(formData: FormData, message: string): never {
   const back = returnPath(str(formData, 'back'), '/recurring-expenses')

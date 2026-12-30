@@ -16,6 +16,7 @@ import { FoldSection } from '@/components/fold-section'
 import { AccountIncome, IncomeRow } from '@/components/income-list'
 import { EmptyLine, PageBody, PageHeader, Rows } from '@/components/page-shell'
 import { PendingOccurrences } from '@/components/pending-occurrences'
+import { RefusedGesture } from '@/components/refused-gesture'
 import { SortMenu } from '@/components/sort'
 import { getFormat } from '@/lib/format-server'
 import { railMarks } from '@/lib/rail-marks'
@@ -97,11 +98,7 @@ export default async function RecurringIncomePage({
       <PageBody className="@container">
         {/* A movement tied to a commitment lands on its row. */}
         <CommitmentFocus />
-        {error && (
-          <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive">
-            {error}
-          </p>
-        )}
+        <RefusedGesture message={error} />
 
         {/* The figure that dominates, beside what waits on the user: the
             payments that landed and are not confirmed yet. */}

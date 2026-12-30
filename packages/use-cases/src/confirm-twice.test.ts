@@ -129,15 +129,17 @@ async function skip(page: Page, commitmentId: string, label: string): Promise<Se
   return { page, line }
 }
 
+/** Why the last gesture was refused, as the page says it. Told by its markup: an open menu hides it from roles. */
+const refusal = (page: Page) => page.locator('main [role="alert"]')
+
 /**
  * What the page says once its gesture is over; nothing when it went through.
  * The occurrence is settled either way, by this page or by the other one, so
- * the answer always takes its line away, in the render that changes the
- * address. The address is read in the page, which Playwright hears of later.
+ * the answer always takes its line away, in the render that says why.
  */
 async function answer({ page, line }: Sent): Promise<string | null> {
   await line.waitFor({ state: 'detached' })
-  return new URL(await page.evaluate<string>('location.href')).searchParams.get('error')
+  return (await refusal(page).count()) ? refusal(page).innerText() : null
 }
 
 /** Holds what each page posts until all of them have, then lets every post through at once. */
@@ -166,9 +168,12 @@ test('a page left open settles no other occurrence than the one it shows', async
   assert.deepEqual(await paid(id), ['2026-04-05 30.00'])
   assert.equal(await nextDueOn(id), '2026-05-05')
 
-  // Refreshed by its own refusal, the page shows the one that follows.
-  await confirm(leftOpen, id)
-  await toConfirm(leftOpen).getByText('attendu le 05/05/26').waitFor({ state: 'detached' })
+  // Refreshed by its own refusal, the page shows the one that follows. Once that
+  // one went through, nothing of the refusal is left, for a reload to say again.
+  assert.equal(await answer(await confirm(leftOpen, id)), null)
+  await leftOpen.reload()
+  await toConfirm(leftOpen).getByText('attendu le 05/06/26').waitFor()
+  assert.equal(await refusal(leftOpen).count(), 0)
   assert.deepEqual(await paid(id), ['2026-04-05 30.00', '2026-05-05 30.00'])
 })
 
