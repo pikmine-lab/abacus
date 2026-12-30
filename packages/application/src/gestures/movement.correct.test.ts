@@ -176,11 +176,15 @@ test('correcting a movement re-derives its kind and keeps its origin links', asy
   assert.equal(moved.kind, 'expense')
 
   // Turning it into an internal transfer is refused: the advance link on it
-  // only makes sense for an expense.
+  // only makes sense for an expense. Its category goes, or it would be refused first.
   await assert.rejects(
-    correctMovement(person, { id: advance.id, targetActor: null, targetAccountId: savings.id }),
-    (e: Error) =>
-      /movement_advance_is_expense|transfer_has_no_category/.test(e.message + (e as Refusal).code),
+    correctMovement(person, {
+      id: advance.id,
+      targetActor: null,
+      targetAccountId: savings.id,
+      categoryId: null,
+    }),
+    refusal('advance_is_expense'),
   )
 })
 
