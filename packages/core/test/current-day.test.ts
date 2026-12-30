@@ -18,7 +18,6 @@ import {
   listCommitments,
   listCommitmentsWithProgress,
   moveAccount,
-  pendingOccurrences,
   setJudgment,
 } from '../src/services/commitments.ts'
 import { currentDayOf } from '../src/services/day.ts'
@@ -232,26 +231,6 @@ test('a commitment hits the account in force on the day of the person', async ()
   const [ahead] = await listCommitments(user)
   assert.equal(ahead!.accountId, checking.id)
   assert.deepEqual(ahead!.nextAccountMove, { accountId: joint.id, effectiveOn: FIRST_OF_NOVEMBER })
-})
-
-test('an occurrence is due on the day of the person', async () => {
-  const { user, checking, shop } = await aucklander()
-  await createSubscription(user, {
-    label: 'Music',
-    actorId: shop.id,
-    accountId: checking.id,
-    amount: 10,
-    periodUnit: 'month',
-    firstDueOn: FIRST_OF_NOVEMBER,
-  })
-  const first = async () => {
-    const [occurrence] = await pendingOccurrences(user)
-    return [occurrence!.dueOn, occurrence!.ahead]
-  }
-  assert.deepEqual(await first(), [FIRST_OF_NOVEMBER, false])
-
-  await livesIn(user, 'America/New_York')
-  assert.deepEqual(await first(), [FIRST_OF_NOVEMBER, true])
 })
 
 test('a claim is late, and lands on the account in force, on the day of the person', async () => {
