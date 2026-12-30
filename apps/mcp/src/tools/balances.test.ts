@@ -196,5 +196,5 @@ test('a day that does not exist is refused with a text', async () => {
   const userId = await seedUser()
   await accountWithOneExpense(userId)
   const reply = await call(userId, { account: 'Courant', from: '2026-02-01', to: '2026-02-31' })
-  assert.deepEqual([reply.isError, reply.text], [true, REFUSALS.invalid_input])
+  assert.deepEqual([reply.isError, reply.text], [true, REFUSALS.bad_day])
 })

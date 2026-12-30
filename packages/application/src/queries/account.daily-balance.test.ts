@@ -117,7 +117,7 @@ test('half a window, a day that does not exist and an unknown account are refuse
   const me = await on('2026-02-15')
   await assert.rejects(dailyBalance(me, { from: '2026-02-01' }), refusal('invalid_input'))
   await assert.rejects(dailyBalance(me, { to: '2026-02-01' }), refusal('invalid_input'))
-  await assert.rejects(dailyBalance(me, { from: '2026-02-01', to: '2026-02-30' }), refusal('invalid_input'))
+  await assert.rejects(dailyBalance(me, { from: '2026-02-01', to: '2026-02-30' }), refusal('bad_day'))
   await assert.rejects(
     dailyBalance(me, { accountId: '00000000-0000-4000-8000-000000000000' }),
     refusal('account_not_found'),

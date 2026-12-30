@@ -11,6 +11,7 @@ export const REFUSAL_CODES = [
   'no_exchange_rate',
   'rate_not_read',
   'bad_amount',
+  'bad_day',
   'bad_month',
   'note_too_long',
   'advance_needs_amount',

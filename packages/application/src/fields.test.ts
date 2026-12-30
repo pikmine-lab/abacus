@@ -50,9 +50,10 @@ test('an identifier is a uuid', () => {
 
 test('a day exists in the calendar', () => {
   accepts(day, ['2026-12-29', '2024-02-29', '0001-01-01', '9999-12-31'])
-  refuses(day, ['2026-02-31', '2025-02-29', '2026-13-01', '2026-1-1', '29/12/2026', '2026-12-29T10:00', ''])
+  refusesWith('bad_day', day, ['2026-02-31', '2025-02-29', '2026-13-01', '2026-1-1', '29/12/2026', ''])
+  refusesWith('bad_day', day, ['2026-12-29T10:00', 'the day of the holidays'])
   // Postgres has no year 0: it would refuse the day itself, with an error no one can act on.
-  refuses(day, ['0000-01-01'])
+  refusesWith('bad_day', day, ['0000-01-01'])
 })
 
 test('a month is kept, from itself or from one of its days', () => {
@@ -70,7 +71,7 @@ const TOO_LARGE = ['10000000000', '-10000000000']
 test('an amount is a plain decimal above zero', () => {
   accepts(amount, ['12.34', '12', '0.01', '9999999999.99'])
   refusesWith('bad_amount', amount, ['0', '0.00', '-1', '-0.01', '-0'])
-  refusesWith('invalid_input', amount, [...NOT_A_NUMBER, ...TOO_LARGE])
+  refusesWith('bad_amount', amount, [...NOT_A_NUMBER, ...TOO_LARGE])
   refuses(amount, [12.34])
 })
 
@@ -93,7 +94,7 @@ test('an amount takes every number a computation leaves, and does not round it',
     accepts(signedAmount, [decimalText(value), decimalText(-value)])
   }
   accepts(signedAmount, [`-9999999999.${'9'.repeat(324)}`])
-  refusesWith('invalid_input', amount, [`0.${'0'.repeat(324)}1`])
+  refusesWith('bad_amount', amount, [`0.${'0'.repeat(324)}1`])
 })
 
 test('a name loses the spaces around it, and holds 1 to 200 characters', () => {

@@ -75,6 +75,7 @@
   "transfer_has_no_vat": "Un virement interne ne porte pas de TVA.",
   "vat_outside_amount": "La TVA est comprise dans le montant : elle ne peut pas le dépasser.",
   "vat_needs_registered_activity": "Seule une dépense d’une activité indépendante assujettie porte une TVA déductible.",
+  "bad_day": "Ce jour n’existe pas au calendrier.",
   "bad_month": "Ce mois est invalide.",
   "needless_eur_amount": "Le montant est déjà en euros : la contre-valeur ne s’applique pas.",
   "no_exchange_rate": "Aucun cours connu pour cette devise à cette date. Vérifie le code, ou saisis les euros débités.",

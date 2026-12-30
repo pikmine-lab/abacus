@@ -119,12 +119,12 @@ test('an account closed without a day closes on the day of the person', async ()
 test('a day that does not exist is refused, and nothing is recorded', async () => {
   const me = await contextFor('first')
   const input = { name: 'Checking', behavior: 'payment' } as const
-  await assert.rejects(createAccount(me, { ...input, openedOn: '2026-02-31' }), refusal('invalid_input'))
+  await assert.rejects(createAccount(me, { ...input, openedOn: '2026-02-31' }), refusal('bad_day'))
   assert.equal(await accountsKept(), 0)
 
   const { id } = await createAccount(me, input)
-  await assert.rejects(closeAccount(me, { id, closedOn: '2026-02-31' }), refusal('invalid_input'))
-  await assert.rejects(editAccount(me, { id, openedOn: '2026-13-01' }), refusal('invalid_input'))
+  await assert.rejects(closeAccount(me, { id, closedOn: '2026-02-31' }), refusal('bad_day'))
+  await assert.rejects(editAccount(me, { id, openedOn: '2026-13-01' }), refusal('bad_day'))
   const [kept] = await ledger.listAccounts(db(), 'first', me.today)
   assert.deepEqual([kept?.closedOn, kept?.openedOn], [null, null])
 })

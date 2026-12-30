@@ -88,10 +88,10 @@ test('a field that has a code of its own is refused with it, the first field at 
       [{ ...good, month: '2026-13' }, 'bad_month'],
       [{ ...good, amount: '0' }, 'bad_amount'],
       [{ ...good, lines: [{ amount: '1' }, { amount: '-1' }] }, 'bad_amount'],
-      [{ ...good, amount: 'abc' }, 'invalid_input'],
+      [{ ...good, amount: 'abc' }, 'bad_amount'],
       // Two at fault, given in the other order: the schema decides, not the caller.
       [{ lines: [], month: '2026-13', amount: '0', on: '2026-12-29' }, 'bad_amount'],
-      [{ ...good, on: '2026-02-31', amount: '0' }, 'invalid_input'],
+      [{ ...good, on: '2026-02-31', amount: '0' }, 'bad_day'],
       [{ ...good, amount: undefined as unknown as string, month: '2026-13' }, 'invalid_input'],
     ] as const)
       await assert.rejects(

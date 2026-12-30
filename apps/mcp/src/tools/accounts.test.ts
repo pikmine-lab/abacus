@@ -40,7 +40,7 @@ test('a day that does not exist is refused with a text, and the account stays as
     ...account,
     openedOn: '2026-02-31',
   })
-  assert.deepEqual([refused.isError, refused.text], [true, REFUSALS.invalid_input])
+  assert.deepEqual([refused.isError, refused.text], [true, REFUSALS.bad_day])
 
   await call(userId, 'manage_accounts', { action: 'create', ...account })
   const closed = await call(userId, 'manage_accounts', {
@@ -48,7 +48,7 @@ test('a day that does not exist is refused with a text, and the account stays as
     name: 'Courant',
     closedOn: '2026-02-31',
   })
-  assert.deepEqual([closed.isError, closed.text], [true, REFUSALS.invalid_input])
+  assert.deepEqual([closed.isError, closed.text], [true, REFUSALS.bad_day])
   const { accounts } = (await call(userId, 'manage_accounts', { action: 'list' })).json()
   assert.deepEqual(accounts, [
     { name: 'Courant', behavior: 'payment', balance: 0, lastCheckedOn: 'never checked' },
@@ -109,7 +109,7 @@ test('a statement debited on a wrong day is refused with the day that corrects i
     [ahead.isError, ahead.text],
     [true, '2099-01-01 has not come yet: a statement is validated once the bank has debited it'],
   )
-  assert.equal((await validate('2026-02-31')).text, REFUSALS.invalid_input)
+  assert.equal((await validate('2026-02-31')).text, REFUSALS.bad_day)
   assert.deepEqual((await validate('2026-03-31')).json(), {
     card: 'Gold',
     statement: {
