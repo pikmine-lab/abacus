@@ -1,17 +1,19 @@
 'use server'
 
-import type { Judgment } from '@abacus/core/domain'
 import {
   cancelCommitment,
+  changeCommitmentAccount,
+  judgeSubscription,
+  reviseSchedule,
+} from '@abacus/application'
+import type { Judgment } from '@abacus/application/vocabulary'
+import {
   changeAmount,
   confirmNextOccurrence,
   createFinancing,
   createInvestmentPlan,
   createSubscription,
   editCommitment,
-  moveAccount,
-  reviseSchedule,
-  setJudgment,
   skipNextOccurrence,
 } from '@abacus/core/services/commitments'
 import { getTranslations } from 'next-intl/server'
@@ -33,6 +35,7 @@ import {
   sharesOf,
   str,
 } from '@/lib/actions/shared'
+import { requestContext } from '@/lib/request-context'
 
 export async function createSubscriptionAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const userId = await requireUserId()
@@ -155,19 +158,18 @@ export async function createFinancingAction(_prev: FormState, formData: FormData
  * order is the contractual order, and an empty id marks a line being added.
  */
 export async function reviseScheduleAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const n = await numbersOf(formData)
   const ids = formData.getAll('installmentId').map(String)
-  const lines = scheduleFrom(formData, n)
+  const lines = scheduleFrom(formData, { parse: n.text })
   if (!lines) return { error: (await getTranslations('errors'))('schedule_empty') }
-  if (lines.some((line) => !/^\d{4}-\d{2}-\d{2}$/.test(line.dueOn) || !(line.amount > 0)))
+  if (lines.some((line) => !/^\d{4}-\d{2}-\d{2}$/.test(line.dueOn) || !(Number(line.amount) > 0)))
     return { error: (await getTranslations('actions.schedule'))('installmentIncomplete') }
   try {
-    await reviseSchedule(
-      userId,
-      str(formData, 'commitmentId'),
-      lines.map((line, index) => ({ id: ids[index] || undefined, ...line })),
-    )
+    await reviseSchedule(context, {
+      id: str(formData, 'commitmentId'),
+      installments: lines.map((line, index) => ({ id: ids[index] || undefined, ...line })),
+    })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -219,9 +221,9 @@ export async function setJudgmentAction(
   judgment: Judgment,
   note?: string,
 ): Promise<string | null> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   try {
-    await setJudgment(userId, commitmentId, judgment, note?.trim())
+    await judgeSubscription(context, { id: commitmentId, judgment, note: note?.trim() })
   } catch (e) {
     return refusal(e)
   }
@@ -286,16 +288,15 @@ export async function changeCommitmentAccountAction(
   _prev: FormState,
   formData: FormData,
 ): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const invalid = await checkFields(formData, [{ name: 'accountId' }, { name: 'effectiveOn', kind: 'date' }])
   if (invalid) return { fields: invalid }
   try {
-    await moveAccount(
-      userId,
-      str(formData, 'commitmentId'),
-      str(formData, 'accountId'),
-      str(formData, 'effectiveOn'),
-    )
+    await changeCommitmentAccount(context, {
+      id: str(formData, 'commitmentId'),
+      accountId: str(formData, 'accountId'),
+      effectiveOn: str(formData, 'effectiveOn'),
+    })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -323,11 +324,14 @@ export async function changePriceAction(_prev: FormState, formData: FormData): P
 }
 
 export async function cancelCommitmentAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const invalid = await checkFields(formData, [{ name: 'effectiveOn', kind: 'date' }])
   if (invalid) return { fields: invalid }
   try {
-    await cancelCommitment(userId, str(formData, 'commitmentId'), str(formData, 'effectiveOn'))
+    await cancelCommitment(context, {
+      id: str(formData, 'commitmentId'),
+      effectiveOn: str(formData, 'effectiveOn'),
+    })
   } catch (e) {
     return { error: await refusal(e) }
   }

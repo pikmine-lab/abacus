@@ -1,6 +1,6 @@
 'use client'
 
-import type { Judgment } from '@abacus/core/domain'
+import { JUDGMENTS, type Judgment } from '@abacus/application/vocabulary'
 import { useTranslations } from 'next-intl'
 import { useOptimistic, useState, useTransition } from 'react'
 import { type ShareDraft, ShareLinks } from '@/components/advance-links'
@@ -20,9 +20,6 @@ import {
   setJudgmentAction,
 } from '@/lib/actions/commitments'
 import { cn } from '@/lib/utils'
-
-/** The judgments a subscription can carry, in the order they are offered. */
-export const JUDGMENTS: Judgment[] = ['essential', 'reducible', 'to_cancel']
 
 export interface Option {
   id: string

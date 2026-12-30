@@ -279,17 +279,15 @@ export function errorRedirect(formData: FormData, message: string): never {
 /**
  * The schedule as edited line by line, or undefined when the editor was left
  * closed. Dates and amounts arrive as parallel lists in contractual order,
- * which is the order the rows were rendered in.
+ * which is the order the rows were rendered in. `parse` decides what an amount
+ * is given as.
  */
-export function scheduleFrom(
+export function scheduleFrom<T>(
   formData: FormData,
-  n: Numbers,
-): { dueOn: string; amount: number }[] | undefined {
+  { parse }: { parse(raw: string): T },
+): { dueOn: string; amount: T }[] | undefined {
   const dates = formData.getAll('installmentDueOn').map(String)
   const amounts = formData.getAll('installmentAmount').map(String)
   if (dates.length === 0 || dates.length !== amounts.length) return undefined
-  return dates.map((dueOn, index) => ({
-    dueOn,
-    amount: n.parse(amounts[index]!),
-  }))
+  return dates.map((dueOn, index) => ({ dueOn, amount: parse(amounts[index]!) }))
 }

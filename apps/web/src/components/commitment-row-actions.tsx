@@ -1,6 +1,6 @@
 'use client'
 
-import type { CommitmentKind, Judgment } from '@abacus/core/domain'
+import type { CommitmentKind, Judgment } from '@abacus/application/vocabulary'
 import {
   ArrowRightLeftIcon,
   BanIcon,
