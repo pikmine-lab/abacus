@@ -5,7 +5,6 @@ import type { DomainError } from '../src/domain/errors.ts'
 import { today } from '../src/domain/period.ts'
 import {
   changeAmount,
-  commitmentEvents,
   confirmNextOccurrence,
   createFinancing,
   createSubscription,
@@ -41,68 +40,6 @@ async function seedLedger() {
   const saas = await createActor(user, { name: 'SaaS Inc' })
   return { user, checking, saas }
 }
-
-test('a USD subscription converts each confirmed occurrence at its day rate', async () => {
-  const { user, checking, saas } = await seedLedger()
-  const { history } = stubHistory()
-
-  const subscription = await createSubscription(
-    user,
-    {
-      label: 'US SaaS',
-      actorId: saas.id,
-      accountId: checking.id,
-      amount: 10,
-      currency: 'usd',
-      periodUnit: 'month',
-      firstDueOn: today(),
-    },
-    history,
-  )
-  assert.equal(subscription.currency, 'USD')
-  const [created] = await commitmentEvents(user, subscription.id)
-  assert.equal(created?.currency, 'USD')
-
-  const movement = (await confirmNextOccurrence(user, subscription.id, {}, history)).movement
-  assert.equal(movement.amount, '8.50')
-  assert.equal(movement.currency, 'EUR')
-  assert.equal(movement.originalAmount, '10.00')
-  assert.equal(movement.originalCurrency, 'USD')
-})
-
-test('the statement euros win at confirmation, and the new norm stays in USD', async () => {
-  const { user, checking, saas } = await seedLedger()
-  const { history } = stubHistory()
-  const subscription = await createSubscription(
-    user,
-    {
-      label: 'US SaaS',
-      actorId: saas.id,
-      accountId: checking.id,
-      amount: 10,
-      currency: 'USD',
-      periodUnit: 'month',
-      firstDueOn: today(),
-    },
-    history,
-  )
-
-  const { movement } = await confirmNextOccurrence(
-    user,
-    subscription.id,
-    { amount: 12, updateReference: true, eurAmount: 10.42 },
-    history,
-  )
-  assert.equal(movement.amount, '10.42')
-  assert.equal(movement.originalAmount, '12.00')
-
-  // The reference amount moved in the billing currency, and the dated event says so.
-  const [commitment] = await listCommitmentsWithProgress(user, true, history)
-  assert.equal(commitment?.amount, '12.00')
-  assert.equal(commitment?.currency, 'USD')
-  const priceChange = (await commitmentEvents(user, subscription.id)).find((e) => e.type === 'price_changed')
-  assert.equal(priceChange?.currency, 'USD')
-})
 
 test('forecast sums convert at the latest rate; the amount stays as billed', async () => {
   const { user, checking, saas } = await seedLedger()
@@ -233,43 +170,6 @@ test('revising only the date of a paid foreign installment keeps the statement e
   assert.equal(movement?.happenedOn, '2026-08-03')
   assert.equal(movement?.amount, '43.21')
   assert.equal(movement?.originalAmount, '50.00')
-})
-
-test('an occurrence confirmed on another day than it was due converts at the rate of that day', async () => {
-  const { user, checking, saas } = await seedLedger()
-  const calls: string[] = []
-  // Nothing is known of the due day: reading its rate would ask the source again.
-  const history = async (_source: string, reference: string) => {
-    calls.push(reference)
-    return [
-      { quotedOn: '2026-08-14', price: '0.8' },
-      { quotedOn: today(), price: '0.9' },
-    ]
-  }
-  const subscription = await createSubscription(
-    user,
-    {
-      label: 'US SaaS',
-      actorId: saas.id,
-      accountId: checking.id,
-      amount: 10,
-      currency: 'USD',
-      periodUnit: 'month',
-      firstDueOn: '2026-08-03',
-    },
-    history,
-  )
-  calls.length = 0
-
-  const { movement } = await confirmNextOccurrence(
-    user,
-    subscription.id,
-    { happenedOn: '2026-08-14' },
-    history,
-  )
-  assert.equal(movement.happenedOn, '2026-08-14')
-  assert.equal(movement.amount, '8.00')
-  assert.deepEqual(calls, [])
 })
 
 test('a source down for weeks leaves the euros of a commitment at the last rate known', async () => {

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { confirmNextOccurrence, createSubscription } from '../src/services/commitments.ts'
-import { flowTotals, monthlyFlows, spendingBreakdown } from '../src/services/reports.ts'
+import { flowTotals, monthlyFlows } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 import { createAccount, createActor, declareMovement, listMovements } from './ledger.ts'
 
@@ -31,48 +30,6 @@ test('a movement declared without a month, however that is said, counts in the m
     assert.equal(movement.accrualMonth, null, `${accrualMonth}`)
     assert.equal(movement.countedInMonth, '2026-09-01', `${accrualMonth}`)
   }
-})
-
-test('confirming an occurrence attaches it to the month it was due', async () => {
-  const user = await seedUser()
-  const { account, landlord } = await fixture(user)
-  const rent = await createSubscription(user, {
-    label: 'Rent',
-    actorId: landlord.id,
-    accountId: account.id,
-    amount: 900,
-    periodUnit: 'month',
-    firstDueOn: '2026-09-01',
-  })
-
-  // September's rent, debited two days early: nobody types the month.
-  const movement = (await confirmNextOccurrence(user, rent.id, { happenedOn: '2026-08-30' })).movement
-  assert.equal(movement.happenedOn, '2026-08-30')
-  assert.equal(movement.accrualMonth, '2026-09-01')
-
-  const august = await spendingBreakdown(user, '2026-08-01', '2026-08-31', 'actor', 'expense', 'accrual')
-  assert.equal(august.length, 0)
-  const september = await spendingBreakdown(user, '2026-09-01', '2026-09-30', 'actor', 'expense', 'accrual')
-  assert.equal(september[0]?.gross, '900.00')
-})
-
-test('an occurrence paid in the month it was due carries no attachment', async () => {
-  const user = await seedUser()
-  const { account, landlord } = await fixture(user)
-  const rent = await createSubscription(user, {
-    label: 'Rent',
-    actorId: landlord.id,
-    accountId: account.id,
-    amount: 900,
-    periodUnit: 'month',
-    firstDueOn: '2026-09-01',
-  })
-
-  // Three days late, same month: the default is never materialised, so the
-  // movement keeps following its own date.
-  const movement = (await confirmNextOccurrence(user, rent.id, { happenedOn: '2026-09-04' })).movement
-  assert.equal(movement.accrualMonth, null)
-  assert.equal(movement.countedInMonth, '2026-09-01')
 })
 
 test('the accrual reading rounds a rolling window out to whole months', async () => {

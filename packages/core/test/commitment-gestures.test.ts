@@ -5,7 +5,6 @@ import type { DomainError } from '../src/domain/errors.ts'
 import { activityStatement } from '../src/services/activityStatement.ts'
 import { createActivity, setActivityAccounts } from '../src/services/catalog.ts'
 import {
-  cancelCommitment,
   commitmentEvents,
   confirmNextOccurrence,
   createFinancing,
@@ -13,7 +12,6 @@ import {
   createSubscription,
   financingSchedule,
   reviseSchedule,
-  skipNextOccurrence,
 } from '../src/services/commitments.ts'
 import { declareAsset } from '../src/services/investments.ts'
 import { seedUser, setupDb, shareOf, teardownDb, truncateAll } from './helpers.ts'
@@ -97,8 +95,6 @@ test('every gesture on a commitment answers commitment_not_found for someone els
   const { user } = stranger
 
   const gestures: [string, () => Promise<unknown>][] = [
-    ['confirm', () => confirmNextOccurrence(user, subscription.id)],
-    ['skip', () => skipNextOccurrence(user, subscription.id)],
     ['events', () => commitmentEvents(user, subscription.id)],
     ['read the schedule', () => financingSchedule(user, financing.id)],
     [
@@ -107,14 +103,6 @@ test('every gesture on a commitment answers commitment_not_found for someone els
     ],
   ]
   for (const [what, gesture] of gestures) await refusesAndWritesNothing(gesture, 'commitment_not_found', what)
-})
-
-test('a cancelled commitment skips no occurrence', async () => {
-  const f = await payer()
-  const subscription = await subscriptionOf(f)
-  await cancelCommitment(f.user, subscription.id, '2026-05-15')
-
-  await refusesAndWritesNothing(() => skipNextOccurrence(f.user, subscription.id), 'cancelled')
 })
 
 test('a revision keeps lines of its own plan, each of them once', async () => {

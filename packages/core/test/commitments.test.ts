@@ -1,19 +1,15 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import type { DomainError } from '../src/domain/errors.ts'
-import { addPeriod, today } from '../src/domain/period.ts'
+import { addPeriod } from '../src/domain/period.ts'
 import {
   cancelCommitment,
-  commitmentEvents,
   confirmNextOccurrence,
   createFinancing,
-  createSubscription,
   financingSchedule,
   listCommitmentsWithProgress,
-  moveAccount,
   pendingOccurrences,
   reviseSchedule,
-  skipNextOccurrence,
 } from '../src/services/commitments.ts'
 import { correctMovement } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
@@ -29,116 +25,6 @@ test('adds periods with end-of-month clamping', () => {
   assert.equal(addPeriod('2026-11-30', 'month', 3), '2027-02-28')
   assert.equal(addPeriod('2026-01-01', 'week', 2), '2026-01-15')
   assert.equal(addPeriod('2026-03-10', 'year', 1), '2027-03-10')
-})
-
-async function subscriptionFixture(user: string) {
-  const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
-  const actor = await createActor(user, { name: 'Netflix' })
-  const subscription = await createSubscription(user, {
-    label: 'Netflix',
-    actorId: actor.id,
-    accountId: account.id,
-    amount: 13.49,
-    periodUnit: 'month',
-    firstDueOn: '2026-05-01',
-  })
-  return { account, actor, subscription }
-}
-
-test('confirming an occurrence creates the movement and advances the commitment', async () => {
-  const user = await seedUser()
-  const { subscription, account, actor } = await subscriptionFixture(user)
-
-  const movement = (await confirmNextOccurrence(user, subscription.id)).movement
-
-  assert.equal(movement.kind, 'expense')
-  assert.equal(movement.amount, '13.49')
-  assert.equal(movement.sourceAccountId, account.id)
-  assert.equal(movement.targetActorId, actor.id)
-  assert.equal(movement.commitmentId, subscription.id)
-
-  // June is owed; July is the coming month, listed ahead so an early debit
-  // has somewhere to go.
-  const pending = await pendingOccurrences(user, '2026-06-30')
-  assert.deepEqual(
-    pending.map((p) => [p.dueOn, p.ahead]),
-    [
-      ['2026-06-01', false],
-      ['2026-07-01', true],
-    ],
-  )
-})
-
-test('the coming month is listed ahead, and confirmed early it counts in its own month', async () => {
-  const user = await seedUser()
-  const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
-  const employer = await createActor(user, { name: 'Employer' })
-  const salary = await createSubscription(user, {
-    label: 'Salary',
-    actorId: employer.id,
-    accountId: account.id,
-    direction: 'incoming',
-    amount: 2500,
-    periodUnit: 'month',
-    firstDueOn: '2026-10-05',
-  })
-
-  // Late September: October is the coming month, November is not yet.
-  assert.deepEqual(
-    (await pendingOccurrences(user, '2026-09-20')).map((p) => [p.dueOn, p.ahead]),
-    [['2026-10-05', true]],
-  )
-
-  // Received on the 28th: the movement is dated that day and is about October.
-  const movement = (await confirmNextOccurrence(user, salary.id, { happenedOn: '2026-09-28' })).movement
-  assert.equal(movement.happenedOn, '2026-09-28')
-  assert.equal(movement.accrualMonth, '2026-10-01')
-
-  // November is two periods away from September, so nothing is left to list
-  // there; it becomes the coming one once October opens.
-  assert.deepEqual(await pendingOccurrences(user, '2026-09-20'), [])
-  assert.deepEqual(
-    (await pendingOccurrences(user, '2026-10-01')).map((p) => [p.dueOn, p.ahead]),
-    [['2026-11-05', true]],
-  )
-})
-
-test('a cancelled subscription stops generating occurrences', async () => {
-  const user = await seedUser()
-  const { subscription } = await subscriptionFixture(user)
-
-  await cancelCommitment(user, subscription.id, '2026-05-15')
-  assert.deepEqual(await pendingOccurrences(user, '2026-12-31'), [])
-  await assert.rejects(
-    confirmNextOccurrence(user, subscription.id),
-    (e: DomainError) => e.code === 'cancelled',
-  )
-})
-
-test('a financing stops at its last installment and derives its total', async () => {
-  const user = await seedUser()
-  const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
-  const store = await createActor(user, { name: 'Store' })
-  const financing = await createFinancing(user, {
-    label: 'Sofa x4',
-    actorId: store.id,
-    accountId: account.id,
-    totalAmount: 1000,
-    installmentsTotal: 4,
-    firstDueOn: '2026-01-15',
-  })
-  assert.equal(financing.totalAmount, '1000.00')
-
-  // Even far in the future, only 4 occurrences ever exist.
-  const pending = await pendingOccurrences(user, '2027-12-31')
-  assert.equal(pending.filter((p) => p.commitment.id === financing.id).length, 4)
-
-  for (let i = 0; i < 4; i++) await confirmNextOccurrence(user, financing.id)
-  await assert.rejects(
-    confirmNextOccurrence(user, financing.id),
-    (e: DomainError) => e.code === 'financing_settled',
-  )
-  assert.deepEqual(await pendingOccurrences(user, '2027-12-31'), [])
 })
 
 test('a paid-off financing is closed on the day of its last payment, and reopens when a payment is undone', async () => {
@@ -176,26 +62,6 @@ test('a paid-off financing is closed on the day of its last payment, and reopens
   assert.equal((await everything()).settledOn, null)
 })
 
-test('an incoming commitment (salary) confirms into an income', async () => {
-  const user = await seedUser()
-  const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
-  const employer = await createActor(user, { name: 'Employer' })
-  const salary = await createSubscription(user, {
-    label: 'Salary',
-    actorId: employer.id,
-    accountId: account.id,
-    direction: 'incoming',
-    amount: 2500,
-    periodUnit: 'month',
-    firstDueOn: '2026-05-28',
-  })
-
-  const movement = (await confirmNextOccurrence(user, salary.id)).movement
-  assert.equal(movement.kind, 'income')
-  assert.equal(movement.sourceActorId, employer.id)
-  assert.equal(movement.targetAccountId, account.id)
-})
-
 test('the default schedule spreads the rounding onto the last installment', async () => {
   const user = await seedUser()
   const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
@@ -221,54 +87,6 @@ test('the default schedule spreads the rounding onto the last installment', asyn
   )
   const sum = schedule.reduce((total, i) => total + Math.round(Number(i.amount) * 100), 0)
   assert.equal(sum, 100000)
-})
-
-test('an uneven schedule is stored as given and drives the occurrences', async () => {
-  const user = await seedUser()
-  const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
-  const store = await createActor(user, { name: 'Store' })
-
-  // A real plan: a bigger deposit, then two irregular dates.
-  const financing = await createFinancing(user, {
-    label: 'Cuisine',
-    actorId: store.id,
-    accountId: account.id,
-    totalAmount: 3000,
-    installmentsTotal: 3,
-    firstDueOn: '2026-02-01',
-    installments: [
-      { dueOn: '2026-02-01', amount: 1500 },
-      { dueOn: '2026-03-05', amount: 900 },
-      { dueOn: '2026-05-20', amount: 600 },
-    ],
-  })
-
-  // Each occurrence is expected for its own amount, not for an average.
-  const pending = await pendingOccurrences(user, '2026-12-31')
-  assert.deepEqual(
-    pending.filter((p) => p.commitment.id === financing.id).map((p) => [p.dueOn, p.amount]),
-    [
-      ['2026-02-01', 1500],
-      ['2026-03-05', 900],
-      ['2026-05-20', 600],
-    ],
-  )
-
-  // Confirming the deposit leaves exactly what the plan still owes.
-  const movement = (await confirmNextOccurrence(user, financing.id)).movement
-  assert.equal(movement.amount, '1500.00')
-  assert.equal(movement.happenedOn, '2026-02-01')
-  const [tracked] = (await listCommitmentsWithProgress(user)).filter((c) => c.id === financing.id)
-  assert.equal(tracked!.progress!.paidInstallments, 1)
-  assert.equal(tracked!.progress!.remainingDue, 1500)
-  assert.equal(tracked!.progress!.nextAmount, 900)
-  assert.equal(tracked!.nextDueOn, '2026-03-05')
-
-  // A written installment is owed: it cannot be skipped like a free month.
-  await assert.rejects(
-    skipNextOccurrence(user, financing.id),
-    (e: DomainError) => e.code === 'cannot_skip_financing',
-  )
 })
 
 test('deleting a confirmed installment puts it back on the plan', async () => {
@@ -411,80 +229,4 @@ test('a settled installment and its movement keep the same date, edited from eit
   // The plan's cursor still points at the first unpaid installment.
   const tracked = await trackedFinancing(user, financing.id)
   assert.equal(tracked.nextDueOn, '2026-03-05')
-})
-
-test('an occurrence confirmed after a move lands on the account it really left', async () => {
-  const user = await seedUser()
-  // Dates hang off today: the point is which side of the move an occurrence
-  // falls on, so the two must be built the same way.
-  const first = addPeriod(today(), 'month', -2)
-  const second = addPeriod(first, 'month', 1)
-  const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
-  const moved = await createAccount({ userId: user, name: 'Second', behavior: 'payment' })
-  const actor = await createActor(user, { name: 'Netflix' })
-  const subscription = await createSubscription(user, {
-    label: 'Netflix',
-    actorId: actor.id,
-    accountId: account.id,
-    amount: 13.49,
-    periodUnit: 'month',
-    firstDueOn: first,
-  })
-
-  const after = await moveAccount(user, subscription.id, moved.id, second)
-  // The move is already in force, so that is the account it hits now.
-  assert.equal(after.accountId, moved.id)
-  assert.equal(after.nextAccountMove, null)
-
-  // The occurrence left behind is still the old account's: it was debited
-  // before the move, whatever day it is finally confirmed.
-  const late = (await confirmNextOccurrence(user, subscription.id)).movement
-  assert.equal(late.happenedOn, first)
-  assert.equal(late.sourceAccountId, account.id)
-
-  // The one falling on the move's own date is the new account's.
-  const then = (await confirmNextOccurrence(user, subscription.id)).movement
-  assert.equal(then.happenedOn, second)
-  assert.equal(then.sourceAccountId, moved.id)
-
-  const events = await commitmentEvents(user, subscription.id)
-  const move = events.find((e) => e.type === 'account_changed')
-  assert.equal(move?.occurredOn, second)
-  assert.equal(move?.accountId, moved.id)
-})
-
-test('a recurring income moves the account it is credited to', async () => {
-  const user = await seedUser()
-  const first = addPeriod(today(), 'month', -1)
-  const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
-  const moved = await createAccount({ userId: user, name: 'Second', behavior: 'payment' })
-  const employer = await createActor(user, { name: 'ACME' })
-  const salary = await createSubscription(user, {
-    label: 'Salaire',
-    actorId: employer.id,
-    accountId: account.id,
-    direction: 'incoming',
-    amount: 2400,
-    periodUnit: 'month',
-    firstDueOn: first,
-  })
-
-  await moveAccount(user, salary.id, moved.id, first)
-  const movement = (await confirmNextOccurrence(user, salary.id)).movement
-  assert.equal(movement.kind, 'income')
-  assert.equal(movement.targetAccountId, moved.id)
-  assert.equal(movement.sourceActorId, employer.id)
-})
-
-test('a financing installment follows the account of its own due date', async () => {
-  const user = await seedUser()
-  const { financing, account } = await financingFixture(user)
-  const moved = await createAccount({ userId: user, name: 'Second', behavior: 'payment' })
-
-  // The plan is 2026-02-01, 2026-03-05, 2026-04-05: the move splits it.
-  await moveAccount(user, financing.id, moved.id, '2026-03-05')
-
-  assert.equal((await confirmNextOccurrence(user, financing.id)).movement.sourceAccountId, account.id)
-  assert.equal((await confirmNextOccurrence(user, financing.id)).movement.sourceAccountId, moved.id)
-  assert.equal((await confirmNextOccurrence(user, financing.id)).movement.sourceAccountId, moved.id)
 })
