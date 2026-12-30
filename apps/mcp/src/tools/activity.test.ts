@@ -229,17 +229,21 @@ test('a quarter with nothing in it is confirmed filed at zero, and one with rece
 test('confirm_nil_returns answers the lines around one the application layer refuses', async () => {
   const user = await seedUser()
   await activityWithOneRule(user)
-  // Building the server reads the day once, then each line reads it once: the second line is
-  // refused, the way a migrated gesture refuses.
+  // Each line reads the day once: the second one is refused, the way a migrated gesture refuses.
   let reads = 0
-  const client = await clientFor(user, (context) => ({
-    ...context,
-    get today() {
-      if (++reads === 3) throw new Refusal('bad_currency', 'for developers')
-      return context.today
-    },
-  }))
-  reads = 0
+  const client = await clientFor(user, (context) => {
+    // The server is built at once with this context: however often that reads the day, it does not count.
+    queueMicrotask(() => {
+      reads = 0
+    })
+    return {
+      ...context,
+      get today() {
+        if (++reads === 2) throw new Refusal('bad_currency', 'for developers')
+        return context.today
+      },
+    }
+  })
 
   const reply = await call(client, 'confirm_nil_returns', {
     activity: 'Freelance',
