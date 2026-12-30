@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
+import { DomainError } from '@abacus/core/domain/errors'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import * as z from 'zod'
@@ -20,6 +21,7 @@ import {
   movementEntries,
   type Preferences,
   preferences,
+  REFUSAL_CODES,
   Refusal,
   type RefusalCode,
   searchInstruments,
@@ -235,6 +237,64 @@ test('an entry that forgets whose data it is does not pass that test', async () 
   assert.deepEqual(await leaksOf(indiscreet, () => ({})), ['indiscreet.accounts shows what is not theirs'])
   assert.deepEqual(await leaksOf(deaf, ({ actor }) => ({ id: actor })), [
     'deaf.rename refuses its owner: actor_not_found',
+  ])
+})
+
+/** What a field may be handed by mistake; an id of something else is one too. */
+const MISTAKES: readonly unknown[] = [
+  ...[null, -1, 1e21, [], {}],
+  ...['', ' ', 'x', 'x'.repeat(5000), '\0', '-1', '0.001', '12345678901234'],
+  ...['0001-01-01', '2026-02-31', '9999-12-31', '00000000-0000-4000-8000-000000000000'],
+]
+
+/** What stops an entry with anything but a code of the register, whatever its owner puts in a field. */
+async function uncodedRefusals(entry: Entry, trial: Trials[string]): Promise<string[]> {
+  const uncoded: string[] = []
+  for (const field of Object.keys((entry.input as z.ZodObject).shape)) {
+    // Started again for each field: a mistake that is accepted changes what the next one meets.
+    await twoPeople()
+    const owned = await firstLedger()
+    const first = await contextFor('first')
+    const input = trial(owned) as Record<string, unknown>
+    const ids = Object.values(owned)
+    const mistakes = [...MISTAKES, ...(typeof input[field] === 'object' ? ids.map((id) => ({ id })) : ids)]
+    for (const mistake of mistakes)
+      try {
+        await entry(first, { ...input, [field]: mistake } as never)
+      } catch (error) {
+        if (!(error instanceof Refusal && REFUSAL_CODES.includes(error.code)))
+          uncoded.push(`${entry.entryName} ${field} ${JSON.stringify(mistake)}: ${(error as Error).name}`)
+      }
+  }
+  return uncoded
+}
+
+// Every code of the register has its text: refusals.test.ts says so for the AI
+// clients, errors.test.ts for the web, in French and in English.
+test('whatever a field holds, an entry of the ledger refuses with a code of the register', async () => {
+  const trials = { ...accountTrials, ...movementTrials, ...actorTrials }
+  for (const entry of ledgerEntries)
+    assert.deepEqual(
+      await uncodedRefusals(entry, trials[entry.entryName] ?? assert.fail(entry.entryName)),
+      [],
+    )
+})
+
+test('an entry that lets another error out does not pass that test', async () => {
+  const unchecked = defineEntry({
+    name: 'unchecked.rename',
+    kind: 'gesture',
+    access: 'owner',
+    input: z.object({ name: z.string().max(10) }),
+    output: z.unknown(),
+    run: async ({ sql }, { name }) => {
+      if (name === 'x') throw new DomainError('not_registered', 'why')
+      await sql`update ledger.actor set name = ${name} where name = 'Bakery'`
+    },
+  })
+  assert.deepEqual(await uncodedRefusals(unchecked, () => ({ name: 'Baker' })), [
+    'unchecked.rename name "x": DomainError',
+    'unchecked.rename name "\\u0000": PostgresError',
   ])
 })
 
