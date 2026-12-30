@@ -26,11 +26,6 @@ test('a position is read back as it was, whatever its name holds, and none is no
   assert.deepEqual(positionIn(cursorAt(BY_DATE, at(null)), BY_DATE), at(null))
 })
 
-test('a name of 200 characters, the longest one, leaves a cursor of 1,000 characters at most', () => {
-  for (const character of ['x', 'é', '東', '\n', '"'])
-    assert.ok(cursorAt(BY_NAME, at(character.repeat(200))).length <= 1000)
-})
-
 test('bad_cursor: a cursor of another order, or of the same one the other way round', () => {
   const cursor = cursorAt(BY_NAME, at('Shop'))
   for (const sort of [

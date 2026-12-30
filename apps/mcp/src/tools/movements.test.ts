@@ -522,6 +522,22 @@ test('list_movements gives next only while a page remains, and after reads the f
   }
 })
 
+test('list_movements reads on after a name longer than one can be today', async () => {
+  const { userId, spend } = await shopper()
+  for (const day of [1, 2, 3]) await spend(`${day}`, `2026-03-0${day}`)
+  // Written straight in the table, as names were before they had a length.
+  await db()`update ledger.actor set name = ${'é'.repeat(400)} where user_id = ${userId}`
+  const sorted = { sortBy: 'counterparty', limit: 2 }
+  const first = await call(userId, 'list_movements', sorted)
+  const { next } = first.json() as { next?: string }
+  const rest = await call(userId, 'list_movements', { ...sorted, after: next })
+  assert.equal(rest.isError, false, rest.text)
+  assert.deepEqual(
+    [first, rest].flatMap((reply) => reply.json().movements.map(({ note }: { note: string }) => note)),
+    ['3', '2', '1'],
+  )
+})
+
 /** A user with `n` advanced expenses each paid back, and `n` invoices each settled. */
 async function linkedRows(n: number): Promise<string> {
   const userId = await seedUser(`user-${n}`)

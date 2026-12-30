@@ -18,7 +18,15 @@ import {
 /** The most a page holds, and so the most an input names of what it lists. */
 const MAX_PAGE = 500
 
-const CURSOR_MAX_LENGTH = 1_000
+/**
+ * A cursor holds the name its page stopped on, so it is bounded by the names of
+ * the tables, not by those a gesture takes today: older ones have no length of
+ * their own. The unique index on them stops them at some 232,000 bytes, the
+ * most that compresses into one of its rows. Three times that, for the letters
+ * that lose bytes in lower case, the form it indexes, and a third more for the
+ * encoding come to 930,000.
+ */
+const CURSOR_MAX_LENGTH = 2 ** 20
 
 const SORT_FIELDS = Object.keys(MOVEMENT_SORTS) as MovementSortField[]
 

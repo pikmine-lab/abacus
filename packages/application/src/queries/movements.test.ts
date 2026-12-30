@@ -496,12 +496,56 @@ test('nothing of someone else is listed, counted, or told apart from what does n
   })
 })
 
+test('a list sorted on names goes on after any name the database holds, however long', async () => {
+  const account = await createAccount(me, { name: 'Checking', behavior: 'payment' })
+  const category = await createCategory(me, { name: 'Food' })
+  const shop = await createActor(me, { name: 'Shop' })
+  const spent: string[] = []
+  for (const amount of ['3', '2', '1'])
+    spent.push(
+      (
+        await declared(me, {
+          happenedOn: '2026-03-01',
+          amount,
+          sourceAccountId: account.id,
+          targetActor: { id: shop.id },
+          categoryId: category.id,
+        })
+      ).id,
+    )
+  // Written straight in the tables, as names were before they had a length.
+  // The last one is as long as the unique index on them takes, in the letter
+  // that is the heaviest beside its lower case, which is what is indexed.
+  for (const name of ['é'.repeat(400), '東'.repeat(1000), '\u212a'.repeat(230_000)]) {
+    for (const table of ['account', 'actor', 'category'])
+      await db()`update ${db()(`ledger.${table}`)} set name = ${name} where user_id = ${me.userId}`
+    for (const field of ['counterparty', 'account', 'category'] as const) {
+      const sort = { field, direction: 'asc' as const }
+      const first = await movements(me, { sort, limit: 2 })
+      const rest = await movements(me, { sort, limit: 2, after: first.next ?? assert.fail('no next') })
+      assert.deepEqual(
+        [...first.movements, ...rest.movements].map(({ id }) => id),
+        spent.toReversed(),
+        `${field}, ${name.length} characters`,
+      )
+    }
+  }
+})
+
 test('bad_cursor: a place this list never gave, or gave for another order', async () => {
   await ledger()
   const { next } = await movements(me, { limit: 1 })
   assert.ok(next)
-  for (const after of ['', 'yesterday', '\0', next.slice(1), `${next}x`, 'x'.repeat(1001)])
-    await assert.rejects(movements(me, { after }), refusal('bad_cursor'), after)
+  for (const after of [
+    '',
+    'yesterday',
+    '\0',
+    next.slice(1),
+    `${next}x`,
+    'x'.repeat(1001),
+    'x'.repeat(2 ** 20 + 1),
+  ])
+    await assert.rejects(movements(me, { after }), refusal('bad_cursor'), after.slice(0, 80))
   await assert.rejects(
     movements(me, { after: next, sort: { field: 'amount', direction: 'desc' } }),
     refusal('bad_cursor'),
