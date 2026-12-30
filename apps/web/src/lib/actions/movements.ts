@@ -1,5 +1,6 @@
 'use server'
 
+import { correctMovement, decimalText, declareMovement, deleteMovement } from '@abacus/application'
 import { closeShare, removeShare, setShareSchedule } from '@abacus/core/services/advances'
 import {
   correctBalanceCheck,
@@ -7,13 +8,7 @@ import {
   deleteBalanceCheck,
   recordBalanceCheck,
 } from '@abacus/core/services/balanceChecks'
-import {
-  correctMovement,
-  declareMovement,
-  deleteMovement,
-  refundShare,
-} from '@abacus/core/services/movements'
-import { getTranslations } from 'next-intl/server'
+import { refundShare, correctMovement as unlinkRefund } from '@abacus/core/services/movements'
 import {
   actorIdFromName,
   checkFields,
@@ -21,6 +16,7 @@ import {
   type FieldRule,
   type FormState,
   fieldError,
+  type Numbers,
   numbersOf,
   opt,
   period,
@@ -28,20 +24,53 @@ import {
   refusal,
   requireUserId,
   scheduleFrom,
-  sharesOf,
   str,
 } from '@/lib/actions/shared'
+import { requestContext } from '@/lib/request-context'
 
 /**
- * A movement's shares: owed once, of that movement. "Per occurrence" only
- * means something on a commitment, where the domain refuses it elsewhere, and
- * the share fields post it empty for a movement.
+ * Whoever a panel names: its field autocompletes on the names already in use,
+ * so one that matches nobody is a new actor on purpose, which the gesture
+ * creates with what it writes.
  */
-function movementShares(
-  shares: Awaited<ReturnType<typeof sharesOf>>,
-): { debtorActorId: string; amount: number }[] | undefined {
-  return shares?.map(({ perOccurrence: _, ...share }) => share)
+const named = (name: string) => ({ name, create: true })
+
+/**
+ * The shares a movement panel states, one row each: who by name, and the euros
+ * its share fields settled on. A row left blank states nothing. Undefined when
+ * the block was not offered, an empty list when every row was removed: the
+ * shares there were are then dropped.
+ */
+function movementShares(formData: FormData, n: Numbers) {
+  if (formData.get('sharesField') === null) return undefined
+  const amounts = formData.getAll('shareAmount').map((raw) => String(raw).trim())
+  return formData.getAll('shareDebtor').flatMap((raw, index) => {
+    const debtor = String(raw).trim()
+    const amount = amounts[index] ?? ''
+    if (!debtor && !amount) return []
+    return [{ debtor: named(debtor), amount: amount && decimalText(n.parse(amount)) }]
+  })
 }
+
+/** An amount of the form as the application layer takes it; absent when the field was left empty. */
+function amountText(n: Numbers, key: string): string | undefined {
+  const value = n.optNum(key)
+  return value === undefined ? undefined : decimalText(value)
+}
+
+/** The ends of a movement that a form states, the same for a declaration and a correction. */
+function endsOf(type: string, formData: FormData) {
+  const accountId = str(formData, 'accountId')
+  if (type === 'transfer')
+    return { sourceAccountId: accountId, targetAccountId: opt(formData, 'toAccountId') }
+  const actor = named(str(formData, 'actor'))
+  return type === 'expense'
+    ? { sourceAccountId: accountId, targetActor: actor }
+    : { sourceActor: actor, targetAccountId: accountId }
+}
+
+/** What a correction clears of the ends its type leaves out: an expense turned into a transfer loses its actor. */
+const NO_ENDS = { sourceAccountId: null, sourceActor: null, targetAccountId: null, targetActor: null }
 
 /**
  * What an income pays back, as the panel's choice encodes it: one claim, an
@@ -71,34 +100,21 @@ function movementRules(type: string): FieldRule[] {
 }
 
 export async function declareMovementAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const n = await numbersOf(formData)
   const type = str(formData, 'type')
   const invalid = await checkFields(formData, movementRules(type))
   if (invalid) return { fields: invalid }
   let id: string
   try {
-    const accountId = str(formData, 'accountId')
-    const actorName = opt(formData, 'actor')
-    let endpoints: Record<string, string | undefined>
-    if (type === 'transfer') {
-      endpoints = { sourceAccountId: accountId, targetAccountId: opt(formData, 'toAccountId') }
-    } else {
-      if (!actorName) return { error: (await getTranslations('actions.movement'))('counterpartyMissing') }
-      const actorId = await actorIdFromName(userId, actorName)
-      endpoints =
-        type === 'expense'
-          ? { sourceAccountId: accountId, targetActorId: actorId }
-          : { sourceActorId: actorId, targetAccountId: accountId }
-    }
-    const shares = type === 'expense' ? movementShares(await sharesOf(userId, formData, n)) : undefined
+    const shares = type === 'expense' ? movementShares(formData, n) : undefined
     const currency = opt(formData, 'currency')
-    const movement = await declareMovement(userId, {
+    const { movement } = await declareMovement(context, {
       happenedOn: str(formData, 'date'),
-      amount: n.num('amount'),
+      amount: decimalText(n.num('amount')),
       currency,
-      eurAmount: currency && currency !== 'EUR' ? n.optNum('eurAmount') : undefined,
-      ...endpoints,
+      eurAmount: currency && currency !== 'EUR' ? amountText(n, 'eurAmount') : undefined,
+      ...endsOf(type, formData),
       categoryId: opt(formData, 'categoryId'),
       activityId: opt(formData, 'activityId'),
       note: opt(formData, 'note'),
@@ -108,7 +124,7 @@ export async function declareMovementAction(_prev: FormState, formData: FormData
       invoiceId: opt(formData, 'invoiceId'),
       // Rendered only on an expense of an activity that reclaims VAT, so an
       // absent field is the truth everywhere else.
-      vatAmount: n.optNum('vatAmount'),
+      vatAmount: amountText(n, 'vatAmount'),
       refundShares: shares?.length ? shares : undefined,
       refundedNow: shares?.length ? formData.get('refundedNow') !== null : undefined,
       refundedBy: type === 'expense' ? linkedIncomes(formData) : undefined,
@@ -129,52 +145,26 @@ export async function declareMovementAction(_prev: FormState, formData: FormData
  * field: a dépense turned into a virement has to lose its actor.
  */
 export async function correctMovementAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const n = await numbersOf(formData)
   const type = str(formData, 'type')
   const invalid = await checkFields(formData, movementRules(type))
   if (invalid) return { fields: invalid }
   try {
-    const accountId = str(formData, 'accountId')
-    const actorName = opt(formData, 'actor')
-    let endpoints: Record<string, string | null>
-    if (type === 'transfer') {
-      endpoints = {
-        sourceAccountId: accountId,
-        targetAccountId: opt(formData, 'toAccountId') ?? null,
-        sourceActorId: null,
-        targetActorId: null,
-      }
-    } else {
-      if (!actorName) return { error: (await getTranslations('actions.movement'))('counterpartyMissing') }
-      const actorId = await actorIdFromName(userId, actorName)
-      endpoints =
-        type === 'expense'
-          ? {
-              sourceAccountId: accountId,
-              targetActorId: actorId,
-              sourceActorId: null,
-              targetAccountId: null,
-            }
-          : {
-              sourceActorId: actorId,
-              targetAccountId: accountId,
-              sourceAccountId: null,
-              targetActorId: null,
-            }
-    }
     // Only an expense can be an advance, so switching a movement away from
     // expense drops its shares rather than colliding with the domain rule.
-    const shares = type === 'expense' ? (movementShares(await sharesOf(userId, formData, n)) ?? null) : null
+    const shares = type === 'expense' ? (movementShares(formData, n) ?? null) : null
     // The form rebuilds the money side whole, so the currency travels even as
     // 'EUR': that is what drops a wrongly declared foreign original.
     const currency = type === 'transfer' ? undefined : opt(formData, 'currency')
-    await correctMovement(userId, str(formData, 'movementId'), {
+    await correctMovement(context, {
+      id: str(formData, 'movementId'),
       happenedOn: str(formData, 'date'),
-      amount: n.num('amount'),
+      amount: decimalText(n.num('amount')),
       currency,
-      eurAmount: currency && currency !== 'EUR' ? n.optNum('eurAmount') : undefined,
-      ...endpoints,
+      eurAmount: currency && currency !== 'EUR' ? amountText(n, 'eurAmount') : undefined,
+      ...NO_ENDS,
+      ...endsOf(type, formData),
       categoryId: opt(formData, 'categoryId') ?? null,
       activityId: opt(formData, 'activityId') ?? null,
       note: opt(formData, 'note') ?? null,
@@ -197,7 +187,7 @@ export async function correctMovementAction(_prev: FormState, formData: FormData
         : {}),
       // Same as the claim: an emptied (or unrendered) field clears the VAT
       // rather than keeping a figure the panel no longer shows.
-      vatAmount: n.optNum('vatAmount') ?? null,
+      vatAmount: amountText(n, 'vatAmount') ?? null,
       // Same: no card chosen (or none offered) means debited directly.
       cardId: type === 'transfer' ? null : (opt(formData, 'cardId') ?? null),
     })
@@ -222,7 +212,7 @@ function linkedIncomes(formData: FormData): string[] | undefined {
 export async function unlinkRefundAction(movementId: string): Promise<FormState> {
   const userId = await requireUserId()
   try {
-    await correctMovement(userId, movementId, {
+    await unlinkRefund(userId, movementId, {
       refundsMovementId: null,
       refundsShareId: null,
       reservesCommitmentId: null,
@@ -250,9 +240,9 @@ export async function removeShareAction(shareId: string): Promise<FormState> {
 }
 
 export async function deleteMovementAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   try {
-    await deleteMovement(userId, str(formData, 'movementId'))
+    await deleteMovement(context, { id: str(formData, 'movementId') })
   } catch (e) {
     return { error: await refusal(e) }
   }

@@ -8,9 +8,6 @@
     "percentage": "Entre 0 et 100.",
     "dayOfMonth": "Entre 1 et 31."
   },
-  "movement": {
-    "counterpartyMissing": "Indique la contrepartie (commerçant, client, organisme)."
-  },
   "schedule": {
     "installmentIncomplete": "Chaque échéance a besoin d’une date et d’un montant supérieur à zéro."
   },
