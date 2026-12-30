@@ -1,5 +1,4 @@
-import { firstDeclaredDay as firstDeclaredDayOf, balanceSeries as seriesOf } from '@abacus/ledger'
-import type { CalendarDate } from '@abacus/platform'
+import { firstDeclaredDay as firstDeclaredDayOf } from '@abacus/ledger'
 import { db } from '../db/client.ts'
 import { listCategories as listCategoriesDs } from '../db/datasources/catalog.ts'
 import {
@@ -208,21 +207,6 @@ export async function flowLeaves(
   per: FlowCut[],
 ): Promise<{ movements: (FlowMovement & FlowPlace)[]; rests: (FlowRest & FlowPlace)[] }> {
   return await flowMovementsDs(db(), userId, from, to, kind, reading, {}, limit, per)
-}
-
-export interface BalancePoint {
-  day: string
-  accountId: string
-  balance: string
-}
-
-export async function balanceSeries(
-  userId: string,
-  from: string,
-  to: string,
-  accountId?: string,
-): Promise<BalancePoint[]> {
-  return await seriesOf(db(), userId, { from: from as CalendarDate, to: to as CalendarDate }, accountId)
 }
 
 export async function flowTotals(

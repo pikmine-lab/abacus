@@ -1,4 +1,4 @@
-import type { Card, CardStatement } from '../../domain/types.ts'
+import type { Card } from '../../domain/types.ts'
 import type { Executor } from '../client.ts'
 
 export async function getCard(tx: Executor, userId: string, id: string): Promise<Card | undefined> {
@@ -13,6 +13,3 @@ export async function commitmentsOnCard(tx: Executor, cardId: string): Promise<n
   `
   return row.count
 }
-
-/** A statement and what its purchases add up to: what the bank takes, net of refunds. */
-export type StatementWithTotal = CardStatement & { amount: string; purchases: number }

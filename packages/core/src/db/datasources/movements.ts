@@ -340,17 +340,3 @@ export async function selectionTotals(
   `
   return row!
 }
-
-export async function countMovementsForCommitment(tx: Executor, commitmentId: string): Promise<number> {
-  const [row] = await tx<{ count: string }[]>`
-    select count(*) as count from movement where commitment_id = ${commitmentId}
-  `
-  return Number(row!.count)
-}
-
-export async function sumMovementsForCommitment(tx: Executor, commitmentId: string): Promise<string> {
-  const [row] = await tx<{ total: string }[]>`
-    select coalesce(sum(amount), 0)::numeric(14,2) as total from movement where commitment_id = ${commitmentId}
-  `
-  return row!.total
-}

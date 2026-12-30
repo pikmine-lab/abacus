@@ -1,4 +1,4 @@
-import * as ledger from '@abacus/ledger'
+import { categoryOf } from '@abacus/ledger'
 import { db, type Executor } from '../db/client.ts'
 import { getAccount } from '../db/datasources/accounts.ts'
 import {
@@ -17,7 +17,7 @@ import {
 } from '../db/datasources/catalog.ts'
 import { DomainError, rethrowUnique, throughModule } from '../domain/errors.ts'
 import { type SortChoice, type SortFields, sortBy } from '../domain/sort.ts'
-import type { Activity, ActivityKind, Category, DeductibleExpenses, RevenueBasis } from '../domain/types.ts'
+import type { Activity, ActivityKind, DeductibleExpenses, RevenueBasis } from '../domain/types.ts'
 import { currentDayOf } from './day.ts'
 
 /**
@@ -230,7 +230,7 @@ export async function setActivityCategoryExceptions(
   await sql.begin(async (tx) => {
     await requireActivity(tx, userId, id)
     const unique = [...new Set(categoryIds)]
-    for (const categoryId of unique) await throughModule(() => ledger.categoryOf(tx, userId, categoryId))
+    for (const categoryId of unique) await throughModule(() => categoryOf(tx, userId, categoryId))
     await replaceCategoryExceptions(tx, id, unique)
   })
 }
@@ -288,34 +288,6 @@ export async function setActivityAccounts(userId: string, id: string, accountIds
 export async function listActivityAccounts(userId: string): Promise<ActivityAccount[]> {
   return await listActivityAccountsDs(db(), userId)
 }
-
-export async function createCategory(
-  userId: string,
-  name: string,
-  groupLabel?: string | null,
-): Promise<Category> {
-  return await throughModule(() => ledger.createCategory(db(), userId, { name, groupLabel }))
-}
-
-export async function listCategories(userId: string): Promise<Category[]> {
-  return await ledger.listCategories(db(), userId)
-}
-
-/** Same as an activity: the references are by id, so a rename propagates itself. */
-export async function editCategory(
-  userId: string,
-  id: string,
-  input: ledger.CategoryEdit,
-): Promise<Category> {
-  return await throughModule(() => ledger.editCategory(db(), userId, id, input))
-}
-
-export {
-  CATEGORY_SORTS,
-  type CategorySortField,
-  DEFAULT_CATEGORY_SORT,
-  sortCategories,
-} from '@abacus/ledger/vocabulary'
 
 export type NameSortField = 'name'
 

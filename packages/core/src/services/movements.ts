@@ -150,10 +150,10 @@ export function rateNeedsOf(
 }
 
 /**
- * Transaction-aware variant, so other services (commitment confirmation,
- * balance adjustments) can declare a movement inside their own transaction:
- * the ledger writes it, then its links are tied to it. What it converts at was
- * read before that transaction opened (see writeAtRates).
+ * Declares a movement inside the transaction of its caller (a commitment
+ * confirmed, an invoice settled): the ledger writes it, then its links are tied
+ * to it. What it converts at was read before that transaction opened (see
+ * writeAtRates).
  */
 export async function declareMovementIn(
   tx: Executor,
@@ -165,18 +165,6 @@ export async function declareMovementIn(
   const said = movementSide<MovementInput>({ ...input, accrualMonth: input.accrualMonth || undefined })
   const movement = await throughModule(() => declareLedgerMovement(tx, userId, said, rates))
   return await linkMovement(tx, userId, movement, input, rates)
-}
-
-export async function declareMovement(
-  userId: string,
-  input: DeclareMovementInput,
-  history?: HistoryFetcher,
-): Promise<Movement> {
-  return await writeAtRates(
-    () => rateNeedsOf(input),
-    history,
-    (tx, rates) => declareMovementIn(tx, userId, input, rates),
-  )
 }
 
 export type { MovementFilters, MovementSelection }
@@ -287,15 +275,10 @@ export async function correctMovementIn(
   return await relinkMovement(tx, userId, before, after, input, rates)
 }
 
-/** Removes a declared movement, and frees what was tied to it (see releaseMovement). */
-export async function deleteMovement(userId: string, id: string): Promise<void> {
-  const sql = db()
-  await sql.begin(async (tx) => await deleteMovementIn(tx, userId, id))
-}
-
 /**
- * Transaction-aware variant, so dropping an installment from a plan can drop
- * the movement that paid it in the same transaction.
+ * Removes a declared movement, and frees what was tied to it (see
+ * releaseMovement), inside the transaction of its caller: dropping an
+ * installment from a plan drops the movement that paid it.
  */
 export async function deleteMovementIn(tx: Executor, userId: string, id: string): Promise<void> {
   await releaseMovement(tx, userId, id)
