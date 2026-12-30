@@ -2,23 +2,18 @@
   "tables": {
     "ledger.account": [
       "packages/core/src/db/datasources/accounts.ts",
-      "packages/core/src/db/datasources/investments.ts",
-      "packages/core/src/db/datasources/movements.ts"
+      "packages/core/src/db/datasources/investments.ts"
     ],
     "ledger.actor": [
       "packages/core/src/db/datasources/actors.ts",
       "packages/core/src/db/datasources/measures.ts",
-      "packages/core/src/db/datasources/movements.ts",
       "packages/core/src/db/datasources/reports.ts"
     ],
-    "ledger.actor_alias": ["packages/core/src/db/datasources/movements.ts"],
     "ledger.card": ["packages/core/src/db/datasources/cards.ts"],
-    "ledger.card_statement": ["packages/core/src/db/datasources/movements.ts"],
     "ledger.cash_entry": ["packages/core/src/db/datasources/investments.ts"],
     "ledger.category": [
       "packages/core/src/db/datasources/catalog.ts",
       "packages/core/src/db/datasources/measures.ts",
-      "packages/core/src/db/datasources/movements.ts",
       "packages/core/src/db/datasources/reports.ts"
     ],
     "ledger.movement": [

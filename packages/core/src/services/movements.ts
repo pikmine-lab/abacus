@@ -10,17 +10,10 @@ import {
 import type { HistoryFetcher } from '@abacus/market'
 import { decimalText } from '@abacus/platform'
 import { compact, db, type Executor } from '../db/client.ts'
-import { sharesOfMovements } from '../db/datasources/advances.ts'
-import {
-  getMovement,
-  listMovements as listMovementsDs,
-  type MovementFilters,
-  type MovementSelection,
-  selectionTotals as selectionTotalsDs,
-} from '../db/datasources/movements.ts'
+import { getMovement } from '../db/datasources/movements.ts'
 import type { ShareInput } from '../domain/advance.ts'
 import { DomainError, throughModule } from '../domain/errors.ts'
-import type { Movement, ShareState } from '../domain/types.ts'
+import type { Movement } from '../domain/types.ts'
 import { currentDayOf } from './day.ts'
 import { NO_RATES, type RateNeed, type Rates, writeAtRates } from './fx.ts'
 import { linkMovement, releaseMovement, relinkMovement, writeRefund } from './movementLinks.ts'
@@ -165,8 +158,6 @@ export async function declareMovementIn(
   return await linkMovement(tx, userId, movement, input, rates)
 }
 
-export type { MovementFilters, MovementSelection }
-
 /** Fields a correction may touch; anything absent keeps its current value. */
 export interface CorrectMovementInput {
   happenedOn?: string | undefined
@@ -284,41 +275,6 @@ export async function deleteMovementIn(tx: Executor, userId: string, id: string)
 }
 
 export { DEFAULT_MOVEMENT_SORT, MOVEMENT_SORTS } from '@abacus/ledger'
-
-/** The ledger, each advanced expense carrying who owes what of it. */
-export async function listMovements(userId: string, filters: MovementFilters = {}): Promise<Movement[]> {
-  const sql = db()
-  const rows = await listMovementsDs(sql, userId, filters)
-  const shares = await sharesOfMovements(
-    sql,
-    rows.filter((m) => m.refunded !== null && m.refunded !== undefined).map((m) => m.id),
-  )
-  const byMovement = new Map<string, ShareState[]>()
-  for (const s of shares) byMovement.set(s.movementId!, [...(byMovement.get(s.movementId!) ?? []), s])
-  return rows.map((m) => {
-    const own = byMovement.get(m.id)
-    return own ? { ...m, shares: own } : m
-  })
-}
-
-/**
- * One movement, read the way the ledger reads it: who owes what of an advance,
- * what an occurrence drew from a reserve, whether a card still has to debit
- * it. Null when this user has no such movement. Opening a movement reads it
- * alone, so its detail never costs the list a byte.
- */
-export async function readMovement(userId: string, id: string): Promise<Movement | null> {
-  const [movement] = await listMovements(userId, { id, limit: 1 })
-  return movement ?? null
-}
-
-/** What the current filter selects, in one row: count and per-kind totals. */
-export async function selectionTotals(
-  userId: string,
-  filters: MovementFilters = {},
-): Promise<MovementSelection> {
-  return await selectionTotalsDs(db(), userId, filters)
-}
 
 /**
  * The refund arrived: writes the income that pays a share back, in full or in

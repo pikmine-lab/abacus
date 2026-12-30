@@ -139,22 +139,10 @@ export interface Movement {
   /** Deferred card only: the statement that debits it. */
   cardStatementId: string | null
   /**
-   * Read by the movement list, and returned by a declaration on a deferred
-   * card: a purchase whose statement has no debit day yet, dated on the
-   * expected one and in no balance.
+   * Returned by a declaration on a deferred card: a purchase whose statement
+   * has no debit day yet, dated on the expected one and in no balance.
    */
   awaitingDebit?: boolean
-  /** Read by the movement list, on an advance only: what came back so far. */
-  refunded?: string | null
-  /** Read by the movement list, on an occurrence of a commitment with a reserve: what it drew from it. */
-  drawn?: string | null
-  /** Read by the movement list, on an advance only: the day the last refund landed. */
-  lastRefundedOn?: string | null
-  /** Read by the movement list, on an advance only: who owes what of it. */
-  shares?: ShareState[]
-  /** Read by the movement list, on a refund only: the expense it pays back, or the financing. */
-  refundsMovementId?: string | null
-  refundsCommitmentId?: string | null
 }
 
 /**
