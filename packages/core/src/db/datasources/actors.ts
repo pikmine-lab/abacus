@@ -1,28 +1,9 @@
 import type { Actor } from '../../domain/types.ts'
-import { compact, type Executor } from '../client.ts'
-
-export interface NewActor {
-  userId: string
-  name: string
-  activityId?: string | null
-  note?: string | null
-  /** Percent, what this client does to an invoice; absent means "not stated". */
-  invoiceVatRate?: number | null
-  invoiceWithholdingRate?: number | null
-}
-
-export async function insertActor(tx: Executor, row: NewActor): Promise<Actor> {
-  const [actor] = await tx<Actor[]>`insert into actor ${tx(compact(row))} returning *`
-  return actor!
-}
+import type { Executor } from '../client.ts'
 
 export async function getActor(tx: Executor, userId: string, id: string): Promise<Actor | undefined> {
   const [actor] = await tx<Actor[]>`select * from actor where user_id = ${userId} and id = ${id}`
   return actor
-}
-
-export async function listActors(tx: Executor, userId: string): Promise<Actor[]> {
-  return await tx<Actor[]>`select * from actor where user_id = ${userId} order by name`
 }
 
 export async function actorsByIds(tx: Executor, userId: string, ids: string[]): Promise<Actor[]> {
@@ -30,85 +11,19 @@ export async function actorsByIds(tx: Executor, userId: string, ids: string[]): 
   return await tx<Actor[]>`select * from actor where user_id = ${userId} and id in ${tx(ids)}`
 }
 
-/** Case-insensitive match on the canonical name or any alias. */
-export async function findActorByNameOrAlias(
-  tx: Executor,
-  userId: string,
-  name: string,
-): Promise<Actor | undefined> {
-  const [actor] = await tx<Actor[]>`
-    select a.* from actor a
-    where a.user_id = ${userId} and lower(a.name) = lower(${name})
-    union
-    select a.* from actor a
-    join actor_alias al on al.actor_id = a.id
-    where al.user_id = ${userId} and lower(al.alias) = lower(${name})
-  `
-  return actor
-}
-
-/** Trigram similarity over names and aliases, best matches first. */
-export async function suggestActors(
-  tx: Executor,
-  userId: string,
-  name: string,
-  limit = 5,
-): Promise<(Actor & { score: number })[]> {
-  return await tx<(Actor & { score: number })[]>`
-    select a.*,
-           greatest(similarity(a.name, ${name}), coalesce(max(similarity(al.alias, ${name})), 0)) as score
-    from actor a
-    left join actor_alias al on al.actor_id = a.id
-    where a.user_id = ${userId}
-    group by a.id
-    having greatest(similarity(a.name, ${name}), coalesce(max(similarity(al.alias, ${name})), 0)) > 0.3
-    order by score desc
-    limit ${limit}
-  `
-}
-
-export async function insertActorAlias(
-  tx: Executor,
-  userId: string,
-  actorId: string,
-  alias: string,
-): Promise<void> {
-  await tx`insert into actor_alias (user_id, actor_id, alias) values (${userId}, ${actorId}, ${alias})`
-}
-
-export async function moveAliases(tx: Executor, fromActorId: string, toActorId: string): Promise<void> {
-  await tx`update actor_alias set actor_id = ${toActorId} where actor_id = ${fromActorId}`
-}
-
-/** Repoints every reference to an actor; used by merge. */
+/**
+ * Repoints what names an actor outside the ledger, which moves its movements
+ * and its aliases itself. Every table that references an actor is in one of the
+ * two: a merge deletes the row, and the database refuses what was forgotten.
+ */
 export async function reassignActorReferences(
   tx: Executor,
   fromActorId: string,
   toActorId: string,
 ): Promise<void> {
-  await tx`update movement set source_actor_id = ${toActorId} where source_actor_id = ${fromActorId}`
-  await tx`update movement set target_actor_id = ${toActorId} where target_actor_id = ${fromActorId}`
   await tx`update advance_share set debtor_actor_id = ${toActorId} where debtor_actor_id = ${fromActorId}`
   await tx`update commitment set actor_id = ${toActorId} where actor_id = ${fromActorId}`
-}
-
-export async function deleteActor(tx: Executor, userId: string, id: string): Promise<void> {
-  await tx`delete from actor where user_id = ${userId} and id = ${id}`
-}
-
-/** An actor with the other names that resolve to it, for a screen that repairs them. */
-export type ActorWithAliases = Actor & { aliases: string[] }
-
-export async function listActorsWithAliases(tx: Executor, userId: string): Promise<ActorWithAliases[]> {
-  return await tx<ActorWithAliases[]>`
-    select a.*,
-           coalesce(array_agg(al.alias order by al.alias) filter (where al.alias is not null), '{}') as aliases
-    from actor a
-    left join actor_alias al on al.actor_id = a.id
-    where a.user_id = ${userId}
-    group by a.id
-    order by a.name
-  `
+  await tx`update invoice set actor_id = ${toActorId} where actor_id = ${fromActorId}`
 }
 
 export async function updateActorRow(

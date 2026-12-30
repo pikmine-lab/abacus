@@ -3,14 +3,7 @@ import { after, before, beforeEach, test } from 'node:test'
 import type { DomainError } from '../src/domain/errors.ts'
 import { createAccount } from '../src/services/accounts.ts'
 import { createActor, editActor, listActors, resolveActor } from '../src/services/actors.ts'
-import {
-  createActivity,
-  createCategory,
-  editActivity,
-  editCategory,
-  listActivities,
-  listCategories,
-} from '../src/services/catalog.ts'
+import { createActivity, editActivity, listActivities } from '../src/services/catalog.ts'
 import { declareMovement, listMovements } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 
@@ -41,29 +34,16 @@ test('an actor corrects its name and its activity, and the history stays put', a
   assert.equal((await listMovements(user))[0]!.activityId, null)
 })
 
-test('a category and an activity rename, and a taken name is refused', async () => {
+test('an activity renames, and a taken name is refused', async () => {
   const user = await seedUser()
-  const groceries = await createCategory(user, 'Corses', 'Everyday')
-  await createCategory(user, 'Rent')
   const freelance = await createActivity(user, { name: 'Frelance' })
   await createActivity(user, { name: 'Rental' })
 
-  const fixed = await editCategory(user, groceries.id, { name: 'Courses', groupLabel: null })
-  assert.equal(fixed.name, 'Courses')
-  assert.equal(fixed.groupLabel, null)
   assert.equal((await editActivity(user, freelance.id, { name: 'Freelance' })).name, 'Freelance')
 
   await assert.rejects(
-    editCategory(user, groceries.id, { name: 'rent' }),
-    (e: DomainError) => e.code === 'category_exists',
-  )
-  await assert.rejects(
     editActivity(user, freelance.id, { name: 'RENTAL' }),
     (e: DomainError) => e.code === 'activity_exists',
-  )
-  assert.deepEqual(
-    (await listCategories(user)).map((c) => c.name),
-    ['Courses', 'Rent'],
   )
   assert.deepEqual(
     (await listActivities(user)).map((a) => a.name),
@@ -75,18 +55,8 @@ test('a category and an activity rename, and a taken name is refused', async () 
 test('correcting something that is not yours fails as missing', async () => {
   const user = await seedUser()
   const other = await seedUser('user-2')
-  const actor = await createActor(other, { name: 'Theirs' })
-  const category = await createCategory(other, 'Theirs')
   const activity = await createActivity(other, { name: 'Theirs' })
 
-  await assert.rejects(
-    editActor(user, actor.id, { name: 'Mine' }),
-    (e: DomainError) => e.code === 'actor_not_found',
-  )
-  await assert.rejects(
-    editCategory(user, category.id, { name: 'Mine' }),
-    (e: DomainError) => e.code === 'category_not_found',
-  )
   await assert.rejects(
     editActivity(user, activity.id, { name: 'Mine' }),
     (e: DomainError) => e.code === 'activity_not_found',

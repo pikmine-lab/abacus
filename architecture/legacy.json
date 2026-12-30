@@ -11,10 +11,7 @@
       "packages/core/src/db/datasources/movements.ts",
       "packages/core/src/db/datasources/reports.ts"
     ],
-    "ledger.actor_alias": [
-      "packages/core/src/db/datasources/actors.ts",
-      "packages/core/src/db/datasources/movements.ts"
-    ],
+    "ledger.actor_alias": ["packages/core/src/db/datasources/movements.ts"],
     "ledger.balance_check": ["packages/core/src/db/datasources/balanceChecks.ts"],
     "ledger.card": ["packages/core/src/db/datasources/cards.ts"],
     "ledger.card_statement": [

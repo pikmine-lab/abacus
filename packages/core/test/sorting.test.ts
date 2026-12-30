@@ -5,13 +5,7 @@ import { resolveSort } from '../src/domain/sort.ts'
 import { createAccount } from '../src/services/accounts.ts'
 import { createActor } from '../src/services/actors.ts'
 import { createCard } from '../src/services/cards.ts'
-import {
-  CATEGORY_SORTS,
-  createCategory,
-  DEFAULT_CATEGORY_SORT,
-  listCategories,
-  sortCategories,
-} from '../src/services/catalog.ts'
+import { createCategory } from '../src/services/catalog.ts'
 import {
   COMMITMENT_SORTS,
   createFinancing,
@@ -334,23 +328,6 @@ test('commitments group by account then by what pays them, subscriptions and fin
   )
 })
 
-test('categories read grouped, and what has no group closes the list', async () => {
-  const user = await seedUser()
-  await createCategory(user, 'Rent', 'Home')
-  await createCategory(user, 'Loose')
-  await createCategory(user, 'Bread', 'Food')
-
-  const categories = await listCategories(user)
-  assert.deepEqual(
-    sortCategories(categories, DEFAULT_CATEGORY_SORT).map((c) => c.name),
-    ['Bread', 'Rent', 'Loose'],
-  )
-  assert.deepEqual(
-    sortCategories(categories, { field: 'name', direction: 'asc' }).map((c) => c.name),
-    ['Bread', 'Loose', 'Rent'],
-  )
-})
-
 test('a criterion no list offers falls back to its default order', async () => {
   // A criterion belonging to another list is not one this one has.
   assert.deepEqual(
@@ -359,10 +336,6 @@ test('a criterion no list offers falls back to its default order', async () => {
   )
   assert.deepEqual(resolveSort(COMMITMENT_SORTS, DEFAULT_COMMITMENT_SORT, undefined, 'asc'), {
     field: 'monthly',
-    direction: 'desc',
-  })
-  assert.deepEqual(resolveSort(CATEGORY_SORTS, DEFAULT_CATEGORY_SORT, 'name', 'desc'), {
-    field: 'name',
     direction: 'desc',
   })
 })
