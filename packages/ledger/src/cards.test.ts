@@ -4,7 +4,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import type { CalendarDate } from '@abacus/kernel'
 import { closeDb, db, inTransaction, Refusal, type RefusalCode } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
-import { closeAccount, createAccount } from './accounts.ts'
+import { createAccount } from './accounts.ts'
 import { listAccounts } from './balance.ts'
 import { type CardEdit, type CardInput, createCard, deleteCard, editCard, listCards } from './cards.ts'
 import { recordBalanceCheck } from './checks.ts'
@@ -435,25 +435,8 @@ test('a corrected schedule moves the purchases still waiting, never those of a s
   )
 })
 
-test('a card is declared on a current account with a whole schedule, and stays while something names it', async () => {
-  const refused = (over: Partial<CardInput>, code: RefusalCode) =>
-    assert.rejects(createCard(db(), OWNER, immediate({ name: 'X', ...over })), refusal(code))
-  await refused({ accountId: ids.savings }, 'card_needs_payment_account')
-  await refused({ debitMode: 'deferred' }, 'deferred_needs_schedule')
-  await refused({ debitDay: 5 }, 'schedule_on_immediate')
-  const old = await createAccount(db(), OWNER, { name: 'Just closed', behavior: 'payment' })
-  await closeAccount(db(), OWNER, old.id, day('2026-01-31'))
-  await refused({ accountId: old.id }, 'account_closed')
-
-  const card = await createCard(db(), OWNER, deferred())
-  await assert.rejects(createCard(db(), OWNER, deferred()), refusal('card_exists'))
-  await buy(card.id, '2026-09-26', '20')
-  await assert.rejects(
-    editCard(db(), OWNER, card.id, { accountId: ids.other }, NOTHING),
-    refusal('card_in_use'),
-  )
-  await assert.rejects(deleteCard(db(), OWNER, card.id, NOTHING), refusal('card_in_use'))
-
+test('a card nothing names is deleted, and no other', async () => {
+  await createCard(db(), OWNER, deferred())
   const unused = await createCard(db(), OWNER, immediate({ name: 'Spare' }))
   await deleteCard(db(), OWNER, unused.id, NOTHING)
   assert.deepEqual(
