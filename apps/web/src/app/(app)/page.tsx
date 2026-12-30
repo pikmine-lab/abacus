@@ -1,4 +1,4 @@
-import { accounts as accountsOf, cards as cardsOf, dailyBalance } from '@abacus/application'
+import { accounts as accountsOf, cards as cardsOf, dailyBalance, wealthChange } from '@abacus/application'
 import type { ThresholdMeasure } from '@abacus/core/domain'
 import {
   type ActivityAlert,
@@ -153,12 +153,13 @@ export default async function OverviewPage({
     .reduce((sum, a) => sum - Number(a.balance.amount), 0)
 
   const series = await dailyBalance(context, { from: period.from, to: period.to, declaredOnly: true })
-  const dayTotals = new Map<string, number>()
-  for (const point of series)
-    dayTotals.set(point.day, (dayTotals.get(point.day) ?? 0) + Number(point.balance.amount))
-  const days = [...dayTotals.keys()].sort()
-  const wealthStart = dayTotals.get(days[0]!) ?? 0
-  const wealthEnd = dayTotals.get(days[days.length - 1]!) ?? wealth
+  // Not what the curves gained: they lose the money a purchase invests, which
+  // the person still owns.
+  const [firstPoint, lastPoint] = [series[0], series.at(-1)]
+  const gained =
+    firstPoint && lastPoint && firstPoint.day !== lastPoint.day
+      ? await wealthChange(context, { from: firstPoint.day, to: lastPoint.day })
+      : null
 
   const expenseNet = Number(totals.expenseNet)
   const expenseGross = Number(totals.expenseGross)
@@ -219,7 +220,7 @@ export default async function OverviewPage({
             label={t('wealth.label')}
             value={wealth}
             href="/accounts?from=overview"
-            delta={days.length > 1 ? { value: Math.round(wealthEnd - wealthStart), label: '' } : undefined}
+            delta={gained ? { value: Math.round(Number(gained.amount)), label: '' } : undefined}
             note={wealthNote}
           />
           <Block

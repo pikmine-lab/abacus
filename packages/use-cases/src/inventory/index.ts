@@ -152,6 +152,13 @@ export const informations: Record<string, Entry> = {
   flows: { web: 'screen:/analysis', mcp: 'analyze_flows' },
   accounts: { web: 'screen:/accounts', mcp: 'manage_accounts · list' },
   'account.daily-balance': { web: 'screen:/', mcp: 'get_balance_history' },
+  'wealth.change': {
+    web: 'screen:/',
+    mcp: {
+      missingReason:
+        'It is the line under the wealth of the overview, for the period on screen. Over the MCP, get_balance_history and get_portfolio_history give the balances and the holdings day by day.',
+    },
+  },
   movements: { web: 'screen:/movements', mcp: 'list_movements' },
   'claims.open': { web: 'screen:/movements', mcp: 'list_outstanding_advances' },
   'balance-checks': { web: 'screen:/accounts', mcp: 'manage_balance_checks · list' },

@@ -9,6 +9,8 @@
  * - `listAccounts`, `balancesOn`, `balanceOf` and `balanceSeries` give what the
  *   accounts hold, on a day or day by day, all from the same entries.
  *   `defaultWindow` and `firstDeclaredDay` give the days worth drawing.
+ * - `changeBetween` gives what the open accounts gained between two days, the
+ *   money of the cash entries left out.
  * - `accountOf`, `actorOf`, `categoryOf` and `cardOf` read one row by its id,
  *   and refuse with `<what>_not_found` what is missing or someone else's.
  * - `findActor` says who answers to a name, or who comes close. `resolveActor`
@@ -84,6 +86,7 @@ export {
   listCategories,
   type NewCategory,
 } from './categories.ts'
+export { changeBetween } from './change.ts'
 export {
   type Check,
   type CheckEdit,

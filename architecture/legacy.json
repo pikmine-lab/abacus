@@ -121,6 +121,6 @@
   "withoutTsconfig": ["apps/mcp", "packages/data-seed"],
   "interfaceAmounts": {
     "apps/web/src/app/(app)/accounts/page.tsx": 2,
-    "apps/web/src/app/(app)/page.tsx": 4
+    "apps/web/src/app/(app)/page.tsx": 3
   }
 }

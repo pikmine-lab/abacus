@@ -22,7 +22,7 @@ import type { Account } from './rows.ts'
  * - The opening, on the day it is stated for: a balance before that day has
  *   nothing to say about it.
  */
-function entries(sql: Executor, userId: string, exceptMovementId?: string) {
+export function entries(sql: Executor, userId: string, exceptMovementId?: string) {
   const debited = sql`
     from ledger.movement m
     left join ledger.card_statement s on s.id = m.card_statement_id

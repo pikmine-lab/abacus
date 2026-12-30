@@ -15,6 +15,7 @@ import { accounts } from '../queries/accounts.ts'
 import { cardStatements } from '../queries/card-statements.ts'
 import { cards } from '../queries/cards.ts'
 import { categories } from '../queries/categories.ts'
+import { wealthChange } from '../queries/wealth.change.ts'
 
 export {
   accounts,
@@ -33,6 +34,7 @@ export {
   reopenAccount,
   undoStatement,
   validateStatement,
+  wealthChange,
 }
 
 /**
@@ -50,6 +52,7 @@ export const accountEntries: readonly Entry[] = [
   categories,
   accounts,
   dailyBalance,
+  wealthChange,
   createCard,
   editCard,
   deleteCard,
