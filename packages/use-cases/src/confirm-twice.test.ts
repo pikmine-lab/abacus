@@ -24,6 +24,7 @@ import { environment } from './environment/index.ts'
 
 type Session = Awaited<ReturnType<typeof signedInPage>>
 type Page = Session['page']
+type Locator = ReturnType<Page['locator']>
 let session: Session
 let context: Awaited<ReturnType<typeof contextFor>>
 let checking: string
@@ -93,20 +94,50 @@ const forms = (page: Page, commitmentId: string) =>
     .locator('form')
     .filter({ has: page.locator(`[name="commitmentId"][value="${commitmentId}"]`) })
 
-const confirm = (page: Page, commitmentId: string) =>
-  forms(page, commitmentId).getByRole('button', { name: 'Confirmer', exact: true }).click()
+/** A gesture a page has sent, and the line of the occurrence it is about. */
+interface Sent {
+  page: Page
+  line: Locator
+}
 
-async function skip(page: Page, label: string) {
+/**
+ * The line a page offers to settle for a commitment, told by its occurrence: the
+ * one that follows is another. Told by its fields alone: an open menu hides the
+ * rest of the page from whoever looks for a role.
+ */
+async function lineShown(page: Page, commitmentId: string): Promise<Locator> {
+  let line = page.locator('form').filter({ has: page.locator('[name="amount"]') })
+  for (const name of ['commitmentId', 'dueOn', 'installmentId']) {
+    const value = await forms(page, commitmentId).locator(`[name="${name}"]`).inputValue()
+    line = line.filter({ has: page.locator(`[name="${name}"][value="${value}"]`) })
+  }
+  return line
+}
+
+async function confirm(page: Page, commitmentId: string): Promise<Sent> {
+  const line = await lineShown(page, commitmentId)
+  await line.getByRole('button', { name: 'Confirmer', exact: true }).click()
+  return { page, line }
+}
+
+async function skip(page: Page, commitmentId: string, label: string): Promise<Sent> {
+  const line = await lineShown(page, commitmentId)
   await toConfirm(page)
     .getByRole('button', { name: `Actions sur ${label}`, exact: true })
     .click()
   await page.getByRole('menuitem', { name: 'Passer cette échéance' }).getByRole('button').click()
+  return { page, line }
 }
 
-/** What the page says once its gesture was refused; nothing when it went through. */
-async function answer(page: Page): Promise<string | null> {
-  await page.waitForLoadState('networkidle')
-  return new URL(page.url()).searchParams.get('error')
+/**
+ * What the page says once its gesture is over; nothing when it went through.
+ * The occurrence is settled either way, by this page or by the other one, so
+ * the answer always takes its line away, in the render that changes the
+ * address. The address is read in the page, which Playwright hears of later.
+ */
+async function answer({ page, line }: Sent): Promise<string | null> {
+  await line.waitFor({ state: 'detached' })
+  return new URL(await page.evaluate<string>('location.href')).searchParams.get('error')
 }
 
 /** Holds what each page posts until all of them have, then lets every post through at once. */
@@ -123,18 +154,15 @@ async function together(pages: Page[]) {
       await all
       await route.continue()
     })
-  return pages.map((page) => page.waitForResponse((response) => response.request().method() === 'POST'))
 }
 
 test('a page left open settles no other occurrence than the one it shows', async (t) => {
   const id = await subscribe('Box', '2026-04-05')
   const [first, leftOpen] = [await openTab(t), await openTab(t)]
-  await confirm(first, id)
-  assert.equal(await answer(first), null)
+  assert.equal(await answer(await confirm(first, id)), null)
 
-  await confirm(leftOpen, id)
-  await leftOpen.waitForURL(/[?&]error=/)
-  assert.equal(await answer(leftOpen), 'Cette échéance est déjà réglée. La prochaine est celle du 05/05/26.')
+  const refused = await answer(await confirm(leftOpen, id))
+  assert.equal(refused, 'Cette échéance est déjà réglée. La prochaine est celle du 05/05/26.')
   assert.deepEqual(await paid(id), ['2026-04-05 30.00'])
   assert.equal(await nextDueOn(id), '2026-05-05')
 
@@ -147,12 +175,10 @@ test('a page left open settles no other occurrence than the one it shows', async
 test('a page left open passes over no other occurrence than the one it shows', async (t) => {
   const id = await subscribe('Salle de sport', '2026-04-05')
   const [first, leftOpen] = [await openTab(t), await openTab(t)]
-  await skip(first, 'Salle de sport')
-  assert.equal(await answer(first), null)
+  assert.equal(await answer(await skip(first, id, 'Salle de sport')), null)
 
-  await skip(leftOpen, 'Salle de sport')
-  await leftOpen.waitForURL(/[?&]error=/)
-  assert.equal(await answer(leftOpen), 'Cette échéance est déjà réglée. La prochaine est celle du 05/05/26.')
+  const refused = await answer(await skip(leftOpen, id, 'Salle de sport'))
+  assert.equal(refused, 'Cette échéance est déjà réglée. La prochaine est celle du 05/05/26.')
   assert.equal(await nextDueOn(id), '2026-05-05')
   assert.deepEqual(await paid(id), [])
 })
@@ -160,11 +186,10 @@ test('a page left open passes over no other occurrence than the one it shows', a
 test('of two pages confirming the same occurrence at once, one settles it and the other says so', async (t) => {
   const id = await subscribe('Électricité', '2026-04-05')
   const pages = [await openTab(t), await openTab(t)]
-  const sent = await together(pages)
-  await Promise.all(pages.map((page) => confirm(page, id)))
-  await Promise.all(sent)
+  await together(pages)
+  const sent = await Promise.all(pages.map((page) => confirm(page, id)))
 
-  const answers = await Promise.all(pages.map(answer))
+  const answers = await Promise.all(sent.map(answer))
   assert.deepEqual(answers.filter(Boolean), [
     'Cette échéance est déjà réglée. La prochaine est celle du 05/05/26.',
   ])
@@ -175,11 +200,10 @@ test('of two pages confirming the same occurrence at once, one settles it and th
 test('of a confirmation and a skip sent at once, one settles the occurrence', async (t) => {
   const id = await subscribe('Presse', '2026-04-05')
   const pages = [await openTab(t), await openTab(t)]
-  const sent = await together(pages)
-  await Promise.all([confirm(pages[0] as Page, id), skip(pages[1] as Page, 'Presse')])
-  await Promise.all(sent)
+  await together(pages)
+  const sent = await Promise.all([confirm(pages[0] as Page, id), skip(pages[1] as Page, id, 'Presse')])
 
-  const answers = await Promise.all(pages.map(answer))
+  const answers = await Promise.all(sent.map(answer))
   assert.equal(answers.filter(Boolean).length, 1)
   assert.equal(await nextDueOn(id), '2026-05-05')
   // Paid when the confirmation came first, not when it was refused.
@@ -206,9 +230,8 @@ test('of two installments due the same day, the first is confirmed, then the sec
   assert.deepEqual(await paid(id), ['2026-06-01 100.00'])
 
   // The day is still the one of the next line: its own id tells the settled one.
-  await confirm(leftOpen, id)
-  await leftOpen.waitForURL(/[?&]error=/)
-  assert.equal(await answer(leftOpen), 'Cette échéance est déjà réglée. La prochaine est celle du 01/06/26.')
+  const refused = await answer(await confirm(leftOpen, id))
+  assert.equal(refused, 'Cette échéance est déjà réglée. La prochaine est celle du 01/06/26.')
   assert.deepEqual(await paid(id), ['2026-06-01 100.00'])
 
   await confirm(page, id)
