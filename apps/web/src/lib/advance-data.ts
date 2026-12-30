@@ -2,8 +2,19 @@ import { type Context, commitments as commitmentsOf, listActors } from '@abacus/
 import type { Movement } from '@abacus/core/domain'
 import { describeShares, linkCandidates, type OpenClaim, openClaims } from '@abacus/core/services/advances'
 import { getTranslations } from 'next-intl/server'
+import { cache } from 'react'
 import type { LinkChoice } from '@/components/advance-links'
 import { getFormat } from '@/lib/format-server'
+
+/**
+ * Every commitment of the person, the ended ones included, the next to fall
+ * first. A page names those its lines were received for and offers those that
+ * run: read once for both, React keeping it for the time of a render only.
+ */
+const everyCommitment = cache(async (context: Context) => {
+  const sort = { field: 'next', direction: 'asc' } as const
+  return (await commitmentsOf(context, { activeOnly: false, sort })).commitments
+})
 
 /** What a claim was advanced on, in a few words: the expense and its day, or the financing. */
 async function advancedOn(
@@ -37,11 +48,9 @@ export async function refundLabels(
   )
   const labels = new Map<string, string>()
   const reserved = new Set(movements.flatMap((m) => (m.reservesCommitmentId ? [m.reservesCommitmentId] : [])))
-  if (reserved.size > 0) {
-    // Ended ones included: the money was received for it all the same.
-    const { commitments } = await commitmentsOf(context, { activeOnly: false })
-    for (const c of commitments) if (reserved.has(c.id)) labels.set(c.id, c.label)
-  }
+  // Ended ones included: the money was received for it all the same.
+  if (reserved.size > 0)
+    for (const c of await everyCommitment(context)) if (reserved.has(c.id)) labels.set(c.id, c.label)
   for (const [id, d] of described)
     labels.set(
       id,
@@ -97,10 +106,10 @@ export async function linkChoices(
 }> {
   const t = await getTranslations('movements.links')
   const format = await getFormat()
-  const [expenses, incomes, { commitments: running }] = await Promise.all([
+  const [expenses, incomes, commitments] = await Promise.all([
     linkCandidates(context.userId, 'expense', undefined, RECENT),
     linkCandidates(context.userId, 'income', undefined, RECENT),
-    commitmentsOf(context, { sort: { field: 'next', direction: 'asc' } }),
+    everyCommitment(context),
   ])
   return {
     claims: await Promise.all(
@@ -124,7 +133,8 @@ export async function linkChoices(
     ),
     expenses: await movementChoices('expense', expenses, actorName),
     // Only those whose occurrences are expenses, the ones a reserve is drawn by.
-    commitments: running
+    commitments: commitments
+      .filter((c) => !c.cancelledOn && !c.settledOn)
       .filter((c) => c.kind === 'financing' || (c.kind === 'subscription' && c.direction === 'outgoing'))
       .map((c) => ({
         value: `reserve:${c.id}`,
