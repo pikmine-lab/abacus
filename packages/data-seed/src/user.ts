@@ -49,6 +49,7 @@ export async function demoUser(): Promise<string> {
 export const OWNED_TABLES = [
   'levy_nil_return',
   'investment_operation',
+  'ledger.cash_entry',
   'movement',
   'balance_check',
   'invoice',
