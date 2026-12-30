@@ -4,7 +4,6 @@ import {
   confirmNilReturn,
   withdrawNilReturn,
 } from '@abacus/core/services/activityStatement'
-import { listActors } from '@abacus/core/services/actors'
 import {
   closeActivity,
   createActivity,
@@ -43,7 +42,7 @@ import {
 } from '@abacus/core/services/levies'
 import { applyRegime, listJurisdictions, previewRegime, questionnaire } from '@abacus/core/services/regimes'
 import { eur, type Steps } from '@abacus/use-case-language'
-import { accounts as accountsOf, categories as categoriesOf, contextFor } from '../src/index.ts'
+import { accounts as accountsOf, categories as categoriesOf, contextFor, listActors } from '../src/index.ts'
 import { amountOf, type PreparationContext } from './context.ts'
 
 const money = (value: string | number) => eur(Number(value).toFixed(2))
@@ -198,7 +197,8 @@ export function businessSteps({ user, accountId, actorId }: PreparationContext):
     },
     async readInvoice(reference) {
       const invoice = await invoiceNamed(reference)
-      const client = (await listActors(userId)).find((a) => a.id === invoice.actorId)
+      const { actors } = await listActors(await contextFor(userId), {})
+      const client = actors.find((a) => a.id === invoice.actorId)
       const inCurrency = (value: string) => ({ ...money(value), currency: invoice.currency })
       return {
         client: client?.name ?? '?',

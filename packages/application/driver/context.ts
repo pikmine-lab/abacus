@@ -1,6 +1,5 @@
-import { createActor, listActors } from '@abacus/core/services/actors'
 import type { CaseUser, Money } from '@abacus/use-case-language'
-import { accounts, contextFor } from '../src/index.ts'
+import { accounts, contextFor, createActor, listActors } from '../src/index.ts'
 
 /** What every preparation step module gets: the case user, and lookups by the names a case uses. */
 export interface PreparationContext {
@@ -27,8 +26,9 @@ export function preparationContext(user: CaseUser, mcpUrl: string, webUrl: strin
       return account.id
     },
     async actorId(name) {
-      const actor = (await listActors(user.id)).find((a) => a.name === name)
-      return actor ? actor.id : (await createActor(user.id, { name })).id
+      const context = await contextFor(user.id)
+      const actor = (await listActors(context, {})).actors.find((a) => a.name === name)
+      return actor ? actor.id : (await createActor(context, { name })).id
     },
   }
 }

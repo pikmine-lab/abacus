@@ -1,7 +1,5 @@
 import { resolveSort } from '@abacus/core/domain/sort'
-import { listAccounts } from '@abacus/core/services/accounts'
-import { listActors } from '@abacus/core/services/actors'
-import { listActivities, listCategories } from '@abacus/core/services/catalog'
+import { listActivities } from '@abacus/core/services/catalog'
 import { listCommitments } from '@abacus/core/services/commitments'
 import { listInvoices } from '@abacus/core/services/invoices'
 import {
@@ -13,7 +11,16 @@ import {
 } from '@abacus/core/services/movements'
 import { spendingBreakdown } from '@abacus/core/services/reports'
 import { eur, type Steps } from '@abacus/use-case-language'
-import { contextFor, correctMovement, declareMovement, deleteMovement, preferences } from '../src/index.ts'
+import {
+  accounts as accountsOf,
+  categories as categoriesOf,
+  contextFor,
+  correctMovement,
+  declareMovement,
+  deleteMovement,
+  listActors,
+  preferences,
+} from '../src/index.ts'
 import type { PreparationContext } from './context.ts'
 
 type MovementRef = Parameters<Steps['deleteMovement']>[0]
@@ -27,10 +34,11 @@ export function monthBounds(month: string): { from: string; to: string } {
 
 /** The movement a case points at: the one of that day whose counterparty bears that name. */
 export async function movementOf(userId: string, { counterparty, on }: MovementRef) {
-  const [movements, actors, accounts] = await Promise.all([
+  const context = await contextFor(userId)
+  const [movements, { actors }, accounts] = await Promise.all([
     listMovements(userId, { from: on, to: on }),
-    listActors(userId),
-    listAccounts(userId),
+    listActors(context, {}),
+    accountsOf(context, {}),
   ])
   const name = new Map([...actors, ...accounts].map((e) => [e.id, e.name]))
   const found = movements.find((m) =>
@@ -127,17 +135,18 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
       })
     },
     async readNetSpent({ payee, month }) {
-      const actor = (await listActors(user.id)).find((a) => a.name === payee)
+      const context = await contextFor(user.id)
+      const actor = (await listActors(context, {})).actors.find((a) => a.name === payee)
       if (!actor) return eur('0.00')
       const { from, to } = monthBounds(month)
-      const { reading } = await preferences(await contextFor(user.id), {})
+      const { reading } = await preferences(context, {})
       const rows = await spendingBreakdown(user.id, from, to, 'actor', 'expense', reading, {
         actorId: actor.id,
       })
       return eur(Number(rows[0]?.net ?? 0).toFixed(2))
     },
     async fileMovement({ movement, category }) {
-      const found = (await listCategories(user.id)).find((c) => c.name === category)
+      const found = (await categoriesOf(await contextFor(user.id), {})).find((c) => c.name === category)
       if (!found) throw new Error(`no category named "${category}"`)
       await correct(movement, { categoryId: found.id })
     },
@@ -145,12 +154,13 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
       await correct(movement, { accrualMonth: month })
     },
     async readMovements({ account, actor, category, activity, sort, direction, ...stated }) {
-      const [accounts, actors, categories, activities, { reading }] = await Promise.all([
-        listAccounts(user.id),
-        listActors(user.id),
-        listCategories(user.id),
+      const context = await contextFor(user.id)
+      const [accounts, { actors }, categories, activities, { reading }] = await Promise.all([
+        accountsOf(context, {}),
+        listActors(context, {}),
+        categoriesOf(context, {}),
         listActivities(user.id),
-        preferences(await contextFor(user.id), {}),
+        preferences(context, {}),
       ])
       const movements = await listMovements(user.id, {
         reading,

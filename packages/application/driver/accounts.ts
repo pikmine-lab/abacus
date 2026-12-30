@@ -1,4 +1,3 @@
-import { declareMovement } from '@abacus/core/services/movements'
 import { eur, type Steps } from '@abacus/use-case-language'
 import {
   accounts,
@@ -10,6 +9,7 @@ import {
   correctBalanceCheck,
   createAccount,
   createCard,
+  declareMovement,
   deleteBalanceCheck,
   deleteCard,
   editAccount,
@@ -20,7 +20,7 @@ import {
   undoStatement,
   validateStatement,
 } from '../src/index.ts'
-import { amountOf, type PreparationContext } from './context.ts'
+import type { PreparationContext } from './context.ts'
 
 const money = (value: string | number) => eur(Number(value).toFixed(2))
 
@@ -130,11 +130,11 @@ export function accountsSteps({ user, accountId, actorId }: PreparationContext):
     },
     async declareCardPurchase({ card: name, amount, payee, on }) {
       const paidWith = await card(name)
-      await declareMovement(user.id, {
+      await declareMovement(await contextFor(user.id), {
         happenedOn: on,
-        amount: amountOf(amount),
+        ...amount,
         sourceAccountId: paidWith.accountId,
-        targetActorId: await actorId(payee),
+        targetActor: { id: await actorId(payee) },
         cardId: paidWith.id,
       })
     },

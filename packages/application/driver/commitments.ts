@@ -1,6 +1,4 @@
-import { listAccounts } from '@abacus/core/services/accounts'
-import { listActors } from '@abacus/core/services/actors'
-import { listActivities, listCategories } from '@abacus/core/services/catalog'
+import { listActivities } from '@abacus/core/services/catalog'
 import {
   cancelCommitment,
   changeAmount,
@@ -19,7 +17,13 @@ import {
 } from '@abacus/core/services/commitments'
 import { listAssets } from '@abacus/core/services/investments'
 import { eur, type Steps } from '@abacus/use-case-language'
-import { contextFor, declareMovement } from '../src/index.ts'
+import {
+  accounts,
+  categories as categoriesOf,
+  contextFor,
+  declareMovement,
+  listActors,
+} from '../src/index.ts'
 import { amountOf, type PreparationContext } from './context.ts'
 
 const money = (value: string | number) => eur(Number(value).toFixed(2))
@@ -138,7 +142,7 @@ export function commitmentsSteps({ user, accountId, actorId }: PreparationContex
     },
     async readCommitment(label) {
       const c = await commitment(label)
-      const names = new Map((await listAccounts(user.id)).map((a) => [a.id, a.name]))
+      const names = new Map((await accounts(await contextFor(user.id), {})).map((a) => [a.id, a.name]))
       const ended = c.cancelledOn !== null || (c.settledOn ?? null) !== null
       return {
         account: names.get(c.accountId) ?? '',
@@ -151,7 +155,10 @@ export function commitmentsSteps({ user, accountId, actorId }: PreparationContex
       }
     },
     async correctCommitment({ commitment: label, category, activity, shares }) {
-      const [categories, activities] = await Promise.all([listCategories(user.id), listActivities(user.id)])
+      const [categories, activities] = await Promise.all([
+        categoriesOf(await contextFor(user.id), {}),
+        listActivities(user.id),
+      ])
       const named = <T extends { id: string; name: string }>(list: T[], name: string) => {
         const found = list.find((e) => e.name === name)
         if (!found) throw new Error(`no category or activity named "${name}"`)
@@ -175,9 +182,10 @@ export function commitmentsSteps({ user, accountId, actorId }: PreparationContex
     },
     async readCommitmentTerms(label) {
       const c = await commitment(label)
-      const [actors, categories, activities] = await Promise.all([
-        listActors(user.id),
-        listCategories(user.id),
+      const context = await contextFor(user.id)
+      const [{ actors }, categories, activities] = await Promise.all([
+        listActors(context, {}),
+        categoriesOf(context, {}),
         listActivities(user.id),
       ])
       const payee = actors.find((a) => a.id === c.actorId)?.name

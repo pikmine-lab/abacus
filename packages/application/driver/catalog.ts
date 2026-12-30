@@ -1,16 +1,20 @@
-import { addAlias, contextFor, createActor, editActor, listActors, mergeActors } from '@abacus/application'
-import { countReattachableMovements, reattachActorHistory } from '@abacus/core/services/actors'
 import {
+  addAlias,
+  categories,
+  contextFor,
+  createActor,
   createCategory,
+  declareMovement,
+  editActor,
   editCategory,
-  listActivities,
-  listCategories,
-  sortByName,
-  sortCategories,
-} from '@abacus/core/services/catalog'
-import { declareMovement } from '@abacus/core/services/movements'
+  listActors,
+  mergeActors,
+} from '@abacus/application'
+import { sortCategories } from '@abacus/application/vocabulary'
+import { countReattachableMovements, reattachActorHistory } from '@abacus/core/services/actors'
+import { listActivities, sortByName } from '@abacus/core/services/catalog'
 import type { Steps } from '@abacus/use-case-language'
-import { amountOf, type PreparationContext } from './context.ts'
+import type { PreparationContext } from './context.ts'
 
 export function catalogSteps({ user, accountId }: PreparationContext): Partial<Steps> {
   async function actor(name: string) {
@@ -28,15 +32,17 @@ export function catalogSteps({ user, accountId }: PreparationContext): Partial<S
 
   return {
     async createCategory({ name, group }) {
-      await createCategory(user.id, name, group)
+      await createCategory(await contextFor(user.id), { name, groupLabel: group })
     },
     async editCategory({ category, name, group }) {
-      const found = (await listCategories(user.id)).find((c) => c.name === category)
+      const context = await contextFor(user.id)
+      const found = (await categories(context, {})).find((c) => c.name === category)
       if (!found) throw new Error(`no category named "${category}"`)
-      await editCategory(user.id, found.id, { name, groupLabel: group })
+      await editCategory(context, { id: found.id, name, groupLabel: group })
     },
     async readCategories() {
-      return sortCategories(await listCategories(user.id)).map((c) => ({ name: c.name, group: c.groupLabel }))
+      const listed = await categories(await contextFor(user.id), {})
+      return sortCategories(listed).map((c) => ({ name: c.name, group: c.groupLabel }))
     },
     async createActor(name) {
       await createActor(await contextFor(user.id), { name })
@@ -75,12 +81,11 @@ export function catalogSteps({ user, accountId }: PreparationContext): Partial<S
       return { movements: count, since }
     },
     async declareExpenseToUnknownPayee({ account, amount, payee, on }) {
-      const created = await createActor(await contextFor(user.id), { name: payee })
-      await declareMovement(user.id, {
+      await declareMovement(await contextFor(user.id), {
         happenedOn: on,
-        amount: amountOf(amount),
+        ...amount,
         sourceAccountId: await accountId(account),
-        targetActorId: created.id,
+        targetActor: { name: payee, create: true },
       })
     },
   }
