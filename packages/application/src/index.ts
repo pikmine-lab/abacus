@@ -45,6 +45,7 @@ export {
 } from './entry.ts'
 export type { Amount } from './fields.ts'
 export { catchUpCashEntries } from './maintenance/cash-entries.ts'
+export { catchUp } from './maintenance/payments.ts'
 export type { InstrumentVenue } from './queries/instrument.venues.ts'
 export type { InstrumentHit } from './queries/instruments.search.ts'
 export {

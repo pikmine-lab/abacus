@@ -1,4 +1,4 @@
-import { catchUpCashEntries, logEvent } from '@abacus/application'
+import { catchUp as catchUpAll, logEvent } from '@abacus/application'
 
 /**
  * What the server does once when it starts, and whether it is done, which
@@ -19,7 +19,7 @@ export const isReady = (): boolean => state.abacusIsReady === true
 
 /** Never rejects: nobody waits for it. */
 export async function catchUp(
-  work: () => Promise<unknown> = catchUpCashEntries,
+  work: () => Promise<unknown> = catchUpAll,
   [pause, ...others]: readonly number[] = PAUSES_MS,
 ): Promise<void> {
   try {
@@ -27,7 +27,7 @@ export async function catchUp(
     state.abacusIsReady = true
   } catch (error) {
     const { code } = error as { code?: string }
-    logEvent('cash_entries_not_caught_up', { ...(code && { code }) })
+    logEvent('not_caught_up', { ...(code && { code }) })
     if (pause !== undefined) setTimeout(() => void catchUp(work, others), pause)
   }
 }

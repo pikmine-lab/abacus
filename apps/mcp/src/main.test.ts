@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { after, before, test } from 'node:test'
+import { after, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { closeDb, db } from '@abacus/core/db'
 import { assertTestDatabase } from '@abacus/test-harness/database'
@@ -9,15 +9,25 @@ import { assertTestDatabase } from '@abacus/test-harness/database'
 assertTestDatabase(process.env.DATABASE_URL ?? 'postgresql://unset/')
 
 const PERSON = 'main-person'
+const OTHER = 'main-other'
 
 async function empty(): Promise<void> {
+  await db()`delete from ledger.movement where user_id = ${PERSON}`
+  await db()`delete from commitments.commitment where user_id in (${PERSON}, ${OTHER})`
   await db()`delete from investment_operation where user_id = ${PERSON}`
   await db()`delete from ledger.cash_entry where user_id = ${PERSON}`
-  await db()`delete from ledger.account where user_id = ${PERSON}`
-  await db()`delete from auth_user where id = ${PERSON}`
+  await db()`delete from ledger.account where user_id in (${PERSON}, ${OTHER})`
+  await db()`delete from ledger.actor where user_id in (${PERSON}, ${OTHER})`
+  await db()`delete from auth_user where id in (${PERSON}, ${OTHER})`
 }
 
-before(empty)
+beforeEach(async () => {
+  await empty()
+  await db()`
+    insert into auth_user (id, name, email, "emailVerified")
+    values (${PERSON}, 'main', 'main-person@test.local', true), (${OTHER}, 'other', 'main-other@test.local', true)
+  `
+})
 after(async () => {
   await empty()
   await closeDb()
@@ -26,26 +36,26 @@ after(async () => {
 /** Starts the server as the image does, until it listens or stops. */
 async function start(
   env: Record<string, string> = {},
-): Promise<{ listens: boolean; exitCode: number | null }> {
+): Promise<{ listens: boolean; exitCode: number | null; said: string }> {
   const server = spawn(process.execPath, [fileURLToPath(new URL('main.ts', import.meta.url))], {
     env: { ...process.env, PORT: '0', ...env },
-    stdio: ['ignore', 'pipe', 'ignore'],
+    stdio: ['ignore', 'pipe', 'pipe'],
   })
-  const stopped = once(server, 'exit')
+  const stopped = once(server, 'close')
+  let said = ''
+  server.stderr.on('data', (text) => {
+    said += text
+  })
   let listens = false
   for await (const line of server.stdout) {
     listens = String(line).includes('listening')
     if (listens) server.kill()
   }
   await stopped
-  return { listens, exitCode: server.exitCode }
+  return { listens, exitCode: server.exitCode, said }
 }
 
 test('the server answers once the operations recorded without an entry have theirs', async () => {
-  await db()`
-    insert into auth_user (id, name, email, "emailVerified")
-    values (${PERSON}, 'main', 'main-person@test.local', true)
-  `
   await db()`
     with broker as (
       insert into ledger.account (user_id, name, behavior) values (${PERSON}, 'Broker', 'investment') returning id
@@ -60,10 +70,53 @@ test('the server answers once the operations recorded without an entry have thei
   )
 })
 
-test('the server stops when it cannot catch them up, and never listens', async () => {
+/** A movement tied to a commitment of `owner` on its own row alone, as an image that ignores the payments writes it. */
+async function paidAlone(owner: string): Promise<void> {
+  await db()`
+    with account as (
+      insert into ledger.account (user_id, name, behavior)
+      values (${PERSON}, 'Everyday', 'payment'), (${OTHER}, 'Everyday', 'payment') returning id, user_id
+    ), actor as (
+      insert into ledger.actor (user_id, name) values (${PERSON}, 'Shop'), (${OTHER}, 'Shop') returning id, user_id
+    ), commitment as (
+      insert into commitments.commitment (user_id, kind, label, actor_id, account_id, amount, period_unit, next_due_on)
+      select user_id, 'subscription', 'Rent', actor.id, account.id, 900, 'month', '2026-04-01'
+      from account join actor using (user_id) where user_id = ${owner}
+      returning id
+    )
+    insert into ledger.movement (user_id, happened_on, amount, source_account_id, target_actor_id, commitment_id)
+    select user_id, '2026-03-01', 900, account.id, actor.id, commitment.id
+    from account join actor using (user_id) cross join commitment where user_id = ${PERSON}
+  `
+}
+
+const payments = async () => {
+  const [row] = await db()<[{ count: number }]>`
+    select count(*)::int as count from commitments.payment p
+    join ledger.movement m on m.id = p.movement_id and m.commitment_id = p.commitment_id
+    where m.user_id = ${PERSON}
+  `
+  return row.count
+}
+
+test('the server answers once the commitments paid without their payment have it', async () => {
+  await paidAlone(PERSON)
+  assert.equal(await payments(), 0)
+  assert.equal((await start()).listens, true)
+  assert.equal(await payments(), 1)
+})
+
+test('the server stops when a payment cannot be caught up, says why, and never listens', async () => {
+  await paidAlone(OTHER)
+  const { said, ...stopped } = await start()
+  assert.deepEqual(stopped, { listens: false, exitCode: 1 })
+  assert.match(said, /commitment_not_found/)
+  assert.equal(await payments(), 0)
+})
+
+test('the server stops when the database does not answer, and never listens', async () => {
   // Nothing answers on this port.
-  assert.deepEqual(await start({ DATABASE_URL: 'postgresql://nobody@127.0.0.1:1/nothing' }), {
-    listens: false,
-    exitCode: 1,
-  })
+  const { said, ...stopped } = await start({ DATABASE_URL: 'postgresql://nobody@127.0.0.1:1/nothing' })
+  assert.deepEqual(stopped, { listens: false, exitCode: 1 })
+  assert.match(said, /ECONNREFUSED/)
 })
