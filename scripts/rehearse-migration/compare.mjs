@@ -68,6 +68,7 @@ const COMMITMENT_CHECKS = [
   ['Attendu en retour', perCommitment(({ expectedBack }) => expectedBack)],
   ['Avancement des financements', perCommitment(({ progress }) => progress)],
   ['Réserves et couvertures', perCommitment(({ reserve, coverage }) => ({ reserve, coverage }))],
+  ['Ce que disent les listes', perCommitment(({ listed }) => listed)],
 ]
 
 const NOBODY = { accounts: [], curve: {}, months: [], commitments: [] }

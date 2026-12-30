@@ -17,6 +17,17 @@ function commitments() {
       progress: null,
       reserve: null,
       coverage: null,
+      listed: {
+        nextDueOn: '2026-03-01',
+        accountId: CURRENT,
+        nextAccountMove: { accountId: SHARES, effectiveOn: '2026-05-01' },
+        cancelledOn: null,
+        settledOn: null,
+        cardId: 'd1',
+        assetId: null,
+        targetAccountId: null,
+        remainingDueEur: null,
+      },
     },
     {
       id: SOFA,
@@ -32,6 +43,17 @@ function commitments() {
       },
       reserve: { received: '50.00', drawn: '33.33', remaining: '16.67', releasedOn: null },
       coverage: { covered: '33.33', ahead: '16.67', refunds: null },
+      listed: {
+        nextDueOn: '2026-03-05',
+        accountId: CURRENT,
+        nextAccountMove: null,
+        cancelledOn: null,
+        settledOn: null,
+        cardId: null,
+        assetId: 'e1',
+        targetAccountId: SHARES,
+        remainingDueEur: 66.67,
+      },
     },
   ]
 }
@@ -141,6 +163,17 @@ test('anything else that moves on a commitment is a gap, named by the commitment
     ['Réserves et couvertures', 1, (c) => (c.reserve = null)],
     ['Réserves et couvertures', 1, (c) => (c.coverage.covered = '33.34')],
     ['Réserves et couvertures', 1, (c) => (c.coverage.refunds = { covered: '1.00', ahead: '0.00' })],
+    ['Ce que disent les listes', 0, (c) => (c.listed.nextDueOn = '2026-03-02')],
+    ['Ce que disent les listes', 0, (c) => (c.listed.accountId = SHARES)],
+    ['Ce que disent les listes', 0, (c) => (c.listed.nextAccountMove = null)],
+    ['Ce que disent les listes', 0, (c) => (c.listed.nextAccountMove.accountId = CURRENT)],
+    ['Ce que disent les listes', 0, (c) => (c.listed.nextAccountMove.effectiveOn = '2026-05-02')],
+    ['Ce que disent les listes', 0, (c) => (c.listed.cancelledOn = '2026-02-01')],
+    ['Ce que disent les listes', 0, (c) => (c.listed.cardId = null)],
+    ['Ce que disent les listes', 1, (c) => (c.listed.settledOn = '2026-02-01')],
+    ['Ce que disent les listes', 1, (c) => (c.listed.assetId = null)],
+    ['Ce que disent les listes', 1, (c) => (c.listed.targetAccountId = CURRENT)],
+    ['Ce que disent les listes', 1, (c) => (c.listed.remainingDueEur = 66.66)],
   ]
   for (const [title, at, change] of changes) {
     const changed = after()
@@ -161,6 +194,7 @@ test('a commitment that is gone, or that appears, is a gap in every check of com
     'Attendu en retour',
     'Avancement des financements',
     'Réserves et couvertures',
+    'Ce que disent les listes',
   ]
   assert.deepEqual(Object.keys(gapsOf(compare(before(), without))), titles)
   assert.deepEqual(Object.keys(gapsOf(compare(without, after()))), titles)
@@ -184,6 +218,7 @@ test('an account, a curve or a person that is gone, or that appears, is a gap', 
     'Attendu en retour',
     'Avancement des financements',
     'Réserves et couvertures',
+    'Ce que disent les listes',
   ])
 })
 

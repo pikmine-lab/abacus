@@ -256,6 +256,7 @@ test('the demo goes through, a second run beside it: everything is identical, no
         'Attendu en retour : identique',
         'Avancement des financements : identique',
         'Réserves et couvertures : identique',
+        'Ce que disent les listes : identique',
         'Liens : identique',
         'Autres valeurs enregistrées : identique',
         'Valeurs que les nouvelles bornes refusent : aucune',
@@ -313,12 +314,18 @@ test('a schedule, a share or a reserve that changes shows in what the commitment
      where id = (select id from financing_installment where movement_id is null
                  order by commitment_id, position limit 1);
      update advance_share set amount = amount - 1 where per_occurrence;
-     update ledger.movement set amount = amount + 1 where reserves_commitment_id is not null;`,
+     update ledger.movement set amount = amount + 1 where reserves_commitment_id is not null;
+     update commitment set next_due_on = next_due_on + 1 where kind = 'subscription';`,
   )
   const { code, output, last } = await rehearse(backup, { from })
   assert.equal(code, 1, output)
   assert.match(last, REFUSED)
-  for (const title of ['Attendu en retour', 'Avancement des financements', 'Réserves et couvertures'])
+  for (const title of [
+    'Attendu en retour',
+    'Avancement des financements',
+    'Réserves et couvertures',
+    'Ce que disent les listes',
+  ])
     assert.match(
       output,
       new RegExp(`^${title} : \\d+ écarts?\\n {2}engagement [0-9a-f-]{36}, utilisateur \\w+$`, 'm'),

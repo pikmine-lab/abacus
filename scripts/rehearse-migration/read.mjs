@@ -80,6 +80,19 @@ async function commitmentsOf(commitments, userId, today) {
       },
       reserve,
       coverage: progress?.coverage ?? null,
+      // What a list says of it besides its figures: most of it is computed on
+      // read, so the comparison of stored rows does not cover it.
+      listed: {
+        nextDueOn,
+        accountId: commitment.accountId,
+        nextAccountMove: commitment.nextAccountMove,
+        cancelledOn: commitment.cancelledOn,
+        settledOn: commitment.settledOn,
+        cardId: commitment.cardId,
+        assetId: commitment.assetId,
+        targetAccountId: commitment.targetAccountId,
+        remainingDueEur: progress?.remainingDueEur ?? null,
+      },
     }
   })
 }
