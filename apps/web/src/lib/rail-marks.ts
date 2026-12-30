@@ -1,7 +1,7 @@
 import type { CommitmentRead } from '@abacus/application'
 import { addPeriod } from '@abacus/application/vocabulary'
 import type { ScheduleLine } from '@/components/financing-schedule-form'
-import { daysBetween } from '@/lib/utils'
+import { daysBetween } from './utils.ts'
 
 /*
  * Kept out of the rail's client module: a server page importing a value from
@@ -21,8 +21,8 @@ export interface RailMark {
  * What a line's rail places: the occurrences that reached their date and wait,
  * those that fall within the rail's window, and the first one past it when
  * nothing ahead falls inside. A financing reads its written plan, since an
- * uneven plan is not a period apart; an open-ended commitment steps from its
- * next due date by its own rhythm.
+ * uneven plan is not a period apart, the oldest first whatever the order of its
+ * lines; an open-ended commitment steps from its next due date by its own rhythm.
  */
 export function railMarks(
   c: Pick<CommitmentRead, 'nextDueOn' | 'periodUnit' | 'periodCount'>,
@@ -33,7 +33,10 @@ export function railMarks(
   const withNext = (marks: RailMark[], next: RailMark | undefined) =>
     next && !marks.some((m) => m.dueOn > now) ? [...marks, next] : marks
   if (schedule) {
-    const unpaid = schedule.filter((i) => !i.paid).map((i) => ({ dueOn: i.dueOn }))
+    const unpaid = schedule
+      .filter((i) => !i.paid)
+      .map((i) => ({ dueOn: i.dueOn }))
+      .toSorted((a, b) => a.dueOn.localeCompare(b.dueOn))
     return withNext(
       unpaid.filter((m) => within(m.dueOn)),
       unpaid.find((m) => !within(m.dueOn)),
