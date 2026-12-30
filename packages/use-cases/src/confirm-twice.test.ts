@@ -95,6 +95,10 @@ const forms = (page: Page, commitmentId: string) =>
     .locator('form')
     .filter({ has: page.locator(`[name="commitmentId"][value="${commitmentId}"]`) })
 
+/** The lines to confirm of a commitment, told by its name: one that waits for another has no form. */
+const linesNamed = (page: Page, label: string) =>
+  toConfirm(page).getByText(label, { exact: true }).locator('xpath=../..')
+
 /** A gesture a page has sent, and the line of the occurrence it is about. */
 interface Sent {
   page: Page
@@ -173,7 +177,7 @@ test('a page left open settles no other occurrence than the one it shows', async
   // one went through, nothing of the refusal is left, for a reload to say again.
   assert.equal(await answer(await confirm(leftOpen, id)), null)
   await leftOpen.reload()
-  await toConfirm(leftOpen).getByText('attendu le 05/06/26').waitFor()
+  assert.equal(await forms(leftOpen, id).locator('[name="dueOn"]').inputValue(), '2026-06-05')
   assert.equal(await refusal(leftOpen).count(), 0)
   assert.deepEqual(await paid(id), ['2026-04-05 30.00', '2026-05-05 30.00'])
 })
@@ -228,8 +232,8 @@ test('of two installments due the same day, the first is confirmed, then the sec
   assert.deepEqual(await offered(page).evaluateAll((fields) => fields.map((field) => field.value)), [
     '100,00',
   ])
-  await toConfirm(page).getByText('prélèvement de 250,00 € sur Compte courant').waitFor()
-  assert.equal(await toConfirm(page).getByText('après l’échéance du 01/06/26').count(), 1)
+  const waiting = linesNamed(page, 'Cuisine').filter({ hasText: 'après l’échéance du 01/06/26' })
+  await waiting.getByText('prélèvement de 250,00 € sur Compte courant').waitFor()
 
   await confirm(page, id)
   await offered(page).and(page.locator('[value="250,00"]')).waitFor()

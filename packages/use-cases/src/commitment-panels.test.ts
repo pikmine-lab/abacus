@@ -37,6 +37,8 @@ let card: string
 let leisure: string
 let home: string
 
+const KNOWN_FUNDS = ['Fonds Europe', 'Fonds Monde']
+
 const named = (name: string) => ({ name, create: true })
 
 before(async () => {
@@ -45,6 +47,9 @@ before(async () => {
   arrange = preparation.steps as Steps
   await arrange.createAccount({ name: 'Compte courant', opening: eur('5000.00'), openedOn: '2026-01-01' })
   await arrange.createInvestmentAccount({ name: 'PEA' })
+  await arrange.createInvestmentAccount({ name: 'Assurance vie' })
+  // Known from the start: a panel opens on a fund already known, whichever test runs first.
+  for (const name of KNOWN_FUNDS) await arrange.followUnquotedAsset({ name, nature: 'fund' })
   await arrange.createCategory({ name: 'Loisirs' })
   await arrange.createCategory({ name: 'Maison' })
   await arrange.createActivity({ name: 'Atelier', kind: 'business' })
@@ -164,7 +169,7 @@ test('the schedule a financing is declared with is the one its panel previewed',
 })
 
 test('a fund looked up in the panel of a placement is followed once the placement is declared', async () => {
-  const followed = async () => (await arrange.readFollowedAssets()).map(({ name }) => name)
+  const followed = async () => (await arrange.readFollowedAssets()).map(({ name }) => name).toSorted()
   await open('/investments')
   await page.getByRole('button', { name: 'Programmer un versement' }).click()
   const panel = page.getByRole('dialog', { name: 'Versement programmé' })
@@ -175,16 +180,17 @@ test('a fund looked up in the panel of a placement is followed once the placemen
   }
   await panel.getByRole('textbox', { name: 'Nom' }).fill('Versement Monde')
   await panel.getByRole('textbox', { name: 'Montant par période' }).fill('200')
+  await panel.getByRole('button', { name: 'Changer', exact: true }).click()
   await panel.locator('[cmdk-input]').fill('Amundi MSCI World')
   await panel.locator('[cmdk-item][data-value^="new:"]').first().click()
 
   await declare('PEA')
   await panel.getByText('Un versement va d’un compte vers un autre : ces deux-là sont le même.').waitFor()
-  assert.deepEqual(await followed(), [])
+  assert.deepEqual(await followed(), KNOWN_FUNDS)
 
   await declare('Compte courant')
   await panel.getByText(/✓/).waitFor()
-  assert.deepEqual(await followed(), ['Amundi MSCI World'])
+  assert.deepEqual(await followed(), ['Amundi MSCI World', ...KNOWN_FUNDS])
   assert.equal((await listed('Versement Monde')).amount.amount, '200.00')
 })
 
@@ -226,9 +232,6 @@ test('a field emptied in a correction no longer holds anything', async () => {
 })
 
 test('the correction of a placement writes what it buys, where, and how often, and nothing else', async () => {
-  await arrange.createInvestmentAccount({ name: 'Assurance vie' })
-  for (const name of ['Fonds Monde', 'Fonds Europe'])
-    await arrange.followUnquotedAsset({ name, nature: 'fund' })
   await arrange.createInvestmentPlan({
     label: 'Versement mensuel',
     from: 'Compte courant',
@@ -257,8 +260,7 @@ test('the correction of a placement writes what it buys, where, and how often, a
     ...{ ...before, monthlyEur, label: 'Versement Europe', targetAccountId: target },
     ...{ assetId: after.assetId, periodUnit: 'week' },
   })
-  await line(before.id).getByText('Assurance vie').first().waitFor({ state: 'attached' })
-  assert.match(await line(before.id).innerText(), /Fonds Europe/)
+  await line(before.id).filter({ hasText: 'Assurance vie' }).filter({ hasText: 'Fonds Europe' }).waitFor()
 })
 
 test('a share stated with a commitment is kept as said, and changed by its correction', async () => {
@@ -297,9 +299,14 @@ test('a share stated with a commitment is kept as said, and changed by its corre
   await open('/recurring-expenses')
   const { id } = await listed('Voyage')
   const { panel, save } = await correcting(id, 'Voyage')
-  const amounts = panel.getByRole('textbox', { name: 'Sa part (€)' })
-  assert.deepEqual(await amounts.evaluateAll((fields) => fields.map((field) => field.value)), ['50,5', '300'])
-  await amounts.first().fill('60')
+  const partOf = (name: string) =>
+    panel
+      .getByRole('button', { name: `Retirer la part de ${name}`, exact: true })
+      .locator('xpath=../..')
+      .getByRole('textbox', { name: 'Sa part (€)' })
+  assert.equal(await partOf('Camille').inputValue(), '50,5')
+  assert.equal(await partOf('Nora').inputValue(), '300')
+  await partOf('Camille').fill('60')
   await save()
   assert.deepEqual(await shares('Voyage'), [
     ['60.00', true],
