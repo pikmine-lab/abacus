@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict'
+import { after, before, test } from 'node:test'
+import {
+  accounts,
+  categories,
+  commitments,
+  contextFor,
+  createCard,
+  createSubscription,
+  financingSchedule,
+} from '@abacus/application'
+import { eur, type Steps } from '@abacus/use-case-language'
+import { signedInPage } from '@abacus/web/driver'
+import { preparationDriver } from './drivers.ts'
+import { newUser } from './environment/accounts.ts'
+import { environment } from './environment/index.ts'
+
+/**
+ * What the panels of a commitment write is what they show: the schedule they
+ * preview, the fields a correction empties, and the question a confirmation
+ * asks of an amount that is not the expected one.
+ */
+
+type Session = Awaited<ReturnType<typeof signedInPage>>
+type Page = Session['page']
+type Locator = ReturnType<Page['locator']>
+let preparation: Awaited<ReturnType<ReturnType<typeof preparationDriver>['open']>>
+let arrange: Steps
+let session: Session
+let page: Page
+let context: Awaited<ReturnType<typeof contextFor>>
+let checking: string
+let card: string
+let leisure: string
+
+const named = (name: string) => ({ name, create: true })
+
+before(async () => {
+  const user = await newUser()
+  preparation = await preparationDriver().open(user)
+  arrange = preparation.steps as Steps
+  await arrange.createAccount({ name: 'Compte courant', opening: eur('5000.00'), openedOn: '2026-01-01' })
+  await arrange.createCategory({ name: 'Loisirs' })
+  await arrange.createActivity({ name: 'Atelier', kind: 'business' })
+
+  context = await contextFor(user.id)
+  checking = (await accounts(context, {}))[0]?.id as string
+  const listed = await categories(context, {})
+  leisure = listed.find((category) => category.name === 'Loisirs')?.id as string
+  const visa = { name: 'Visa', accountId: checking, expiryMonth: '2029-09', debitMode: 'immediate' } as const
+  card = (await createCard(context, visa)).id
+  session = await signedInPage(environment(), user)
+  page = session.page
+})
+
+after(async () => {
+  await session?.close()
+  await preparation?.close()
+  await preparationDriver().shutdown?.()
+})
+
+const plain = (text: string) => text.replace(/[\u202f\u00a0]/g, ' ')
+
+const subscribe = async (label: string, more: Partial<Parameters<typeof createSubscription>[1]> = {}) => {
+  const { commitment } = await createSubscription(context, {
+    label,
+    actor: named('Fibre et Cie'),
+    accountId: checking,
+    amount: '40.00',
+    periodUnit: 'month',
+    firstDueOn: '2026-06-05',
+    ...more,
+  })
+  return commitment.id
+}
+
+const listed = async (label: string) => {
+  const found = (await commitments(context, {})).commitments.find((commitment) => commitment.label === label)
+  assert.ok(found, label)
+  return found
+}
+
+const chooseIn = async (panel: Locator, field: string, option: string | RegExp) => {
+  await panel.getByRole('combobox', { name: field, exact: true }).click()
+  await page.getByRole('option', { name: option }).click()
+}
+
+const open = (path: string) => page.goto(`${environment().webUrl}${path}`)
+
+const line = (id: string) => page.locator(`[data-commitment="${id}"]`)
+
+/** The correction of a commitment, opened from its line. */
+async function correcting(id: string, label: string) {
+  await line(id)
+    .getByRole('button', { name: `Actions sur ${label}`, exact: true })
+    .click()
+  await page.getByRole('menuitem', { name: 'Modifier' }).click()
+  const panel = page.getByRole('dialog', { name: label })
+  const choose = (field: string, option: string | RegExp) => chooseIn(panel, field, option)
+  const save = async () => {
+    await panel.getByRole('button', { name: 'Enregistrer' }).click()
+    await panel.waitFor({ state: 'detached' })
+  }
+  return { panel, choose, save }
+}
+
+/** The occurrence to confirm of a commitment. */
+const occurrence = (id: string) =>
+  page
+    .getByRole('region', { name: 'À confirmer', exact: true })
+    .locator('form')
+    .filter({ has: page.locator(`[name="commitmentId"][value="${id}"]`) })
+
+test('the schedule a financing is declared with is the one its panel previewed', async () => {
+  await open('/recurring-expenses')
+  await page.getByRole('button', { name: 'Ajouter', exact: true }).click()
+  const panel = page.getByRole('dialog', { name: 'Nouvelle dépense récurrente' })
+  await panel.getByRole('tab', { name: 'Paiement en X fois' }).click()
+  await panel.getByRole('textbox', { name: 'Ce qui est financé' }).fill('Canapé')
+  const creditor = panel.getByRole('combobox', { name: 'Acteur (qui prélève)' })
+  await creditor.fill('Meubles Martin')
+  await creditor.press('Tab')
+  await chooseIn(panel, 'Compte prélevé', 'Compte courant')
+  await panel.getByRole('textbox', { name: 'Montant total' }).fill('1000')
+  await panel.getByRole('textbox', { name: 'Nombre d’échéances' }).fill('3')
+  const preview = panel.getByText(/^3 échéances de/)
+  assert.equal(
+    plain(await preview.innerText()),
+    '3 échéances de 333,33 €, la dernière de 333,34 €, du 15/06/26 au 15/08/26.',
+  )
+
+  // The same lines, one by one, before going back to the computed plan.
+  await panel.getByRole('button', { name: 'Ajuster chaque échéance' }).click()
+  const amounts = panel.locator('input[name="installmentAmount"]')
+  const days = panel.locator('input[name="installmentDueOn"]')
+  const shown = await Promise.all(
+    [0, 1, 2].map(async (line) => ({
+      dueOn: await days.nth(line).inputValue(),
+      amount: await amounts.nth(line).inputValue(),
+    })),
+  )
+  await panel.getByRole('button', { name: 'Revenir au calcul' }).click()
+  await preview.waitFor()
+  await panel.getByRole('button', { name: 'Créer le financement' }).click()
+  await panel.getByText(/✓/).waitFor()
+
+  const { installments } = await financingSchedule(context, { id: (await listed('Canapé')).id })
+  assert.deepEqual(
+    installments.map(({ dueOn, amount }) => ({ dueOn, amount: amount.amount })),
+    shown,
+  )
+  assert.deepEqual(shown, [
+    { dueOn: '2026-06-15', amount: '333.33' },
+    { dueOn: '2026-07-15', amount: '333.33' },
+    { dueOn: '2026-08-15', amount: '333.34' },
+  ])
+})
+
+test('a field emptied in a correction no longer holds anything', async () => {
+  const id = await subscribe('Musique', {
+    categoryId: leisure,
+    cardId: card,
+    engagedUntil: '2026-12-31',
+    refundShares: [{ debtor: named('Alex'), amount: '10.00' }],
+  })
+  await arrange.correctCommitment({ commitment: 'Musique', activity: 'Atelier' })
+  const before = await listed('Musique')
+  assert.ok(before.activityId)
+  assert.deepEqual(
+    [before.categoryId, before.cardId, before.engagedUntil, before.shares.length],
+    [leisure, card, '2026-12-31', 1],
+  )
+
+  await open('/recurring-expenses')
+  const { panel, choose, save } = await correcting(id, 'Musique')
+  await choose('Catégorie', '(aucune)')
+  await choose('Activité', '(perso)')
+  await choose('Payé avec', /^aucune carte/)
+  await panel.getByRole('button', { name: /^Engagé jusqu’au/ }).click()
+  await page
+    .getByRole('button', { name: /31 décembre 2026/ })
+    .last()
+    .click()
+  await panel.getByRole('button', { name: 'Retirer la part de Alex' }).click()
+  await save()
+
+  const after = await listed('Musique')
+  assert.deepEqual([after.categoryId, after.activityId, after.cardId], [null, null, null])
+  assert.deepEqual([after.engagedUntil, after.shares], [null, []])
+  assert.deepEqual(
+    [after.actorId, after.nextDueOn, after.amount],
+    [before.actorId, before.nextDueOn, before.amount],
+  )
+})
+
+test('an amount that is not the expected one asks whether it is the new usual one', async () => {
+  const expense = await subscribe('Électricité')
+  await open('/recurring-expenses')
+  const amount = occurrence(expense).getByRole('textbox', { name: 'Montant réellement prélevé' })
+  const question = occurrence(expense).getByRole('checkbox')
+  const said = async () => {
+    const text = plain(await occurrence(expense).locator('label').innerText())
+    const tone = occurrence(expense).locator('label .text-good, label .text-destructive')
+    return [text, (await tone.getAttribute('class')) ?? '']
+  }
+
+  assert.equal(await amount.inputValue(), '40,00')
+  assert.equal(await question.count(), 0)
+  await amount.fill('45,5')
+  assert.equal(await question.isChecked(), false)
+  assert.deepEqual(await said(), ['écart de +5,50 € : c’est le nouveau montant habituel', 'text-destructive'])
+  await amount.fill('38')
+  assert.deepEqual(await said(), ['écart de −2,00 € : c’est le nouveau montant habituel', 'text-good'])
+  for (const expected of ['40', '']) {
+    await amount.fill(expected)
+    assert.equal(await question.count(), 0, `"${expected}"`)
+  }
+
+  // Left unticked, it is that month's; ticked, it is every later one's.
+  await amount.fill('45')
+  await occurrence(expense).getByRole('button', { name: 'Confirmer' }).click()
+  await occurrence(expense).waitFor({ state: 'detached' })
+  assert.equal((await listed('Électricité')).amount.amount, '40.00')
+
+  const rising = await subscribe('Eau')
+  await open('/recurring-expenses')
+  await occurrence(rising).getByRole('textbox', { name: 'Montant réellement prélevé' }).fill('45')
+  await occurrence(rising).getByRole('checkbox').check()
+  await occurrence(rising).getByRole('button', { name: 'Confirmer' }).click()
+  await occurrence(rising).waitFor({ state: 'detached' })
+  assert.equal((await listed('Eau')).amount.amount, '45.00')
+})
+
+test('more than expected is good news on an income', async () => {
+  const income = await subscribe('Salaire', { direction: 'incoming', amount: '2000.00' })
+  await open('/recurring-income')
+  await occurrence(income).getByRole('textbox', { name: 'Montant réellement reçu' }).fill('2100')
+  const label = occurrence(income).locator('label')
+  assert.equal(plain(await label.innerText()), 'écart de +100,00 € : c’est le nouveau montant habituel')
+  assert.equal(await label.locator('.text-good').count(), 1)
+})
