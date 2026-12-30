@@ -4,6 +4,8 @@ import {
   contextFor,
   createAccount,
   createActor,
+  createCard,
+  createCategory,
   declareMovement,
   listActors,
   Refusal,
@@ -12,7 +14,7 @@ import {
 } from '@abacus/application'
 import { db } from '@abacus/core/db'
 import { createActivity } from '@abacus/core/services/catalog'
-import { confirmNextOccurrence, createSubscription } from '@abacus/core/services/commitments'
+import { confirmNextOccurrence, createFinancing, createSubscription } from '@abacus/core/services/commitments'
 import { declareInvoice, settleInvoice } from '@abacus/core/services/invoices'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { AuthInfo } from '@modelcontextprotocol/server'
@@ -182,6 +184,342 @@ test('list_movements names the invoice an income settles, and the balance check 
     },
     { activity: 'Freelance', commitment: undefined, invoice: undefined, origin: 'balanceCheck' },
   ])
+})
+
+test('list_movements gives every field of each kind of movement, and no other', async () => {
+  const userId = await seedUser()
+  const person = await contextFor(userId)
+  const opened = { openingBalance: '1000', openedOn: '2026-01-01' }
+  const checking = await createAccount(person, { name: 'Courant', behavior: 'payment', ...opened })
+  const savings = await createAccount(person, { name: 'Épargne', behavior: 'savings', ...opened })
+  const pro = await createAccount(person, { name: 'Pro', behavior: 'payment', ...opened })
+  const freelance = await createActivity(userId, {
+    name: 'Freelance',
+    kind: 'business',
+    startedOn: '2026-01-01',
+    vatRegistered: true,
+    accountIds: [pro.id],
+  })
+  const card = { accountId: checking.id, expiryMonth: '2099-01' }
+  const debit = await createCard(person, { ...card, name: 'Visa', debitMode: 'immediate' })
+  const gold = await createCard(person, {
+    ...card,
+    name: 'Gold',
+    debitMode: 'deferred',
+    statementDay: 25,
+    debitDay: 27,
+    statementShift: 'none',
+    debitShift: 'none',
+  })
+  const food = await createCategory(person, { name: 'Food' })
+  const shop = await createActor(person, { name: 'Shop' })
+  const acme = await createActor(person, { name: 'ACME', activityId: freelance.id })
+  const gym = await createActor(person, { name: 'Gym' })
+  const paul = await createActor(person, { name: 'Paul' })
+  const spend = async (
+    happenedOn: string,
+    amount: string,
+    more: Partial<Parameters<typeof declareMovement>[1]> = {},
+  ) =>
+    (
+      await declareMovement(person, {
+        happenedOn,
+        amount,
+        sourceAccountId: checking.id,
+        targetActor: { id: shop.id },
+        ...more,
+      })
+    ).movement
+  const receive = async (
+    happenedOn: string,
+    amount: string,
+    from: string,
+    more: Partial<Parameters<typeof declareMovement>[1]> = {},
+  ) =>
+    (
+      await declareMovement(person, {
+        happenedOn,
+        amount,
+        sourceActor: { id: from },
+        targetAccountId: checking.id,
+        ...more,
+      })
+    ).movement
+
+  const deferred = await spend('2026-01-26', '80', { cardId: gold.id })
+  const groceries = await spend('2026-03-01', '40.50', {
+    categoryId: food.id,
+    cardId: debit.id,
+    note: 'weekly',
+    accrualMonth: '2026-02',
+  })
+  const invoice = await declareInvoice(userId, {
+    activityId: freelance.id,
+    actorId: acme.id,
+    reference: 'F-2026-001',
+    issuedOn: '2026-03-01',
+    baseAmount: 1000,
+    vatRate: 0,
+  })
+  await settleInvoice(userId, invoice.id, { accountId: pro.id, date: '2026-03-02' })
+  const { movement: transfer } = await declareMovement(person, {
+    happenedOn: '2026-03-03',
+    amount: '100',
+    sourceAccountId: checking.id,
+    targetAccountId: savings.id,
+  })
+  const advance = await spend('2026-03-04', '90', {
+    refundShares: [{ debtor: { id: paul.id }, amount: '30' }],
+  })
+  const refund = await receive('2026-03-05', '10', paul.id, { refundsMovementId: advance.id })
+  const subscription = await createSubscription(userId, {
+    label: 'Gym membership',
+    actorId: gym.id,
+    accountId: checking.id,
+    amount: 32,
+    periodUnit: 'month',
+    firstDueOn: '2026-03-10',
+  })
+  const feeding = await receive('2026-03-09', '50', paul.id, { reservesCommitmentId: subscription.id })
+  const { movement: occurrence } = await confirmNextOccurrence(userId, subscription.id)
+  const abroad = await spend('2026-03-12', '12', { currency: 'USD', eurAmount: '11' })
+  const { movement: taxed } = await declareMovement(person, {
+    happenedOn: '2026-03-13',
+    amount: '120',
+    vatAmount: '20',
+    sourceAccountId: pro.id,
+    targetActor: { id: shop.id },
+    activityId: freelance.id,
+  })
+  const windfall = await receive('2026-03-14', '7', shop.id, { ghost: true })
+  const financing = await createFinancing(userId, {
+    label: 'Sofa',
+    actorId: shop.id,
+    accountId: checking.id,
+    totalAmount: 900,
+    installmentsTotal: 3,
+    firstDueOn: '2027-01-05',
+    refundShares: [{ debtorActorId: paul.id, amount: 300, perOccurrence: false }],
+  })
+  const claims = (await call(userId, 'list_outstanding_advances', {})).json() as {
+    claimId: string
+    advancedOn: { financing?: string }
+  }[]
+  const onSofa = claims.find((c) => c.advancedOn.financing)!
+  const sofaRefund = await receive('2026-03-15', '100', paul.id, { refundsShareId: onSofa.claimId })
+
+  const reply = await call(userId, 'list_movements', { sortBy: 'date', direction: 'asc' })
+
+  assert.equal(reply.isError, false, reply.text)
+  const listed = reply.json() as { movements: { id: string; claims?: { claimId: string }[] }[] }
+  const claimId = listed.movements.find((m) => m.id === advance.id)?.claims?.[0]?.claimId
+  const invoiced = listed.movements[2]!.id
+  const expense = { kind: 'expense', account: 'Courant', counterparty: 'Shop' }
+  const income = { kind: 'income', account: 'Courant', counterparty: 'Paul' }
+  assert.deepEqual(listed, {
+    order: 'date asc',
+    movements: [
+      {
+        ...expense,
+        id: deferred.id,
+        date: '2026-02-27',
+        purchasedOn: '2026-01-26',
+        awaitingDebit: true,
+        amount: 80,
+        card: 'Gold',
+      },
+      {
+        ...expense,
+        id: groceries.id,
+        date: '2026-03-01',
+        month: '2026-02',
+        amount: 40.5,
+        category: 'Food',
+        card: 'Visa',
+        note: 'weekly',
+      },
+      {
+        id: invoiced,
+        date: '2026-03-02',
+        kind: 'income',
+        amount: 1000,
+        account: 'Pro',
+        counterparty: 'ACME',
+        activity: 'Freelance',
+        invoice: { reference: 'F-2026-001', issuedOn: '2026-03-01' },
+      },
+      {
+        id: transfer.id,
+        date: '2026-03-03',
+        kind: 'transfer',
+        amount: 100,
+        account: 'Courant',
+        counterparty: 'Épargne',
+      },
+      {
+        ...expense,
+        id: advance.id,
+        date: '2026-03-04',
+        amount: 90,
+        claimState: 'open',
+        claims: [
+          { claimId, debtor: 'Paul', owed: 30, refunded: 10, state: 'open', lastRefundedOn: '2026-03-05' },
+        ],
+      },
+      { ...income, id: refund.id, date: '2026-03-05', amount: 10, claimId, refunds: advance.id },
+      {
+        ...income,
+        id: feeding.id,
+        date: '2026-03-09',
+        amount: 50,
+        forCommitment: 'Gym membership',
+        commitment: 'Gym membership',
+      },
+      {
+        ...expense,
+        id: occurrence.id,
+        date: '2026-03-10',
+        amount: 32,
+        counterparty: 'Gym',
+        drawnFromReserve: 32,
+        commitment: 'Gym membership',
+        origin: 'commitment',
+      },
+      { ...expense, id: abroad.id, date: '2026-03-12', amount: 11, paid: '12 USD' },
+      {
+        ...expense,
+        id: taxed.id,
+        date: '2026-03-13',
+        amount: 120,
+        account: 'Pro',
+        vatAmount: 20,
+        activity: 'Freelance',
+      },
+      { ...income, id: windfall.id, date: '2026-03-14', ghost: true, amount: 7, counterparty: 'Shop' },
+      {
+        ...income,
+        id: sofaRefund.id,
+        date: '2026-03-15',
+        amount: 100,
+        claimId: onSofa.claimId,
+        refundsFinancing: financing.label,
+        commitment: 'Sofa',
+      },
+    ],
+  })
+})
+
+/** Someone with a current account, a card on it and one shop. */
+async function shopper() {
+  const userId = await seedUser()
+  const person = await contextFor(userId)
+  const account = await createAccount(person, {
+    name: 'Courant',
+    behavior: 'payment',
+    openedOn: '2026-01-01',
+  })
+  const card = await createCard(person, {
+    name: 'Visa',
+    accountId: account.id,
+    expiryMonth: '2099-01',
+    debitMode: 'immediate',
+  })
+  const shop = await createActor(person, { name: 'Quincaillerie' })
+  const spend = (note: string, happenedOn = '2026-03-01', cardId?: string) =>
+    declareMovement(person, {
+      happenedOn,
+      amount: '10',
+      sourceAccountId: account.id,
+      targetActor: { id: shop.id },
+      note,
+      cardId,
+    })
+  const noted = async (args: Record<string, unknown> = {}) => {
+    const reply = await call(userId, 'list_movements', args)
+    assert.equal(reply.isError, false, reply.text)
+    return (reply.json() as { movements: { note?: string }[] }).movements.map(({ note }) => note)
+  }
+  return { userId, account, card, shop, person, spend, noted }
+}
+
+test('list_movements assumes no period: what is dated later than today comes too', async () => {
+  const { spend, noted } = await shopper()
+  await spend('past')
+  await spend('future', '2099-03-01')
+  assert.deepEqual(await noted(), ['future', 'past'])
+})
+
+test('list_movements by card keeps what it paid and what was credited back to it', async () => {
+  const { person, account, card, shop, spend, noted } = await shopper()
+  await spend('paid by card', '2026-03-01', card.id)
+  await spend('debited')
+  await declareMovement(person, {
+    happenedOn: '2026-03-02',
+    amount: '4',
+    sourceActor: { id: shop.id },
+    targetAccountId: account.id,
+    note: 'credited back',
+    cardId: card.id,
+  })
+  assert.deepEqual(await noted({ card: 'Visa' }), ['credited back', 'paid by card'])
+})
+
+test('list_movements takes an empty category or activity for no filter', async () => {
+  const { spend, noted } = await shopper()
+  await spend('one')
+  for (const args of [{ category: '' }, { activity: '' }, { account: '', actor: '', card: '', search: '' }])
+    assert.deepEqual(await noted(args), ['one'], JSON.stringify(args))
+})
+
+test('list_movements lists a hundred lines unless told otherwise, five hundred at most', async () => {
+  const { userId, spend, noted } = await shopper()
+  for (let i = 0; i < 101; i++) await spend(`${i}`)
+  assert.equal((await noted()).length, 100)
+  assert.equal((await noted({ limit: 500 })).length, 101)
+  for (const limit of [0, 501]) {
+    const reply = await call(userId, 'list_movements', { limit })
+    assert.equal(reply.isError, true, `limit ${limit}`)
+  }
+})
+
+test('list_movements refuses a day that does not exist and a search over 200 characters', async () => {
+  const { userId, spend, noted } = await shopper()
+  await spend('one')
+  assert.deepEqual(await noted({ search: 'x'.repeat(200) }), [])
+  for (const args of [
+    { from: '2026-02-31' },
+    { to: '2026-13-01', reading: 'accrual' },
+    { from: '0000-01-01' },
+    { search: 'x'.repeat(201) },
+    { search: 'a\0b' },
+  ]) {
+    const reply = await call(userId, 'list_movements', args)
+    assert.equal(reply.isError, true, JSON.stringify(args))
+  }
+})
+
+test('list_movements gives next only while a page remains, and after reads the following one', async () => {
+  const { userId, spend } = await shopper()
+  for (const day of [1, 2, 3]) await spend(`${day}`, `2026-03-0${day}`)
+  const page = async (args: Record<string, unknown>) => {
+    const reply = await call(userId, 'list_movements', args)
+    assert.equal(reply.isError, false, reply.text)
+    const { movements, next } = reply.json() as { movements: { note: string }[]; next?: string }
+    return { notes: movements.map(({ note }) => note), next }
+  }
+  // A page that holds the whole selection, to the line, promises no other.
+  const whole = await call(userId, 'list_movements', { limit: 3 })
+  assert.equal('next' in whole.json(), false)
+  const first = await page({ limit: 2 })
+  assert.deepEqual(first.notes, ['3', '2'])
+  assert.deepEqual(await page({ limit: 2, after: first.next }), { notes: ['1'], next: undefined })
+
+  // Altered, or given for another sort.
+  for (const args of [{ after: 'nowhere' }, { after: first.next, sortBy: 'amount' }]) {
+    const reply = await call(userId, 'list_movements', args)
+    assert.equal(reply.isError, true, JSON.stringify(args))
+    assert.equal(reply.text, REFUSALS.bad_cursor)
+  }
 })
 
 /** A user with `n` advanced expenses each paid back, and `n` invoices each settled. */

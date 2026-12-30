@@ -9,16 +9,17 @@ import {
   declareMovement,
   deleteMovement,
   listActors,
+  movements,
   preferences,
 } from '@abacus/application'
-import { ADVANCE_FILTERS, claimState, type ShareInput, shareState } from '@abacus/core/domain/advance'
+import { DEFAULT_MOVEMENT_SORT, MOVEMENT_SORTS } from '@abacus/application/vocabulary'
+import { ADVANCE_FILTERS, type ShareInput } from '@abacus/core/domain/advance'
 import { DomainError } from '@abacus/core/domain/errors'
 import { resolveSort } from '@abacus/core/domain/sort'
 import { closeShare, openClaims, removeShare, setShareSchedule } from '@abacus/core/services/advances'
 import { listActivities } from '@abacus/core/services/catalog'
 import { listCommitments } from '@abacus/core/services/commitments'
 import { listInvoices } from '@abacus/core/services/invoices'
-import { DEFAULT_MOVEMENT_SORT, listMovements, MOVEMENT_SORTS } from '@abacus/core/services/movements'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import {
@@ -351,7 +352,7 @@ export function registerMovementTools(server: McpServer, context: Context): void
     'list_movements',
     {
       description:
-        'Browses the movement history, filterable by period, type, account, actor, category, activity or card (all by name), and searchable by free text (search). Each line carries its account, its counterparty and its category, so what was declared can be read back and checked, plus month when it is attached to a month other than its own, ghost when it is left out of the analyses, and the card that paid it. date is the day the money moved: a purchase on a deferred-debit card carries the debit of its statement there and its purchase day in purchasedOn, and awaitingDebit when that statement is not validated yet, in which case date is the expected debit and the purchase counts in no balance. Use it to see what is already there before an entry, to find the id of a movement to repair with fix_movement, or to answer "how much did I spend at X". For grouped totals, prefer analyze_flows. The list comes back newest first unless sortBy says otherwise, and the answer repeats the order it used: the limit cuts the list after it is ordered, so sortBy: amount returns the biggest movements of the selection and not the most recent ones, which is how "my biggest expense of the month" is answered in one call. It is also where the history of advances is read, the ones already refunded or written off included: an advanced expense carries claims, one per person who owes part of it (claimId, debtor, the share owed, what came back so far, its state, the day of the last refund), and claimState, where the expense stands across them; an income paying one back carries refunds, the id of that expense, or refundsFinancing when it pays back a claim on a financing\'s total, with its claimId. An income received for a subscription or a financing carries forCommitment, and an occurrence that drew on that reserve drawnFromReserve, deducted from it in every net. list_outstanding_advances only lists the claims still open. A line also carries, only when it has them: activity, the activity it belongs to; commitment, the label of the commitment it is tied to (an occurrence of it, money received for it, the refund of a claim on its total or of a share of one of its occurrences); invoice, the reference (when it has one) and issue day of the invoice an income pays; origin, what wrote it: commitment for a confirmed occurrence, balanceCheck for the adjustment that settled a balance check gap.',
+        'Browses the movement history, filterable by period, type, account, actor, category, activity or card (all by name), and searchable by free text (search). Each line carries its account, its counterparty and its category, so what was declared can be read back and checked, plus month when it is attached to a month other than its own, ghost when it is left out of the analyses, and the card that paid it. date is the day the money moved: a purchase on a deferred-debit card carries the debit of its statement there and its purchase day in purchasedOn, and awaitingDebit when that statement is not validated yet, in which case date is the expected debit and the purchase counts in no balance. Use it to see what is already there before an entry, to find the id of a movement to repair with fix_movement, or to answer "how much did I spend at X". For grouped totals, prefer analyze_flows. The list comes back newest first unless sortBy says otherwise, and the answer repeats the order it used: the limit cuts the list after it is ordered, so sortBy: amount returns the biggest movements of the selection and not the most recent ones, which is how "my biggest expense of the month" is answered in one call. A selection longer than limit comes with next: call again with after set to it, the same filters and the same sort, to read the lines that follow; the last page has no next. To read a whole history, keep the date sort: in another one, a line whose amount or name is corrected between two calls can be missed. It is also where the history of advances is read, the ones already refunded or written off included: an advanced expense carries claims, one per person who owes part of it (claimId, debtor, the share owed, what came back so far, its state, the day of the last refund), and claimState, where the expense stands across them; an income paying one back carries refunds, the id of that expense, or refundsFinancing when it pays back a claim on a financing\'s total, with its claimId. An income received for a subscription or a financing carries forCommitment, and an occurrence that drew on that reserve drawnFromReserve, deducted from it in every net. list_outstanding_advances only lists the claims still open. A line also carries, only when it has them: activity, the activity it belongs to; commitment, the label of the commitment it is tied to (an occurrence of it, money received for it, the refund of a claim on its total or of a share of one of its occurrences); invoice, the reference (when it has one) and issue day of the invoice an income pays; origin, what wrote it: commitment for a confirmed occurrence, balanceCheck for the adjustment that settled a balance check gap.',
       inputSchema: z.object({
         from: isoDate.optional(),
         to: isoDate.optional(),
@@ -389,6 +390,12 @@ export function registerMovementTools(server: McpServer, context: Context): void
             'Keeps one side of the advance mechanism. open: advanced expenses someone still owes on; settled: every share back in full; written_off: nobody owes any more, one share having been closed short of it; refunds: the incomes that brought an advance back. from/to apply to each row\'s own date: an advance is selected on the day it was paid, a refund on the day the money landed, so "what X paid me back in September" is refunds with actor X over September',
           ),
         limit: z.number().int().min(1).max(500).optional().describe('Default 100'),
+        after: z
+          .string()
+          .optional()
+          .describe(
+            'The next of the previous answer, passed back with the same filters and the same sort: reads the lines that follow it. Absent: from the start',
+          ),
         sortBy: z
           .enum(['date', 'counterparty', 'account', 'category', 'amount'])
           .optional()
@@ -402,9 +409,10 @@ export function registerMovementTools(server: McpServer, context: Context): void
         // Absent, the window selects the way the user counts: asking for
         // August must return the August their screens show.
         const reading = f.reading ?? (await preferences(context, {})).reading
-        const category = clearable(f.category)
-        const activity = clearable(f.activity)
-        const movements = await listMovements(userId, {
+        // An empty name is no filter, where "none" selects what carries none.
+        const category = clearable(f.category || undefined)
+        const activity = clearable(f.activity || undefined)
+        const { movements: page, next } = await movements(context, {
           from: f.from,
           to: f.to,
           reading,
@@ -418,16 +426,17 @@ export function registerMovementTools(server: McpServer, context: Context): void
           advances: f.advances,
           limit: f.limit,
           sort,
+          after: f.after,
         })
         // A refund of a share advanced on an occurrence reaches the commitment
         // through that occurrence, which the list may not hold.
-        const tiedOnlyByTheExpense = movements.filter(
+        const tiedOnlyByTheExpense = page.filter(
           (m) => !m.commitmentId && !m.reservesCommitmentId && !m.refundsCommitmentId && m.refundsMovementId,
         )
         // Read in one query each, whatever the number of rows.
-        const invoiceIds = [...new Set(movements.flatMap((m) => (m.invoiceId ? [m.invoiceId] : [])))]
+        const invoiceIds = [...new Set(page.flatMap((m) => (m.invoiceId ? [m.invoiceId] : [])))]
         const expenseIds = [...new Set(tiedOnlyByTheExpense.map((m) => m.refundsMovementId!))]
-        const [accounts, { actors }, categories, activities, cards, commitments, invoices, expenses] =
+        const [accounts, { actors }, categories, activities, cards, commitments, invoices, refunded] =
           await Promise.all([
             accountsOf(context, {}),
             listActors(context, {}),
@@ -437,16 +446,18 @@ export function registerMovementTools(server: McpServer, context: Context): void
             // Ended ones included: an old occurrence still belongs to its commitment.
             listCommitments(userId, false),
             invoiceIds.length > 0 ? listInvoices(userId, { ids: invoiceIds }) : [],
-            expenseIds.length > 0 ? listMovements(userId, { ids: expenseIds, limit: expenseIds.length }) : [],
+            expenseIds.length > 0 ? movements(context, { ids: expenseIds, limit: expenseIds.length }) : null,
           ])
         const commitmentLabel = new Map(commitments.map((c) => [c.id, c.label]))
         const activityName = new Map(activities.map((a) => [a.id, a.name]))
         const invoiceById = new Map(invoices.map((i) => [i.id, i]))
         const expenseCommitment = new Map(
-          expenses.flatMap((e) => (e.commitmentId ? [[e.id, e.commitmentId] as const] : [])),
+          (refunded?.movements ?? []).flatMap((e) =>
+            e.commitmentId ? [[e.id, e.commitmentId] as const] : [],
+          ),
         )
         // The links the web's reading panel shows, each absent when the movement has none.
-        const links = (m: (typeof movements)[number]) => {
+        const links = (m: (typeof page)[number]) => {
           const commitmentId =
             m.commitmentId ??
             m.reservesCommitmentId ??
@@ -481,20 +492,20 @@ export function registerMovementTools(server: McpServer, context: Context): void
           // reading is no longer necessarily the one the caller passed, and a
           // list of "August" that says nothing cannot be read out loud.
           ...(f.from || f.to ? { reading } : {}),
-          movements: movements.map((m) => ({
+          movements: page.map((m) => ({
             id: m.id,
             date: m.happenedOn,
             // Absent unless a deferred card put its statement's debit in date.
             ...(m.purchasedOn ? { purchasedOn: m.purchasedOn } : {}),
             ...(m.awaitingDebit ? { awaitingDebit: true } : {}),
             // Absent when the movement counts in the month of its own date.
-            ...(m.accrualMonth ? { month: m.accrualMonth.slice(0, 7) } : {}),
+            ...(m.accrualMonth ? { month: m.accrualMonth } : {}),
             // Absent unless the movement is out of the analyses.
             ...(m.ghost ? { ghost: true } : {}),
             kind: m.kind,
-            amount: Number(m.amount),
+            amount: Number(m.amount.amount),
             // Declared in a foreign currency: amount is its EUR counter-value.
-            ...(m.originalCurrency ? { paid: `${Number(m.originalAmount)} ${m.originalCurrency}` } : {}),
+            ...(m.original ? { paid: `${Number(m.original.amount)} ${m.original.currency}` } : {}),
             // The owned account the money moved on; on a transfer, the one it left.
             account: accountName.get((m.sourceAccountId ?? m.targetAccountId)!),
             counterparty:
@@ -504,23 +515,23 @@ export function registerMovementTools(server: McpServer, context: Context): void
             category: m.categoryId ? categoryName.get(m.categoryId) : undefined,
             card: m.cardId ? cardName.get(m.cardId) : undefined,
             // Absent unless a VAT was stated inside the amount.
-            ...(m.vatAmount !== null ? { vatAmount: Number(m.vatAmount) } : {}),
+            ...(m.vat ? { vatAmount: Number(m.vat.amount) } : {}),
             // Absent unless the movement is an advance, or the refund of one.
-            ...(m.shares
+            ...(m.claimState
               ? {
-                  claimState: claimState(m),
+                  claimState: m.claimState,
                   claims: m.shares.map((share) => ({
                     claimId: share.id,
                     debtor: actorName.get(share.debtorActorId) ?? '?',
-                    owed: Number(share.amount),
-                    refunded: Number(share.refunded),
-                    state: shareState(share),
+                    owed: Number(share.amount.amount),
+                    refunded: Number(share.refunded.amount),
+                    state: share.state,
                     ...(share.lastRefundedOn ? { lastRefundedOn: share.lastRefundedOn } : {}),
                   })),
                 }
               : {}),
             // Absent unless the occurrence drew on its commitment's reserve.
-            ...(m.drawn ? { drawnFromReserve: Number(m.drawn) } : {}),
+            ...(m.drawn ? { drawnFromReserve: Number(m.drawn.amount) } : {}),
             ...(m.reservesCommitmentId ? { forCommitment: commitmentLabel.get(m.reservesCommitmentId) } : {}),
             ...(m.refundsShareId
               ? {
@@ -534,6 +545,8 @@ export function registerMovementTools(server: McpServer, context: Context): void
             ...links(m),
             note: m.note ?? undefined,
           })),
+          // Absent on the last page.
+          ...(next ? { next } : {}),
         })
       }),
   )
