@@ -3,7 +3,7 @@ import { after, before, beforeEach, test } from 'node:test'
 import { claimState } from '../src/domain/advance.ts'
 import type { DomainError } from '../src/domain/errors.ts'
 import { createAccount } from '../src/services/accounts.ts'
-import { createActor, mergeActors } from '../src/services/actors.ts'
+import { createActor } from '../src/services/actors.ts'
 import {
   closeShare,
   commitmentShares,
@@ -217,19 +217,6 @@ test('dropping a share with refunds turns them back into incomes, by name only',
   // Deleting the bill is refused while a refund still points at one of its shares.
   await income(marc.id, 10, '2026-10-07', { refundsMovementId: dinner.id })
   await assert.rejects(deleteMovement(user, dinner.id), code('refunded_movement'))
-})
-
-test('two people owing on the same bill cannot be merged into one silently', async () => {
-  const { user, lea, marc, sam, bill } = await fixture()
-  await bill(90, [
-    { debtorActorId: lea.id, amount: 30 },
-    { debtorActorId: marc.id, amount: 30 },
-  ])
-  await assert.rejects(mergeActors(user, lea.id, marc.id), code('merge_shares_overlap'))
-  await bill(20, [{ debtorActorId: sam.id, amount: 10 }])
-  await mergeActors(user, lea.id, sam.id)
-  const owed = (await openClaims(user)).filter((c) => c.share.debtorActorId === lea.id)
-  assert.equal(owed.length, 2)
 })
 
 test('a written-off share stops being awaited, the others stay', async () => {

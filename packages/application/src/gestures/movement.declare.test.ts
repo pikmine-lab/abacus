@@ -8,6 +8,7 @@ import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   accounts,
   type Context,
+  cardStatements,
   contextFor,
   createAccount,
   createActor,
@@ -179,6 +180,22 @@ test('a refused declaration leaves no movement, and none of the actors it had cr
 
   assert.deepEqual(await known(), [])
   assert.deepEqual(await listMovements(userId), [])
+})
+
+test('a refused link leaves no statement on the card either', async () => {
+  const { checking, card, shop } = await deferredCard()
+  await assert.rejects(
+    declared({
+      happenedOn: '2026-03-10',
+      amount: '120',
+      sourceAccountId: checking.id,
+      targetActor: { id: shop.id },
+      cardId: card.id,
+      vatAmount: '20',
+    }),
+    refusal('vat_needs_registered_activity'),
+  )
+  assert.deepEqual((await cardStatements(person, { cardId: card.id })).statements, [])
 })
 
 test('what cannot be read is refused by its own code, and nothing is written', async () => {

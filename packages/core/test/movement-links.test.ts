@@ -4,7 +4,7 @@ import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
 import { createAccount } from '../src/services/accounts.ts'
 import { createActor } from '../src/services/actors.ts'
-import { cardStatements, createCard } from '../src/services/cards.ts'
+import { createCard } from '../src/services/cards.ts'
 import { createActivity } from '../src/services/catalog.ts'
 import {
   confirmNextOccurrence,
@@ -282,15 +282,6 @@ for (const [code, what, link, unlink] of LINKS)
       [null, null, null],
     )
   })
-
-test('a refused link leaves no statement on the card either', async () => {
-  const f = await fixture()
-  await assert.rejects(
-    declareMovement(f.user, f.expense({ cardId: f.card.id, vatAmount: 20 })),
-    refused('vat_needs_registered_activity'),
-  )
-  assert.deepEqual(await cardStatements(f.user, f.card.id), [])
-})
 
 test('an expense takes the incomes that already paid it back, and is refunded on the spot', async () => {
   const f = await fixture()

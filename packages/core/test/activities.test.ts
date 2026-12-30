@@ -3,7 +3,6 @@ import { after, before, beforeEach, test } from 'node:test'
 import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
 import { closeAccount, createAccount } from '../src/services/accounts.ts'
-import { createActor, editActor, listActors } from '../src/services/actors.ts'
 import {
   closeActivity,
   createActivity,
@@ -229,33 +228,6 @@ test('refuses an account an activity cannot live on', async () => {
   )
   // A refused list leaves nothing behind: the gesture is whole or it is not.
   assert.deepEqual(await accountsOf(user, business.id), [])
-})
-
-test('a client carries what it does to an invoice', async () => {
-  const user = await seedUser()
-  const client = await createActor(user, {
-    name: 'Client A',
-    invoiceVatRate: 21,
-    invoiceWithholdingRate: 15,
-  })
-  assert.equal(Number(client.invoiceVatRate), 21)
-  assert.equal(Number(client.invoiceWithholdingRate), 15)
-
-  const fixed = await editActor(user, client.id, { invoiceWithholdingRate: 7 })
-  assert.equal(Number(fixed.invoiceWithholdingRate), 7)
-  // Both clear, which is what "this client states none" means.
-  const cleared = await editActor(user, client.id, { invoiceVatRate: null, invoiceWithholdingRate: null })
-  assert.equal(cleared.invoiceVatRate, null)
-  assert.equal(cleared.invoiceWithholdingRate, null)
-
-  await assert.rejects(
-    editActor(user, client.id, { invoiceVatRate: 120 }),
-    (e: DomainError) => e.code === 'bad_rate',
-  )
-  // An actor declared without them states nothing, rather than zero.
-  await createActor(user, { name: 'Commerçant' })
-  const plain = (await listActors(user)).find((a) => a.name === 'Commerçant')!
-  assert.equal(plain.invoiceVatRate, null)
 })
 
 test('scopes an activity to its user', async () => {

@@ -53,7 +53,12 @@ test('an actor is read with the names that also resolve to it', async () => {
 })
 
 test('a name gives the actor that answers to it, or the closest ones', async () => {
-  const martin = await createActor(person, { name: 'Boulangerie Martin', aliases: ['Martin'] })
+  const martin = await createActor(person, {
+    name: 'Boulangerie Martin',
+    aliases: ['Martin'],
+    invoiceVatRate: 20,
+    invoiceWithholdingRate: 15.5,
+  })
   await createActor(person, { name: 'Boulangerie Durand' })
   await createActor(stranger, { name: 'Boulangerie Marti' })
 
@@ -72,6 +77,9 @@ test('a name gives the actor that answers to it, or the closest ones', async () 
       ['Boulangerie Durand', []],
     ],
   )
+  // Whichever way it is reached, an actor comes with what it does to an invoice.
+  assert.deepEqual([martin.invoiceVatRate, martin.invoiceWithholdingRate], ['20.00', '15.50'])
+  assert.deepEqual([close[0]?.invoiceVatRate, close[0]?.invoiceWithholdingRate], ['20.00', '15.50'])
 
   assert.deepEqual(await listActors(person, { name: 'Xyz' }), { actors: [], close: [] })
   await assert.rejects(listActors(person, { name: ' ' }), refusal('invalid_input'))
