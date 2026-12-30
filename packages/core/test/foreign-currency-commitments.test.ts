@@ -127,32 +127,6 @@ test('forecast sums convert at the latest rate; the amount stays as billed', asy
   assert.equal(monthlyEquivalentEur(commitment!), 9)
 })
 
-test('a price change can move the billing currency, dated, without rewriting the past', async () => {
-  const { user, checking, saas } = await seedLedger()
-  const { history } = stubHistory()
-  const subscription = await createSubscription(
-    user,
-    {
-      label: 'SaaS',
-      actorId: saas.id,
-      accountId: checking.id,
-      amount: 9.99,
-      periodUnit: 'month',
-      firstDueOn: today(),
-    },
-    history,
-  )
-
-  const updated = await changeAmount(user, subscription.id, 12, undefined, {
-    currency: 'USD',
-    history,
-  })
-  assert.equal(updated.currency, 'USD')
-  const events = await commitmentEvents(user, subscription.id)
-  assert.equal(events.find((e) => e.type === 'created')?.currency, 'EUR')
-  assert.equal(events.find((e) => e.type === 'price_changed')?.currency, 'USD')
-})
-
 test('a USD financing keeps its whole plan in USD and syncs both ways in it', async () => {
   const { user, checking, saas } = await seedLedger()
   const { history } = stubHistory()

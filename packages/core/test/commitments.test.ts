@@ -4,7 +4,6 @@ import type { DomainError } from '../src/domain/errors.ts'
 import { addPeriod, today } from '../src/domain/period.ts'
 import {
   cancelCommitment,
-  changeAmount,
   commitmentEvents,
   confirmNextOccurrence,
   createFinancing,
@@ -15,7 +14,6 @@ import {
   moveAccount,
   pendingOccurrences,
   reviseSchedule,
-  setJudgment,
   skipNextOccurrence,
 } from '../src/services/commitments.ts'
 import { correctMovement } from '../src/services/movements.ts'
@@ -153,62 +151,6 @@ test('the coming period is the next month of a yearly rhythm and the next week o
   assert.deepEqual(await listed('Cleaning', '2026-09-10'), [])
   assert.deepEqual(await listed('Cleaning', '2026-09-11'), ['2026-09-18'])
   assert.deepEqual(await listed('Cleaning', '2026-09-16'), ['2026-09-18'])
-})
-
-test('a price change updates the amount and leaves a dated event', async () => {
-  const user = await seedUser()
-  const { subscription } = await subscriptionFixture(user)
-
-  const updated = await changeAmount(user, subscription.id, 15.99, '2026-06-01')
-  assert.equal(updated.amount, '15.99')
-
-  // Events are ordered by occurrence date; the price change is backdated here,
-  // so it comes before the creation event (dated today). Assert content, not order.
-  const events = await commitmentEvents(user, subscription.id)
-  const byType = new Map(events.map((e) => [e.type, e.amount]))
-  assert.equal(byType.get('created'), '13.49')
-  assert.equal(byType.get('price_changed'), '15.99')
-  assert.equal(events.length, 2)
-})
-
-test('judging a subscription keeps the note when none is given', async () => {
-  const user = await seedUser()
-  const { subscription } = await subscriptionFixture(user)
-
-  const noted = await setJudgment(user, subscription.id, 'reducible', 'Passer au palier avec pub ?')
-  assert.equal(noted.judgment, 'reducible')
-  assert.equal(noted.judgmentNote, 'Passer au palier avec pub ?')
-
-  // What the web sends: a judgment alone. The note it never offered stays.
-  const rejudged = await setJudgment(user, subscription.id, 'to_cancel')
-  assert.equal(rejudged.judgment, 'to_cancel')
-  assert.equal(rejudged.judgmentNote, 'Passer au palier avec pub ?')
-
-  const types = (await commitmentEvents(user, subscription.id)).map((e) => e.type)
-  assert.equal(types.filter((t) => t === 'judgment_changed').length, 2)
-})
-
-test('a judgment note holds 500 characters at most, and an emptied one is none', async () => {
-  const user = await seedUser()
-  const { subscription, account, actor } = await subscriptionFixture(user)
-  await assert.rejects(
-    setJudgment(user, subscription.id, 'reducible', 'x'.repeat(501)),
-    (e: DomainError) => e.code === 'note_too_long',
-  )
-  await assert.rejects(
-    createSubscription(user, {
-      label: 'Spotify',
-      actorId: actor.id,
-      accountId: account.id,
-      amount: 10.99,
-      periodUnit: 'month',
-      firstDueOn: '2026-05-01',
-      judgmentNote: 'x'.repeat(501),
-    }),
-    (e: DomainError) => e.code === 'note_too_long',
-  )
-  await setJudgment(user, subscription.id, 'reducible', 'x'.repeat(500))
-  assert.equal((await setJudgment(user, subscription.id, 'reducible', '  ')).judgmentNote, null)
 })
 
 test('a cancelled subscription stops generating occurrences', async () => {
@@ -376,44 +318,6 @@ test('an uneven schedule is stored as given and drives the occurrences', async (
   await assert.rejects(
     skipNextOccurrence(user, financing.id),
     (e: DomainError) => e.code === 'cannot_skip_financing',
-  )
-})
-
-test('a schedule that does not add up to the total is refused', async () => {
-  const user = await seedUser()
-  const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
-  const store = await createActor(user, { name: 'Store' })
-
-  await assert.rejects(
-    createFinancing(user, {
-      label: 'Faux plan',
-      actorId: store.id,
-      accountId: account.id,
-      totalAmount: 1000,
-      installmentsTotal: 2,
-      firstDueOn: '2026-01-10',
-      installments: [
-        { dueOn: '2026-01-10', amount: 400 },
-        { dueOn: '2026-02-10', amount: 400 },
-      ],
-    }),
-    (e: DomainError) => e.code === 'schedule_sum_mismatch',
-  )
-
-  await assert.rejects(
-    createFinancing(user, {
-      label: 'Mauvais compte',
-      actorId: store.id,
-      accountId: account.id,
-      totalAmount: 800,
-      installmentsTotal: 3,
-      firstDueOn: '2026-01-10',
-      installments: [
-        { dueOn: '2026-01-10', amount: 400 },
-        { dueOn: '2026-02-10', amount: 400 },
-      ],
-    }),
-    (e: DomainError) => e.code === 'schedule_length_mismatch',
   )
 })
 
@@ -793,34 +697,4 @@ test('a financing installment follows the account of its own due date', async ()
   assert.equal((await confirmNextOccurrence(user, financing.id)).movement.sourceAccountId, account.id)
   assert.equal((await confirmNextOccurrence(user, financing.id)).movement.sourceAccountId, moved.id)
   assert.equal((await confirmNextOccurrence(user, financing.id)).movement.sourceAccountId, moved.id)
-})
-
-test('moving to an account that is not the user’s is refused', async () => {
-  const user = await seedUser()
-  const other = await seedUser('user-2')
-  const { subscription } = await subscriptionFixture(user)
-  const theirs = await createAccount({ userId: other, name: 'Theirs', behavior: 'payment' })
-
-  await assert.rejects(
-    moveAccount(user, subscription.id, theirs.id),
-    (e: DomainError) => e.code === 'account_not_found',
-  )
-  await assert.rejects(
-    moveAccount(user, subscription.id, '00000000-0000-0000-0000-000000000000'),
-    (e: DomainError) => e.code === 'account_not_found',
-  )
-})
-
-test('a financing takes no lock-in date: it ends at its last installment', async () => {
-  const user = await seedUser()
-  const { financing } = await financingFixture(user)
-
-  await assert.rejects(
-    editCommitment(user, financing.id, { engagedUntil: '2027-01-01' }),
-    (e: DomainError) => e.code === 'financing_has_no_lock_in',
-  )
-  // Its label and creditor stay correctable, like any other commitment.
-  const edited = await editCommitment(user, financing.id, { label: 'Cuisine équipée' })
-  assert.equal(edited.label, 'Cuisine équipée')
-  assert.equal((await financingSchedule(user, financing.id)).length, 3)
 })

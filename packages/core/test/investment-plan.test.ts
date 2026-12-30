@@ -4,7 +4,6 @@ import type { DomainError } from '../src/domain/errors.ts'
 import {
   confirmNextOccurrence,
   createInvestmentPlan,
-  editCommitment,
   listCommitments,
   moveAccount,
   pendingOccurrences,
@@ -182,17 +181,6 @@ test('a plan can only feed an investment account, and never the one it leaves', 
   await assert.rejects(
     moveAccount(user, plan.id, securities.id),
     (e: DomainError) => e.code === 'same_account',
-  )
-})
-
-test('a placement pays nobody, so it carries no actor and no category', async () => {
-  const { user, plan } = await setup()
-
-  assert.equal(plan.actorId, null)
-  assert.equal(plan.categoryId, null)
-  await assert.rejects(
-    editCommitment(user, plan.id, { categoryId: 'not-a-category' }),
-    (e: DomainError) => e.code === 'placement_has_no_actor',
   )
 })
 

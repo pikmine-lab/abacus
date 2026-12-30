@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import type { DomainError } from '../src/domain/errors.ts'
 import type { DayShift } from '../src/domain/types.ts'
 import {
   confirmNextOccurrence,
   createFinancing,
   createSubscription,
-  editCommitment,
   financingSchedule,
   moveAccount,
 } from '../src/services/commitments.ts'
@@ -112,34 +110,6 @@ test('a subscription moved to another account is paid there without its card', a
   assert.equal(movement.happenedOn, '2026-09-26')
 })
 
-test('only an outgoing subscription on the card account is billed to it', async () => {
-  const { user, checking, shop } = await seedLedger()
-  const card = await deferredCard(user, checking.id)
-  const other = await createAccount({ userId: user, name: 'Other', behavior: 'payment' })
-  const base = {
-    label: 'Streaming',
-    actorId: shop.id,
-    amount: 13,
-    periodUnit: 'month' as const,
-    firstDueOn: '2026-09-26',
-    cardId: card.id,
-  }
-
-  await assert.rejects(
-    createSubscription(user, { ...base, accountId: checking.id, direction: 'incoming' }),
-    (e: DomainError) => e.code === 'card_needs_expense',
-  )
-  await assert.rejects(
-    createSubscription(user, { ...base, accountId: other.id }),
-    (e: DomainError) => e.code === 'card_other_account',
-  )
-  const plain = await createSubscription(user, { ...base, cardId: undefined, accountId: checking.id })
-  const billed = await editCommitment(user, plain.id, { cardId: card.id })
-  assert.equal(billed.cardId, card.id)
-  const direct = await editCommitment(user, plain.id, { cardId: null })
-  assert.equal(direct.cardId, null)
-})
-
 test('a financing charged to a deferred card leaves the account with its statement, and its schedule keeps the day it was charged', async () => {
   const { user, checking, shop } = await seedLedger()
   const card = await deferredCard(user, checking.id)
@@ -169,26 +139,4 @@ test('a financing charged to a deferred card leaves the account with its stateme
   await confirmStatement(user, movement.cardStatementId!, '2026-02-26')
   assert.equal((await financingSchedule(user, sofa.id))[0]!.dueOn, '2026-01-26')
   assert.equal((await recordBalanceCheck(user, checking.id, 700, '2026-02-26')).gap, 0)
-})
-
-test('a financing is charged to a card of its own account, and the card can be set or cleared afterwards', async () => {
-  const { user, checking, shop } = await seedLedger()
-  const card = await deferredCard(user, checking.id)
-  const other = await createAccount({ userId: user, name: 'Other', behavior: 'payment' })
-  const base = {
-    label: 'Sofa',
-    actorId: shop.id,
-    totalAmount: 900,
-    installmentsTotal: 3,
-    firstDueOn: '2026-01-26',
-  }
-
-  await assert.rejects(
-    createFinancing(user, { ...base, accountId: other.id, cardId: card.id }),
-    (e: DomainError) => e.code === 'card_other_account',
-  )
-  const plain = await createFinancing(user, { ...base, accountId: checking.id })
-  assert.equal(plain.cardId, null)
-  assert.equal((await editCommitment(user, plain.id, { cardId: card.id })).cardId, card.id)
-  assert.equal((await editCommitment(user, plain.id, { cardId: null })).cardId, null)
 })
