@@ -1433,6 +1433,7 @@ export async function withdrawNilReturn(userId: string, input: DueDateInput): Pr
 
 /** Whether the schedule of a rule lists that due date, read as the statement reads it. */
 function hasDue(levy: ParsedLevy, activity: Activity, due: LevyDue): boolean {
+  if (!Number.isInteger(due.instalment) || due.instalment < 1) return false
   const cal: FiscalCalendar = {
     startMonth: activity.fiscalYearStartMonth,
     startDay: activity.fiscalYearStartDay,

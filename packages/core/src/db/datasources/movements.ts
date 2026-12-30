@@ -1,59 +1,75 @@
 import { type SearchTerm, searchTerms } from '../../domain/search.ts'
 import type { SortChoice } from '../../domain/sort.ts'
 import type { AdvanceFilter, LevyDue, Movement, MovementKind, Reading } from '../../domain/types.ts'
-import { compact, type Executor } from '../client.ts'
+import type { Executor } from '../client.ts'
 
-export interface NewMovement {
-  userId: string
-  happenedOn: string
-  amount: number
-  currency?: string | undefined
-  sourceAccountId?: string | null | undefined
-  sourceActorId?: string | null | undefined
-  targetAccountId?: string | null | undefined
-  targetActorId?: string | null | undefined
-  categoryId?: string | null | undefined
-  activityId?: string | null | undefined
-  note?: string | null | undefined
-  commitmentId?: string | null | undefined
-  balanceCheckId?: string | null | undefined
-  refundsShareId?: string | null | undefined
-  reservesCommitmentId?: string | null | undefined
-  originalAmount?: number | null | undefined
-  originalCurrency?: string | null | undefined
-  /** First day of the month the movement is about; null follows its date. */
-  accrualMonth?: string | null | undefined
-  /** Out of every analysis, while still counted in balances. */
-  ghost?: boolean | undefined
-  /** The invoice this income pays, when it pays one. */
-  invoiceId?: string | null | undefined
-  /** The VAT inside the amount, when the activity reclaims it and it was stated. */
-  vatAmount?: number | null | undefined
-  /** The card it was paid with, or credited back to. */
-  cardId?: string | null | undefined
-  /** Deferred card only: the purchase day, happenedOn being the debit. */
-  purchasedOn?: string | null | undefined
-  /** Deferred card only: the statement that debits it. */
-  cardStatementId?: string | null | undefined
+/** What the ledger's row carries for the modules that will own it. */
+export type MovementLinks = Pick<
+  Movement,
+  | 'activityId'
+  | 'vatAmount'
+  | 'invoiceId'
+  | 'levyId'
+  | 'levyEntry'
+  | 'levyPeriodStart'
+  | 'levyInstalment'
+  | 'commitmentId'
+  | 'reservesCommitmentId'
+  | 'refundsShareId'
+>
+
+export async function movementLinks(
+  sql: Executor,
+  userId: string,
+  ids: readonly string[],
+): Promise<(MovementLinks & { id: string })[]> {
+  if (ids.length === 0) return []
+  return await sql<(MovementLinks & { id: string })[]>`
+    select id, activity_id, vat_amount, invoice_id, levy_id, levy_entry, levy_period_start, levy_instalment,
+           commitment_id, reserves_commitment_id, refunds_share_id
+    from movement where user_id = ${userId} and id in ${sql(ids)}
+  `
 }
 
-export async function insertMovement(tx: Executor, row: NewMovement): Promise<Movement> {
-  const [movement] = await tx<Movement[]>`insert into movement ${tx(compact(row))} returning *`
+/** Writes the links given, once checked, on a movement already recorded. */
+export async function writeLinks(
+  tx: Executor,
+  movementId: string,
+  links: Partial<MovementLinks>,
+): Promise<Movement> {
+  const [movement] = await tx<Movement[]>`
+    update movement set ${tx(links)}, updated_at = now() where id = ${movementId} returning *
+  `
   return movement!
 }
 
-export async function updateMovementRow(
-  tx: Executor,
-  userId: string,
-  id: string,
-  row: Partial<NewMovement>,
-): Promise<Movement | undefined> {
-  const [movement] = await tx<Movement[]>`
-    update movement set ${tx(row as Record<string, unknown>)}, updated_at = now()
-    where user_id = ${userId} and id = ${id}
-    returning *
+/** An amount as a two-decimal column keeps it, rounded by the database that would round it. */
+export async function roundedToCents(tx: Executor, amount: string): Promise<string> {
+  const [row] = await tx<[{ cents: string }]>`select round(${amount}::numeric, 2) as cents`
+  return row.cents
+}
+
+/** Says a movement settles the gap of a balance check, until the ledger declares it so itself. */
+export async function settleCheck(tx: Executor, movementId: string, balanceCheckId: string): Promise<void> {
+  await tx`update movement set balance_check_id = ${balanceCheckId} where id = ${movementId}`
+}
+
+/** Whether an income refunds one of the shares of a movement. */
+export async function hasRefunds(tx: Executor, movementId: string): Promise<boolean> {
+  const [row] = await tx<[{ refunded: boolean }]>`
+    select exists (
+      select 1 from movement r join advance_share s on s.id = r.refunds_share_id
+      where s.movement_id = ${movementId}
+    ) as refunded
   `
-  return movement
+  return row.refunded
+}
+
+/** Takes away everything that points at a movement: its shares go, the rest stands without it. */
+export async function detachFromMovement(tx: Executor, movementId: string): Promise<void> {
+  await tx`delete from advance_share where movement_id = ${movementId}`
+  await tx`update financing_installment set movement_id = null, updated_at = now() where movement_id = ${movementId}`
+  await tx`update investment_operation set movement_id = null, updated_at = now() where movement_id = ${movementId}`
 }
 
 export async function setLevyDue(tx: Executor, movementId: string, due: LevyDue): Promise<Movement> {
@@ -67,11 +83,6 @@ export async function setLevyDue(tx: Executor, movementId: string, due: LevyDue)
     returning *
   `
   return movement!
-}
-
-export async function deleteMovementRow(tx: Executor, userId: string, id: string): Promise<number> {
-  const rows = await tx`delete from movement where user_id = ${userId} and id = ${id}`
-  return rows.count
 }
 
 export async function getMovement(tx: Executor, userId: string, id: string): Promise<Movement | undefined> {
