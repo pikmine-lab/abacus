@@ -383,6 +383,47 @@ test('a line says the purchase day of a deferred card, not the day of the debit'
   assert.deepEqual((await lines())[0], ['2026-03-10', '10.00', true])
 })
 
+test('an occurrence already dealt with, or waiting behind another, is refused with the day of the next', async () => {
+  await subscription({ id: SUBSCRIPTION, label: 'Netflix', nextDueOn: '2026-03-01' })
+  const seen = { dueOn: day('2026-03-01') }
+  await confirm(SUBSCRIPTION, seen)
+
+  const next = { nextDueOn: '2026-04-01' }
+  for (const gesture of [confirm, skip]) {
+    await assert.rejects(gesture(SUBSCRIPTION, seen), refused('occurrence_settled', next))
+    await assert.rejects(
+      gesture(SUBSCRIPTION, { dueOn: day('2026-05-01') }),
+      refused('occurrence_not_next', next),
+    )
+  }
+  assert.equal((await db()`select 1 from ledger.movement`).length, 1)
+})
+
+test('two lines due the same day are told apart by their id', async () => {
+  await financing(['2026-03-10', 20], ['2026-03-10', 30], ['2026-04-10', 40])
+  const next = { nextDueOn: '2026-03-10' }
+  await assert.rejects(confirm(FINANCING, { installmentId: id(101) }), refused('occurrence_not_next', next))
+  await assert.rejects(confirm(FINANCING, { installmentId: id(999) }), refused('installment_not_found'))
+
+  await confirm(FINANCING, { installmentId: id(100), dueOn: day('2026-03-10') })
+  await assert.rejects(
+    confirm(FINANCING, { installmentId: id(100), dueOn: day('2026-03-10') }),
+    refused('occurrence_settled', next),
+  )
+  assert.equal((await confirm(FINANCING, { installmentId: id(101) })).movement.amount, '30.00')
+})
+
+test('the same day confirmed five times at once settles one occurrence', async () => {
+  await subscription({ id: SUBSCRIPTION, label: 'Netflix', nextDueOn: '2026-03-01' })
+  const answers = await Promise.allSettled(
+    Array.from({ length: 5 }, () => confirm(SUBSCRIPTION, { dueOn: day('2026-03-01') })),
+  )
+  assert.equal(answers.filter((a) => a.status === 'fulfilled').length, 1)
+  for (const answer of answers)
+    if (answer.status === 'rejected') assert.ok(refused('occurrence_settled')(answer.reason))
+  assert.equal((await db()`select 1 from ledger.movement`).length, 1)
+})
+
 test('what is cancelled, owed by contract or someone else’s is refused', async () => {
   await subscription({ id: SUBSCRIPTION, label: 'Netflix', nextDueOn: '2026-03-01' })
   await financing(['2026-03-10', 20])

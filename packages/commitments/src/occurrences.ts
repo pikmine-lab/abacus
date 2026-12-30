@@ -59,10 +59,41 @@ async function nextLine(sql: Executor, commitmentId: string): Promise<Installmen
   return line ?? null
 }
 
-/** The occurrence the person has in front of them. */
+/** The occurrence the person has in front of them. Absent: the next one to settle. */
 export interface OccurrenceSeen {
   dueOn?: CalendarDate | undefined
   installmentId?: string | undefined
+}
+
+/**
+ * Refuses when what the person saw is not what comes next: `occurrence_settled`
+ * for one already dealt with, `occurrence_not_next` for one that waits behind an
+ * older one, both saying the day of the next. A line of a financing is told by
+ * its id, which two lines due the same day need. `installment_not_found` refuses
+ * a line the schedule no longer has.
+ */
+async function refuseAnotherThanNext(
+  sql: Executor,
+  commitmentId: string,
+  next: { dueOn: CalendarDate; installmentId: string | null },
+  seen: OccurrenceSeen,
+): Promise<void> {
+  const values = { nextDueOn: next.dueOn }
+  const settled = () => new Refusal('occurrence_settled', 'This occurrence is already settled', values)
+  const notNext = () => new Refusal('occurrence_not_next', 'An older occurrence is waiting', values)
+
+  if (next.installmentId && seen.installmentId !== undefined) {
+    if (seen.installmentId === next.installmentId) return
+    const [line] = await sql<{ movementId: string | null }[]>`
+      select movement_id from commitments.financing_installment
+      where commitment_id = ${commitmentId} and id = ${seen.installmentId}
+    `
+    if (!line)
+      throw new Refusal('installment_not_found', `No installment ${seen.installmentId} in this financing`)
+    throw line.movementId ? settled() : notNext()
+  }
+  if (seen.dueOn === undefined || seen.dueOn === next.dueOn) return
+  throw seen.dueOn < next.dueOn ? settled() : notNext()
 }
 
 /**
@@ -108,9 +139,9 @@ export interface OccurrenceToConfirm {
  * A movement settling in another month than the one it is due in is said to be
  * about the month it is due in, a placement excepted: a transfer is about none.
  *
- * Refuses `commitment_not_found`, `cancelled`, `financing_settled` and
- * `needs_quantity`: the quantity a plan bought is the one thing that cannot be
- * derived.
+ * Refuses `commitment_not_found`, `cancelled`, `financing_settled`, what
+ * `refuseAnotherThanNext` refuses, and `needs_quantity`: the quantity a plan
+ * bought is the one thing that cannot be derived.
  */
 export async function occurrenceToConfirm(
   tx: Executor,
@@ -132,6 +163,7 @@ export async function occurrenceToConfirm(
     throw new Refusal('financing_settled', 'Every installment of this financing is already paid')
 
   const dueOn = installment?.dueOn ?? commitment.nextDueOn
+  await refuseAnotherThanNext(tx, id, { dueOn, installmentId: installment?.id ?? null }, said)
   const plan = commitment.kind === 'investment_plan'
   if (plan && !(Number(said.quantity) > 0))
     throw new Refusal(
@@ -235,14 +267,15 @@ export async function recordOccurrence(
 
 /**
  * Passes over an occurrence that will not happen: a paused service, a free
- * month. Refuses `commitment_not_found`, `cancelled` and `cannot_skip_financing`:
- * what a written schedule owes is paid, or the schedule is revised.
+ * month. Refuses `commitment_not_found`, `cancelled`, `cannot_skip_financing`
+ * (what a written schedule owes is paid, or the schedule is revised), and what
+ * `refuseAnotherThanNext` refuses.
  */
 export async function skipNextOccurrence(
   tx: Executor,
   userId: string,
   id: string,
-  _seen: OccurrenceSeen,
+  seen: OccurrenceSeen,
   today: CalendarDate,
 ): Promise<{ skippedOn: CalendarDate; nextDueOn: CalendarDate }> {
   const commitment = await holdCommitment(tx, userId, id, today)
@@ -253,6 +286,7 @@ export async function skipNextOccurrence(
       'A financing installment is owed: confirm it, or close the financing',
     )
   const skippedOn = commitment.nextDueOn
+  await refuseAnotherThanNext(tx, id, { dueOn: skippedOn, installmentId: null }, seen)
   const nextDueOn = periodAfter(skippedOn, commitment.periodUnit, commitment.periodCount) ?? LAST_DAY
   await tx`
     update commitments.commitment set next_due_on = ${nextDueOn}, updated_at = now() where id = ${id}
