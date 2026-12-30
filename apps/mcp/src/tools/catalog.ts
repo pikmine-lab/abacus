@@ -1,12 +1,11 @@
+import { accounts as accountsOf, type Context, categories as categoriesOf } from '@abacus/application'
 import type { Activity } from '@abacus/core/domain'
-import { listAccounts } from '@abacus/core/services/accounts'
 import {
   closeActivity,
   createActivity,
   editActivity,
   listActivities,
   listActivityAccounts,
-  listCategories,
   listCategoryExceptions,
   reopenActivity,
   setActivityAccounts,
@@ -49,12 +48,13 @@ function describeActivity(act: Activity, exceptions: string[], accounts: string[
   }
 }
 
-export function registerCatalogTools(server: McpServer, userId: string): void {
+export function registerCatalogTools(server: McpServer, context: Context): void {
+  const { userId } = context
   /** The exception categories of one activity, by the names the user gave them. */
   async function exceptionNames(activityId: string): Promise<string[]> {
     const [exceptions, categories] = await Promise.all([
       listCategoryExceptions(userId),
-      listCategories(userId),
+      categoriesOf(context, {}),
     ])
     const categoryName = new Map(categories.map((c) => [c.id, c.name]))
     return exceptions
@@ -65,7 +65,7 @@ export function registerCatalogTools(server: McpServer, userId: string): void {
 
   /** The accounts one activity lives on, by the names the user gave them. */
   async function accountNames(activityId: string): Promise<string[]> {
-    const [links, accounts] = await Promise.all([listActivityAccounts(userId), listAccounts(userId)])
+    const [links, accounts] = await Promise.all([listActivityAccounts(userId), accountsOf(context, {})])
     const accountName = new Map(accounts.map((acc) => [acc.id, acc.name]))
     return links
       .filter((l) => l.activityId === activityId)
@@ -215,9 +215,9 @@ export function registerCatalogTools(server: McpServer, userId: string): void {
           const [activities, exceptions, categories, links, accounts] = await Promise.all([
             listActivities(userId),
             listCategoryExceptions(userId),
-            listCategories(userId),
+            categoriesOf(context, {}),
             listActivityAccounts(userId),
-            listAccounts(userId),
+            accountsOf(context, {}),
           ])
           const categoryName = new Map(categories.map((c) => [c.id, c.name]))
           const accountName = new Map(accounts.map((acc) => [acc.id, acc.name]))

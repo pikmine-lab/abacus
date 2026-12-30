@@ -1,4 +1,4 @@
-import { listActors } from '@abacus/core/services/actors'
+import { type Context, listActors } from '@abacus/application'
 import { listActivities } from '@abacus/core/services/catalog'
 import {
   cancelInvoice,
@@ -58,15 +58,19 @@ function invoiceView(
   }
 }
 
-async function names(userId: string) {
-  const [actors, activities] = await Promise.all([listActors(userId), listActivities(userId)])
+async function names(context: Context) {
+  const [{ actors }, activities] = await Promise.all([
+    listActors(context, {}),
+    listActivities(context.userId),
+  ])
   return {
     actor: new Map(actors.map((a) => [a.id, a.name])),
     activity: new Map(activities.map((a) => [a.id, a.name])),
   }
 }
 
-export function registerInvoiceTools(server: McpServer, userId: string): void {
+export function registerInvoiceTools(server: McpServer, context: Context): void {
+  const { userId } = context
   server.registerTool(
     'declare_invoices',
     {
@@ -176,7 +180,7 @@ export function registerInvoiceTools(server: McpServer, userId: string): void {
       run(async () => {
         const activityId = f.activity ? (await requireActivityByName(userId, f.activity)).id : undefined
         const invoices = await listInvoices(userId, { activityId, state: f.state })
-        const lookup = await names(userId)
+        const lookup = await names(context)
         const group = (state: 'pending' | 'overdue') => {
           const rows = invoices.filter((i) => i.state === state)
           return {
@@ -268,7 +272,7 @@ export function registerInvoiceTools(server: McpServer, userId: string): void {
     async (a) =>
       run(async () => {
         const target = await requireInvoice(userId, a.invoice, a.activity)
-        const lookup = await names(userId)
+        const lookup = await names(context)
         if (a.action === 'remind')
           return ok(invoiceView(await remindInvoice(userId, target.id, a.on), lookup))
         if (a.action === 'cancel')

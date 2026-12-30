@@ -92,6 +92,13 @@ test('a refusal says what to do next, with the name searched and the close ones 
   ])
     assert.equal(await refusal(args), unknown, args.action)
 
+  // What no actor can be called is a name like any other to whoever typed it.
+  for (const name of ['   ', 'x'.repeat(201)])
+    assert.equal(
+      await refusal({ action: 'preview_reattach', actor: name }),
+      `Unknown actor "${name}" and nothing close to it. Retry with createUnknownActors: true to create it, or create it first via manage_actors.`,
+    )
+
   const noActivity =
     'No activity "Rental". Existing activities: none. Create it with manage_activities if intended.'
   assert.equal(await refusal({ action: 'create', name: 'New', activity: 'Rental' }), noActivity)

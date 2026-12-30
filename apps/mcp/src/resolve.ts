@@ -3,10 +3,11 @@ import {
   cards as cardsOf,
   categories as categoriesOf,
   contextFor,
+  createActor,
+  listActors,
 } from '@abacus/application'
-import type { Activity, Actor, Asset, Commitment } from '@abacus/core/domain'
+import type { Activity, Asset, Commitment } from '@abacus/core/domain'
 import { DomainError } from '@abacus/core/domain/errors'
-import { createActor, resolveActor } from '@abacus/core/services/actors'
 import { listActivities } from '@abacus/core/services/catalog'
 import { listCommitments } from '@abacus/core/services/commitments'
 import { listAssets } from '@abacus/core/services/investments'
@@ -77,13 +78,16 @@ export async function requireActorByName(
   userId: string,
   name: string,
   opts: { createIfUnknown?: boolean } = {},
-): Promise<{ actor: Actor; created: boolean }> {
-  const resolution = await resolveActor(userId, name)
-  if (resolution.match) return { actor: resolution.match, created: false }
-  if (opts.createIfUnknown) {
-    return { actor: await createActor(userId, { name: name.trim() }), created: true }
-  }
-  const close = resolution.suggestions.map((s) => s.name)
+): Promise<{ actor: Awaited<ReturnType<typeof createActor>>; created: boolean }> {
+  const context = await contextFor(userId)
+  // What no actor can be called designates nobody, and is answered as any unknown name.
+  const { actors, close: nearest } = listActors.input.safeParse({ name }).success
+    ? await listActors(context, { name })
+    : { actors: [], close: [] }
+  const [known] = actors
+  if (known) return { actor: known, created: false }
+  if (opts.createIfUnknown) return { actor: await createActor(context, { name }), created: true }
+  const close = nearest.map((actor) => actor.name)
   throw new DomainError(
     'actor_unknown',
     close.length > 0

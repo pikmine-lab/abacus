@@ -1,6 +1,6 @@
 import { Refusal, type RefusalCode } from '@abacus/application'
+import { NOTE_MAX_LENGTH } from '@abacus/application/vocabulary'
 import { DomainError } from '@abacus/core/domain/errors'
-import { NOTE_MAX_LENGTH } from '@abacus/core/domain/note'
 import type { SortChoice } from '@abacus/core/domain/sort'
 import * as z from 'zod'
 import { GUIDANCE, REFUSALS } from '../refusals.ts'

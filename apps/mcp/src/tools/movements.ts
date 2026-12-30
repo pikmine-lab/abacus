@@ -1,20 +1,21 @@
 import {
   type Amount,
+  accounts as accountsOf,
   type Context,
+  cards as cardsOf,
+  categories as categoriesOf,
   correctMovement,
   decimalText,
   declareMovement,
   deleteMovement,
+  listActors,
   preferences,
 } from '@abacus/application'
 import { ADVANCE_FILTERS, claimState, type ShareInput, shareState } from '@abacus/core/domain/advance'
 import { DomainError } from '@abacus/core/domain/errors'
 import { resolveSort } from '@abacus/core/domain/sort'
-import { listAccounts } from '@abacus/core/services/accounts'
-import { listActors } from '@abacus/core/services/actors'
 import { closeShare, openClaims, removeShare, setShareSchedule } from '@abacus/core/services/advances'
-import { listCards } from '@abacus/core/services/cards'
-import { listActivities, listCategories } from '@abacus/core/services/catalog'
+import { listActivities } from '@abacus/core/services/catalog'
 import { listCommitments } from '@abacus/core/services/commitments'
 import { listInvoices } from '@abacus/core/services/invoices'
 import { DEFAULT_MOVEMENT_SORT, listMovements, MOVEMENT_SORTS } from '@abacus/core/services/movements'
@@ -72,11 +73,12 @@ const paidAbroad = ({ amount, currency }: Amount) => `${Number(amount)} ${curren
  * advanced on, where a refund lands, and what the debtor's plan says today.
  * The AI reading this never has to look up who or where.
  */
-export async function advancesView({ userId, today }: Context) {
-  const [claims, actors, accounts] = await Promise.all([
+export async function advancesView(context: Context) {
+  const { userId, today } = context
+  const [claims, { actors }, accounts] = await Promise.all([
     openClaims(userId, today),
-    listActors(userId),
-    listAccounts(userId),
+    listActors(context, {}),
+    accountsOf(context, {}),
   ])
   const actorName = new Map(actors.map((a) => [a.id, a.name]))
   const accountName = new Map(accounts.map((a) => [a.id, a.name]))
@@ -421,13 +423,13 @@ export function registerMovementTools(server: McpServer, context: Context): void
         // Read in one query each, whatever the number of rows.
         const invoiceIds = [...new Set(movements.flatMap((m) => (m.invoiceId ? [m.invoiceId] : [])))]
         const expenseIds = [...new Set(tiedOnlyByTheExpense.map((m) => m.refundsMovementId!))]
-        const [accounts, actors, categories, activities, cards, commitments, invoices, expenses] =
+        const [accounts, { actors }, categories, activities, cards, commitments, invoices, expenses] =
           await Promise.all([
-            listAccounts(userId),
-            listActors(userId),
-            listCategories(userId),
+            accountsOf(context, {}),
+            listActors(context, {}),
+            categoriesOf(context, {}),
             listActivities(userId),
-            listCards(userId),
+            cardsOf(context, {}),
             // Ended ones included: an old occurrence still belongs to its commitment.
             listCommitments(userId, false),
             invoiceIds.length > 0 ? listInvoices(userId, { ids: invoiceIds }) : [],

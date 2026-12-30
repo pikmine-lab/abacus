@@ -1,5 +1,5 @@
 import type { RefusalCode } from '@abacus/application'
-import { NOTE_MAX_LENGTH } from '@abacus/core/domain/note'
+import { NOTE_MAX_LENGTH } from '@abacus/application/vocabulary'
 
 /**
  * What the AI reads when abacus refuses, one text per code: the only place the

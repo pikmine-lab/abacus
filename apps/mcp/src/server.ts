@@ -35,7 +35,6 @@ Model: every movement goes from a source to a target; between two owned accounts
 export const MAX_TOOL_INPUT_ELEMENTS = 5_000
 
 export function buildServer(context: Context): McpServer {
-  const { userId } = context
   const server = new McpServer(
     { name: 'abacus', version: '0.1.0' },
     { instructions: INSTRUCTIONS, maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS },
@@ -44,14 +43,14 @@ export function buildServer(context: Context): McpServer {
   registerMovementTools(server, context)
   registerBalanceCheckTools(server, context)
   registerBalanceTools(server, context)
-  registerCommitmentTools(server, userId)
+  registerCommitmentTools(server, context)
   registerAccountTools(server, context)
   registerActorTools(server, context)
   registerCategoryTools(server, context)
-  registerCatalogTools(server, userId)
+  registerCatalogTools(server, context)
   registerCardTools(server, context)
   registerInvestmentTools(server, context)
-  registerInvoiceTools(server, userId)
+  registerInvoiceTools(server, context)
   registerLevyTools(server, context)
   registerPreferenceTools(server, context)
   registerActivityTools(server, context)

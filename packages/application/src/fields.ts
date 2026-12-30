@@ -1,4 +1,4 @@
-import { NOTE_MAX_LENGTH } from '@abacus/core/domain/note'
+import { NOTE_MAX_LENGTH } from '@abacus/ledger/vocabulary'
 import { type CalendarDate, monthOf, parseCalendarDate } from '@abacus/platform'
 import * as z from 'zod'
 import { refusedWith } from './entry.ts'
@@ -99,7 +99,7 @@ export const name = text.trim().min(1).max(200)
 
 export const note = text.max(10_000)
 
-/** The note of a balance check, bounded as packages/core bounds it: an emoji counts for one. */
+/** The note of a balance check, in the characters a person counts: an emoji is one. */
 export const checkNote = text
   .refine(
     (value) => [...value].length <= NOTE_MAX_LENGTH,
