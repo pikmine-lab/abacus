@@ -159,5 +159,13 @@
   "note_too_long": "A note holds 500 characters at most.",
   "unauthenticated": "Your session has ended: sign in again.",
   "invalid_input": "This value is not accepted.",
-  "invalid_time_zone": "No time zone has that name. It is written like Europe/Paris."
+  "invalid_time_zone": "No time zone has that name. It is written like Europe/Paris.",
+  "actor_unknown": "No counterparty has this name.",
+  "transfer_is_never_ghost": "An internal transfer is already in no analysis: it cannot be marked as a ghost.",
+  "commitment_over": "This commitment is over: no occurrence will draw on this money anymore.",
+  "reserve_is_income": "Only income can be received for a commitment.",
+  "reserve_or_refund": "Income either pays back an advance or feeds a commitment’s reserve, never both.",
+  "reserve_has_no_card": "Money received for a commitment lands on the account, never on the card.",
+  "reserve_has_no_invoice": "Income that pays an invoice does not feed a commitment’s reserve.",
+  "reserve_needs_expense": "Only an outgoing subscription or a financing draws on a reserve."
 }

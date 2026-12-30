@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { REFUSAL_CODES, Refusal } from '@abacus/application'
 import { DomainError } from '@abacus/core/domain/errors'
 import { REFUSALS } from './refusals.ts'
-import { run } from './tools/shared.ts'
+import { lineError, run } from './tools/shared.ts'
 
 /** The codes of the register that have no text here: an AI would be refused without knowing what to do. */
 function refusalsWithoutText(texts: Readonly<Record<string, string>>): string[] {
@@ -33,14 +33,30 @@ test('a refusal of packages/core answers as before, without a code', async () =>
     run(async () => {
       throw new DomainError(code, 'its own message')
     })
-  assert.deepEqual(await refused('merge_self'), {
-    content: [{ type: 'text', text: 'An actor cannot be merged into itself.' }],
+  assert.deepEqual(await refused('asset_has_plans'), {
+    content: [
+      {
+        type: 'text',
+        text: 'A scheduled placement buys this asset, so forgetting it would leave the plan with nothing to buy. Cancel the placement first (manage_investment_plan), or keep the asset.',
+      },
+    ],
     isError: true,
   })
   assert.deepEqual(await refused('without_guidance'), {
     content: [{ type: 'text', text: 'its own message' }],
     isError: true,
   })
+})
+
+test('a code of the register reads the same text when packages/core still raises it', () => {
+  assert.equal(lineError(new DomainError('merge_self', 'its own message')), REFUSALS.merge_self)
+})
+
+test('a name that resolves to nothing answers with what exists, not with the text of its code', () => {
+  for (const code of ['account_not_found', 'actor_unknown', 'activity_not_found']) {
+    const message = `No such thing. Existing ones: Joint, Broker (${code})`
+    assert.equal(lineError(new DomainError(code, message)), message)
+  }
 })
 
 test('an unexpected error is not turned into a refusal', async () => {
