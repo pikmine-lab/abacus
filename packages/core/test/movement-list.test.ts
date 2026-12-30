@@ -1,22 +1,19 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { createAccount } from '../src/services/accounts.ts'
-import { createActor } from '../src/services/actors.ts'
 import { closeShare } from '../src/services/advances.ts'
-import { createCard } from '../src/services/cards.ts'
-import { createActivity, createCategory } from '../src/services/catalog.ts'
+import { createActivity } from '../src/services/catalog.ts'
 import { confirmNextOccurrence, createSubscription } from '../src/services/commitments.ts'
 import { declareInvoice } from '../src/services/invoices.ts'
 import {
   correctMovement,
   type DeclareMovementInput,
-  declareMovement,
   listMovements,
   type MovementFilters,
   refundShare,
   selectionTotals,
 } from '../src/services/movements.ts'
 import { seedUser, setupDb, shareOf, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor, createCard, createCategory, declareMovement } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
