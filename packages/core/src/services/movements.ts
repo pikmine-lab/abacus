@@ -18,7 +18,6 @@ import {
   type MovementSelection,
   type MovementSortField,
   selectionTotals as selectionTotalsDs,
-  settleCheck,
 } from '../db/datasources/movements.ts'
 import type { ShareInput } from '../domain/advance.ts'
 import { DomainError, throughModule } from '../domain/errors.ts'
@@ -52,7 +51,6 @@ export interface DeclareMovementInput {
   activityId?: string | null | undefined
   note?: string | undefined
   commitmentId?: string | undefined
-  balanceCheckId?: string | undefined
   /**
    * Marks the expense as an advance: who owes what of it back, one share per
    * person, adding up to at most the amount.
@@ -166,7 +164,6 @@ export async function declareMovementIn(
   // A null month clears one, which only a correction does: here there is none to say.
   const said = movementSide<MovementInput>({ ...input, accrualMonth: input.accrualMonth || undefined })
   const movement = await throughModule(() => declareLedgerMovement(tx, userId, said, rates))
-  if (input.balanceCheckId) await settleCheck(tx, movement.id, input.balanceCheckId)
   return await linkMovement(tx, userId, movement, input, rates)
 }
 

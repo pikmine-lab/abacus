@@ -12,7 +12,6 @@
       "packages/core/src/db/datasources/reports.ts"
     ],
     "ledger.actor_alias": ["packages/core/src/db/datasources/movements.ts"],
-    "ledger.balance_check": ["packages/core/src/db/datasources/balanceChecks.ts"],
     "ledger.card": ["packages/core/src/db/datasources/cards.ts"],
     "ledger.card_statement": ["packages/core/src/db/datasources/movements.ts"],
     "ledger.cash_entry": ["packages/core/src/db/datasources/investments.ts"],
@@ -25,7 +24,6 @@
     "ledger.movement": [
       "packages/core/src/db/datasources/actors.ts",
       "packages/core/src/db/datasources/advances.ts",
-      "packages/core/src/db/datasources/balanceChecks.ts",
       "packages/core/src/db/datasources/investments.ts",
       "packages/core/src/db/datasources/invoices.ts",
       "packages/core/src/db/datasources/levies.ts",

@@ -49,11 +49,6 @@ export async function roundedToCents(tx: Executor, amount: string): Promise<stri
   return row.cents
 }
 
-/** Says a movement settles the gap of a balance check, until the ledger declares it so itself. */
-export async function settleCheck(tx: Executor, movementId: string, balanceCheckId: string): Promise<void> {
-  await tx`update movement set balance_check_id = ${balanceCheckId} where id = ${movementId}`
-}
-
 /** Whether an income refunds one of the shares of a movement. */
 export async function hasRefunds(tx: Executor, movementId: string): Promise<boolean> {
   const [row] = await tx<[{ refunded: boolean }]>`
@@ -358,15 +353,4 @@ export async function sumMovementsForCommitment(tx: Executor, commitmentId: stri
     select coalesce(sum(amount), 0)::numeric(14,2) as total from movement where commitment_id = ${commitmentId}
   `
   return row!.total
-}
-
-/** The adjustment a balance check produced, if its gap was settled. */
-export async function movementByBalanceCheck(
-  tx: Executor,
-  balanceCheckId: string,
-): Promise<Movement | undefined> {
-  const [movement] = await tx<Movement[]>`
-    select * from movement where balance_check_id = ${balanceCheckId}
-  `
-  return movement
 }
