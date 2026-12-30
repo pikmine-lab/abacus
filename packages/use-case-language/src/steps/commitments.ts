@@ -72,15 +72,19 @@ export interface CommitmentsSteps {
     /** The card it is billed to, which debits that account. */
     card?: string
   }): Promise<void>
-  /** A monthly income, credited to an account. */
+  /** An income credited to an account, monthly unless said otherwise. */
   createRecurringIncome(input: {
     label: string
     payer: string
     account: string
     amount: Money
     firstDueOn: string
+    every?: Rhythm
   }): Promise<void>
-  /** A monthly placement: a sum leaving an account for an investment account, buying an asset there. */
+  /**
+   * A placement, monthly unless said otherwise: a sum leaving an account for an
+   * investment account, buying an asset there.
+   */
   createInvestmentPlan(input: {
     label: string
     from: string
@@ -88,6 +92,7 @@ export interface CommitmentsSteps {
     asset: string
     amount: Money
     firstDueOn: string
+    every?: Rhythm
   }): Promise<void>
   /**
    * A purchase paid in monthly instalments, in the total's currency: its plan

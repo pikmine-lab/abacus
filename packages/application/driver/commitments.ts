@@ -59,18 +59,19 @@ export function commitmentsSteps({ user, accountId, actorId }: PreparationContex
         cardId: await cardId(card),
       })
     },
-    async createRecurringIncome({ label, payer, account, amount, firstDueOn }) {
+    async createRecurringIncome({ label, payer, account, amount, firstDueOn, every }) {
       await createSubscription(user.id, {
         label,
         actorId: await actorId(payer),
         accountId: await accountId(account),
         direction: 'incoming',
         amount: amountOf(amount),
-        periodUnit: 'month',
+        periodUnit: every?.unit ?? 'month',
+        periodCount: every?.count,
         firstDueOn,
       })
     },
-    async createInvestmentPlan({ label, from, to, asset, amount, firstDueOn }) {
+    async createInvestmentPlan({ label, from, to, asset, amount, firstDueOn, every }) {
       const bought = (await listAssets(user.id)).find((a) => a.name === asset)
       if (!bought) throw new Error(`no asset named "${asset}"`)
       await createInvestmentPlan(user.id, {
@@ -79,7 +80,8 @@ export function commitmentsSteps({ user, accountId, actorId }: PreparationContex
         targetAccountId: await accountId(to),
         assetId: bought.id,
         amount: amountOf(amount),
-        periodUnit: 'month',
+        periodUnit: every?.unit ?? 'month',
+        periodCount: every?.count,
         firstDueOn,
       })
     },

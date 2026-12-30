@@ -51,7 +51,7 @@ export function commitmentsSteps({ call, batch }: McpContext): Partial<Steps> {
         card,
       })
     },
-    async createRecurringIncome({ label, payer, account, amount, firstDueOn }) {
+    async createRecurringIncome({ label, payer, account, amount, firstDueOn, every }) {
       await call('manage_subscription', {
         action: 'create',
         label,
@@ -59,10 +59,12 @@ export function commitmentsSteps({ call, batch }: McpContext): Partial<Steps> {
         account,
         amount: Number(amount.amount),
         firstDueOn,
+        periodUnit: every?.unit,
+        periodCount: every?.count,
         direction: 'incoming',
       })
     },
-    async createInvestmentPlan({ label, from, to, asset, amount, firstDueOn }) {
+    async createInvestmentPlan({ label, from, to, asset, amount, firstDueOn, every }) {
       await call('manage_investment_plan', {
         action: 'create',
         label,
@@ -70,6 +72,8 @@ export function commitmentsSteps({ call, batch }: McpContext): Partial<Steps> {
         targetAccount: to,
         asset,
         amount: Number(amount.amount),
+        periodUnit: every?.unit,
+        periodCount: every?.count,
         firstDueOn,
       })
     },

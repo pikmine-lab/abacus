@@ -252,7 +252,7 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
       await panel.getByRole('button', { name: 'Créer l’abonnement' }).click()
       await settle(panel)
     },
-    async createRecurringIncome({ label, payer, account, amount, firstDueOn }) {
+    async createRecurringIncome({ label, payer, account, amount, firstDueOn, every }) {
       await visit(INCOMES)
       await page.getByRole('button', { name: 'Ajouter', exact: true }).click()
       const panel = page.getByRole('dialog', { name: 'Nouveau revenu récurrent' })
@@ -261,10 +261,11 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
       await choose(panel, 'Compte crédité', account)
       await pickDate(panel, 'Première échéance', firstDueOn)
       await panel.getByRole('textbox', { name: 'Montant par période' }).fill(typed(amount))
+      if (every) await choose(panel, 'Périodicité', rhythmShown(every))
       await panel.getByRole('button', { name: 'Créer', exact: true }).click()
       await settle(panel)
     },
-    async createInvestmentPlan({ label, from, to, asset, amount, firstDueOn }) {
+    async createInvestmentPlan({ label, from, to, asset, amount, firstDueOn, every }) {
       await visit(PLACEMENTS)
       await page.getByRole('button', { name: 'Programmer un versement' }).click()
       const panel = page.getByRole('dialog', { name: 'Versement programmé' })
@@ -276,6 +277,7 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
         throw new Error(`the asset "${asset}" is not the one the panel offers`)
       await panel.getByRole('textbox', { name: 'Montant par période' }).fill(typed(amount))
       await pickDate(panel, 'Première échéance', firstDueOn)
+      if (every) await choose(panel, 'Périodicité', rhythmShown(every))
       await panel.getByRole('button', { name: 'Créer le versement' }).click()
       await settle(panel)
     },
