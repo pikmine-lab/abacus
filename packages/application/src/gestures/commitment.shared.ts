@@ -1,5 +1,6 @@
 import type { Commitment } from '@abacus/commitments'
 import * as z from 'zod'
+import { amountOutput, dayOutput } from '../account-output.ts'
 import { refusedWith } from '../entry.ts'
 import {
   COMMITMENT_KINDS,
@@ -82,8 +83,6 @@ export async function sharesOf(
   return owed.map((share, index) => ({ ...share, perOccurrence: said[index]!.perOccurrence }))
 }
 
-const money = z.object({ amount: z.string(), currency: z.string() })
-
 export const commitmentOutput = z.object({
   id: z.string(),
   kind: z.enum(COMMITMENT_KINDS),
@@ -98,22 +97,22 @@ export const commitmentOutput = z.object({
   categoryId: z.string().nullable(),
   cardId: z.string().nullable(),
   /** What one occurrence costs. On a financing, the next installment. */
-  amount: money,
+  amount: amountOutput,
   periodUnit: z.enum(PERIOD_UNITS),
-  periodCount: z.number(),
-  nextDueOn: z.string(),
+  periodCount: z.int(),
+  nextDueOn: dayOutput,
   judgment: z.enum(JUDGMENTS).nullable(),
   judgmentNote: z.string().nullable(),
   /** The day until which it cannot be cancelled. */
-  engagedUntil: z.string().nullable(),
+  engagedUntil: dayOutput.nullable(),
   /** Financing only: how many installments it has, and what they add up to. */
-  installmentsTotal: z.number().nullable(),
-  totalAmount: money.nullable(),
-  cancelledOn: z.string().nullable(),
+  installmentsTotal: z.int().nullable(),
+  totalAmount: amountOutput.nullable(),
+  cancelledOn: dayOutput.nullable(),
   /** Financing only: the day its last installment was paid, once none is due. */
-  settledOn: z.string().nullable(),
+  settledOn: dayOutput.nullable(),
   /** The next change of account already announced. */
-  nextAccountMove: z.object({ accountId: z.string(), effectiveOn: z.string() }).nullable(),
+  nextAccountMove: z.object({ accountId: z.string(), effectiveOn: dayOutput }).nullable(),
 })
 
 /** What a gesture that changes a commitment gives back. */
