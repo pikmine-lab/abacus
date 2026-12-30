@@ -155,6 +155,10 @@ export async function editCard(
   input: CardEdit,
   usedBy: { commitments: number },
 ): Promise<Card> {
+  // Held before it is read, or what another correction says meanwhile would be
+  // written over. No stronger than the update below: a purchase being declared
+  // names the card while it holds a statement that this correction may need.
+  await tx`select from ledger.card where user_id = ${userId} and id = ${id} for no key update`
   const card = await cardOf(tx, userId, id)
   const debitMode = input.debitMode ?? card.debitMode
   // Switching mode replaces the schedule rather than merging into it: an

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
+import { setTimeout as wait } from 'node:timers/promises'
 import type { CalendarDate } from '@abacus/kernel'
-import { closeDb, db, Refusal, type RefusalCode } from '@abacus/platform'
+import { closeDb, db, inTransaction, Refusal, type RefusalCode } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import { closeAccount, createAccount } from './accounts.ts'
 import { listAccounts } from './balance.ts'
@@ -185,6 +186,17 @@ test('card_exists: a name recorded with blanks around it is taken, and may lose 
   await assert.rejects(createCard(db(), OWNER, immediate()), refusal('card_exists'))
   await assert.rejects(editCard(db(), OWNER, other.id, { name: 'blue' }, NOTHING), refusal('card_exists'))
   assert.equal((await editCard(db(), OWNER, spaced.id, { name: 'Blue' }, NOTHING)).name, 'Blue')
+})
+
+test('two corrections of a card at once are both kept', async () => {
+  const card = await createCard(db(), OWNER, immediate())
+  let renewing: ReturnType<typeof editCard> | undefined
+  await inTransaction(async (tx) => {
+    await editCard(tx, OWNER, card.id, { name: 'Green' }, NOTHING)
+    renewing = inTransaction((other) => editCard(other, OWNER, card.id, { expiryMonth: '2032-11' }, NOTHING))
+    await wait(100)
+  })
+  assert.deepEqual(await renewing, { ...card, name: 'Green', expiryMonth: '2032-11-01' })
 })
 
 test('card_in_use: what another module bills to a card holds it as its movements do', async () => {
