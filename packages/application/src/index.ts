@@ -1,3 +1,6 @@
+import { accountEntries } from './entries/accounts.ts'
+import { actorEntries } from './entries/actors.ts'
+import { movementEntries } from './entries/movements.ts'
 import type { Entry } from './entry.ts'
 import { setLanguage } from './gestures/preferences.language.ts'
 import { setRankingView } from './gestures/preferences.ranking-view.ts'
@@ -23,6 +26,9 @@ export {
   type TimeZone,
 } from '@abacus/platform'
 export { contextFor } from './context.ts'
+export * from './entries/accounts.ts'
+export * from './entries/actors.ts'
+export * from './entries/movements.ts'
 export {
   type Access,
   type Context,
@@ -53,4 +59,7 @@ export const entries: readonly Entry[] = [
   setTimeZone,
   searchInstruments,
   instrumentVenues,
+  ...accountEntries,
+  ...movementEntries,
+  ...actorEntries,
 ]
