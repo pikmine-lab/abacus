@@ -202,6 +202,9 @@ interface Settled {
   commitment: string
   ok?: false
   error?: string
+  skipped?: true
+  settledDueOn?: string
+  nextDueOn?: string
   amount?: number
 }
 
@@ -226,9 +229,58 @@ test('confirm_due_movements settles the lines around one that is refused', async
     { commitment: 'Canapé', action: 'skip' },
     { commitment: 'After' },
   )
-  assert.equal(before?.amount, 12)
+  assert.equal(before?.settledDueOn, '2026-03-05')
   assert.deepEqual(refused, { commitment: 'Canapé', ok: false, error: REFUSALS.cannot_skip_financing })
-  assert.equal(after?.amount, 12)
+  assert.equal(after?.settledDueOn, '2026-03-05')
+})
+
+test('the same commitment twice settles two occurrences, or one when both lines name the same day', async () => {
+  const { userId, subscribe } = await buyer()
+  await subscribe('Streaming')
+  const twice = await settle(userId, { commitment: 'Streaming' }, { commitment: 'Streaming' })
+  assert.deepEqual(
+    twice.map(({ settledDueOn }) => settledDueOn),
+    ['2026-03-05', '2026-04-05'],
+  )
+
+  const named = { commitment: 'Streaming', dueOn: '2026-05-05' }
+  const [settled, again] = await settle(userId, named, named)
+  assert.equal(settled?.settledDueOn, '2026-05-05')
+  // What is due next is what the caller needs to go on.
+  assert.deepEqual(again, {
+    commitment: 'Streaming',
+    ok: false,
+    error: REFUSALS.occurrence_settled,
+    nextDueOn: '2026-06-05',
+  })
+})
+
+test('an occurrence named by its day is skipped once, and never before an older one', async () => {
+  const { userId, subscribe } = await buyer()
+  await subscribe('Streaming')
+  const skip = { commitment: 'Streaming', action: 'skip' }
+  const [tooEarly, skipped, again] = await settle(
+    userId,
+    { ...skip, dueOn: '2026-04-05' },
+    { ...skip, dueOn: '2026-03-05' },
+    { ...skip, dueOn: '2026-03-05' },
+  )
+  assert.deepEqual([tooEarly?.error, tooEarly?.nextDueOn], [REFUSALS.occurrence_not_next, '2026-03-05'])
+  assert.deepEqual(skipped, { commitment: 'Streaming', skipped: true, nextDueOn: '2026-04-05' })
+  assert.deepEqual([again?.error, again?.nextDueOn], [REFUSALS.occurrence_settled, '2026-04-05'])
+})
+
+test('a day that does not exist refuses its own line only', async () => {
+  const { userId, subscribe } = await buyer()
+  await subscribe('Streaming')
+  await subscribe('Musique')
+  const [wrong, right] = await settle(
+    userId,
+    { commitment: 'Streaming', dueOn: '2026-02-30' },
+    { commitment: 'Musique', dueOn: '2026-03-05' },
+  )
+  assert.equal(wrong?.ok, false)
+  assert.equal(right?.settledDueOn, '2026-03-05')
 })
 
 test('the amount of a financing changes with its schedule, never as a price', async () => {

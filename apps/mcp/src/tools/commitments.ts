@@ -745,13 +745,20 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
     'confirm_due_movements',
     {
       description:
-        "Processes the commitment occurrences get_overview lists: those past their date, and the coming period's (flagged ahead), which is how a debit or a salary that lands before its month is recorded when it happens. confirm turns the oldest pending occurrence of the commitment into a real movement and advances the commitment by one period, so occurrences settle in order: list the same commitment twice to settle two. Pass date when the money moved on another day than expected; dated in another month than the one it was due, the movement still counts in its due month, that attachment is automatic. skip advances without creating a movement (free month, paused service, a placement suspended for a month). When reality differed, pass the real amount : recording the truth always wins over the expectation, and that divergence is how silent price bumps get noticed. Then say which kind of divergence it was with amountIsTheNewNorm: a salary that moved for one month (short month, bonus) is a one-off, a raise or a price increase is permanent and must be recorded as such. If the user has not said which, ask before confirming. An investment plan is the one kind that cannot be confirmed on its own: it also writes the purchase, so it requires quantity, the units the broker says the order bought. Never compute that from a price: the order executed at an intraday price, and a quantity derived from a daily close would set a false average cost that drifts further with every occurrence. If the user has not given it, ask. Always prefer this tool over declare_movements for a subscription debit, and over record_investment_operations for a plan's purchase, otherwise the occurrence stays pending.",
+        "Processes the commitment occurrences get_overview lists: those past their date, and the coming period's (flagged ahead), which is how a debit or a salary that lands before its month is recorded when it happens. confirm turns the oldest pending occurrence of the commitment into a real movement and advances the commitment by one period, so occurrences settle in order: list the same commitment twice to settle two, each with its own dueOn. Copy dueOn from get_overview: an occurrence already settled is then refused instead of the following one being settled in its place, and settledDueOn in the answer says which one a confirmation settled. Pass date when the money moved on another day than expected; dated in another month than the one it was due, the movement still counts in its due month, that attachment is automatic. skip advances without creating a movement (free month, paused service, a placement suspended for a month). When reality differed, pass the real amount : recording the truth always wins over the expectation, and that divergence is how silent price bumps get noticed. Then say which kind of divergence it was with amountIsTheNewNorm: a salary that moved for one month (short month, bonus) is a one-off, a raise or a price increase is permanent and must be recorded as such. If the user has not said which, ask before confirming. An investment plan is the one kind that cannot be confirmed on its own: it also writes the purchase, so it requires quantity, the units the broker says the order bought. Never compute that from a price: the order executed at an intraday price, and a quantity derived from a daily close would set a false average cost that drifts further with every occurrence. If the user has not given it, ask. Always prefer this tool over declare_movements for a subscription debit, and over record_investment_operations for a plan's purchase, otherwise the occurrence stays pending.",
       inputSchema: z.object({
         items: z
           .array(
             z.object({
               commitment: z.string().describe('Label (or id) of the commitment'),
               action: z.enum(['confirm', 'skip']),
+              // Checked by the gesture, on its own line: a wrong day here would refuse the whole batch.
+              dueOn: z
+                .string()
+                .optional()
+                .describe(
+                  'The day the occurrence was due, as YYYY-MM-DD, copied from pendingOccurrences in get_overview. Pass it every time: it is what keeps a call sent twice from settling two occurrences. Omitted: the oldest one still pending, whichever it is',
+                ),
               amount: z
                 .number()
                 .positive()
@@ -802,11 +809,12 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
         try {
           const { id, label, amount: usual } = await requireCommitment(userId, item.commitment, lists)
           if (item.action === 'skip') {
-            const { nextDueOn } = await skipOccurrence(context, { id })
+            const { nextDueOn } = await skipOccurrence(context, { id, dueOn: item.dueOn })
             results.push({ commitment: label, skipped: true, nextDueOn })
           } else {
             const { movement, operation, settled, nextDueOn } = await confirmOccurrence(context, {
               id,
+              dueOn: item.dueOn,
               amount: amountText(item.amount),
               happenedOn: item.date,
               usualFromNowOn: item.amountIsTheNewNorm,
@@ -821,6 +829,7 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
             const diverged = item.amount !== undefined && item.amount !== expected
             results.push({
               commitment: label,
+              settledDueOn: settled.dueOn,
               movementId: movement.id,
               amount: Number(movement.amount.amount),
               ...(movement.original ? { paid: paidAbroad(movement.original) } : {}),
@@ -851,7 +860,14 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
             })
           }
         } catch (e) {
-          results.push({ commitment: item.commitment, ok: false, error: lineError(e) })
+          // Refused for the occurrence it names: the one that comes next is what unblocks the call.
+          const nextDueOn = e instanceof Refusal ? e.values.nextDueOn : undefined
+          results.push({
+            commitment: item.commitment,
+            ok: false,
+            error: lineError(e),
+            ...(nextDueOn ? { nextDueOn } : {}),
+          })
         }
       }
       return ok({ results })
