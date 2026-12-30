@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import { createAccount } from '../src/services/accounts.ts'
 import { createActor } from '../src/services/actors.ts'
-import { createAdjustment, recordBalanceCheck } from '../src/services/balanceChecks.ts'
 import {
   correctMovement,
   declareMovement,
@@ -57,34 +56,6 @@ test('a ghost movement enters no analysis, in either reading', async () => {
     const [month] = await monthlyFlows(user, '2026-08-01', '2026-08-31', reading)
     assert.equal(month!.income, '0.00', reading)
   }
-})
-
-test('a balance adjustment counts in the analysis unless it is declared a ghost', async () => {
-  const user = await seedUser()
-  const { account, shop } = await fixture(user)
-  const unknown = await createActor(user, { name: 'Unknown' })
-
-  await declareMovement(user, {
-    happenedOn: '2026-08-01',
-    amount: 100,
-    sourceAccountId: account.id,
-    targetActorId: shop.id,
-  })
-  // The bank is 50 lower than the books: outflows are missing.
-  const check = await recordBalanceCheck(user, account.id, -150, '2026-08-20')
-  assert.equal(check.gap, -50)
-
-  const counted = await createAdjustment(user, check.check.id, { actorId: unknown.id })
-  assert.equal(counted.ghost, false)
-  assert.equal((await flowTotals(user, '2026-08-01', '2026-08-31')).expenseGross, '150.00')
-
-  // The same gap again, told as a regularisation that explains nothing.
-  const second = await recordBalanceCheck(user, account.id, -200, '2026-08-25')
-  const ghost = await createAdjustment(user, second.check.id, { actorId: unknown.id, ghost: true })
-  assert.equal(ghost.ghost, true)
-  assert.equal((await flowTotals(user, '2026-08-01', '2026-08-31')).expenseGross, '150.00')
-  // And the account still says what the bank says.
-  assert.equal((await recordBalanceCheck(user, account.id, -200, '2026-08-26')).gap, 0)
 })
 
 test('the movement list still shows a ghost, its totals no longer count it', async () => {

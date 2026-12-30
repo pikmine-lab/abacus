@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, afterEach, beforeEach, mock, test } from 'node:test'
 import { createAccount, listAccounts } from '@abacus/core/services/accounts'
-import { recordBalanceCheck } from '@abacus/core/services/balanceChecks'
 import { confirmStatement, createCard } from '@abacus/core/services/cards'
 import { closeActivity, createActivity, setActivityAccounts } from '@abacus/core/services/catalog'
 import { listMovements } from '@abacus/core/services/movements'
@@ -16,6 +15,7 @@ import {
   listActors,
   Refusal,
   type RefusalCode,
+  recordBalanceCheck,
   setTimeZone,
 } from '../index.ts'
 
@@ -509,8 +509,12 @@ test('an attached movement counts in its month for analysis and in its day for b
   // reading of the analysis moves a euro.
   const [firstOfSeptember] = await balanceSeries(userId, '2026-09-01', '2026-09-01')
   assert.equal(firstOfSeptember?.balance, '0.00')
-  const check = await recordBalanceCheck(userId, account.id, 0, '2026-09-01')
-  assert.equal(check.gap, 0)
+  const check = await recordBalanceCheck(person, {
+    accountId: account.id,
+    declaredBalance: '0',
+    checkedOn: '2026-09-01',
+  })
+  assert.equal(check.gap.amount, '0.00')
 })
 
 test('an expense of the day counts in the balance of the day', async () => {

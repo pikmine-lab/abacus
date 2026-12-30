@@ -1,24 +1,22 @@
-import {
-  correctBalanceCheck,
-  createAdjustment,
-  deleteBalanceCheck,
-  listChecks,
-  recordBalanceCheck,
-} from '@abacus/core/services/balanceChecks'
 import { declareMovement } from '@abacus/core/services/movements'
 import { eur, type Steps } from '@abacus/use-case-language'
 import {
   accounts,
+  balanceChecks,
   cardStatements,
   cards,
   closeAccount,
   contextFor,
+  correctBalanceCheck,
   createAccount,
   createCard,
+  deleteBalanceCheck,
   deleteCard,
   editAccount,
   editCard,
+  recordBalanceCheck,
   reopenAccount,
+  settleCheckGap,
   undoStatement,
   validateStatement,
 } from '../src/index.ts'
@@ -41,10 +39,13 @@ export function accountsSteps({ user, accountId, actorId }: PreparationContext):
     if (!found) throw new Error(`no statement of "${cardName}" cut off on ${cutOff}`)
     return found.id
   }
+  async function checksOf(account: string) {
+    return (await balanceChecks(await contextFor(user.id), { accountId: await accountId(account) })).checks
+  }
   async function checkId(account: string, on: string) {
-    const found = (await listChecks(user.id, await accountId(account))).find((e) => e.check.checkedOn === on)
+    const found = (await checksOf(account)).find((c) => c.checkedOn === on)
     if (!found) throw new Error(`no check of "${account}" on ${on}`)
-    return found.check.id
+    return found.id
   }
 
   return {
@@ -152,28 +153,37 @@ export function accountsSteps({ user, accountId, actorId }: PreparationContext):
     },
 
     async recordBalanceCheck({ account, balance, on, note }) {
-      await recordBalanceCheck(user.id, await accountId(account), amountOf(balance), on, note)
+      await recordBalanceCheck(await contextFor(user.id), {
+        accountId: await accountId(account),
+        declaredBalance: balance.amount,
+        checkedOn: on,
+        note,
+      })
     },
     async correctBalanceCheck({ account, on, balance, note }) {
-      await correctBalanceCheck(user.id, await checkId(account, on), {
-        declaredBalance: amountOf(balance),
+      await correctBalanceCheck(await contextFor(user.id), {
+        id: await checkId(account, on),
+        declaredBalance: balance.amount,
         note,
       })
     },
     async deleteBalanceCheck({ account, on }) {
-      await deleteBalanceCheck(user.id, await checkId(account, on))
+      await deleteBalanceCheck(await contextFor(user.id), { id: await checkId(account, on) })
     },
     async settleCheckGap({ account, on, actor }) {
-      await createAdjustment(user.id, await checkId(account, on), { actorId: await actorId(actor) })
+      await settleCheckGap(await contextFor(user.id), {
+        checkId: await checkId(account, on),
+        actor: { name: actor, create: true },
+      })
     },
     async readBalanceChecks(account) {
-      return (await listChecks(user.id, await accountId(account))).map((e) => ({
-        on: e.check.checkedOn,
-        declared: money(e.check.declaredBalance),
-        computed: money(e.check.computedBalance),
-        gap: money(e.gap),
-        settled: e.adjustmentId !== null,
-        ...(e.check.note ? { note: e.check.note } : {}),
+      return (await checksOf(account)).map((c) => ({
+        on: c.checkedOn,
+        declared: money(c.declaredBalance.amount),
+        computed: money(c.computedBalance.amount),
+        gap: money(c.gap.amount),
+        settled: c.adjustmentId !== null,
+        ...(c.note ? { note: c.note } : {}),
       }))
     },
   }

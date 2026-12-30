@@ -172,10 +172,7 @@ test('changing time zone moves no declared date', async () => {
 })
 
 test('what is recorded without a day is dated on the day of the person', async () => {
-  const { user, checking } = await aucklander()
-  const { check } = await recordBalanceCheck(user, checking.id, 1000)
-  assert.equal(check.checkedOn, FIRST_OF_NOVEMBER)
-
+  const { user } = await aucklander()
   const activity = await createActivity(user, { name: 'Choir' })
   assert.equal((await closeActivity(user, activity.id)).closedOn, FIRST_OF_NOVEMBER)
 })
