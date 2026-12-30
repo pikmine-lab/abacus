@@ -168,6 +168,13 @@ export const informations: Record<string, Entry> = {
     web: ['screen:/recurring-expenses', 'screen:/recurring-income', 'screen:/investments'],
     mcp: 'list_commitments',
   },
+  'commitment.names': {
+    web: {
+      missingReason:
+        'It finds the commitment someone names in words. On the web, a commitment is picked on its line, or in a list.',
+    },
+    mcp: 'list_movements',
+  },
   'financing.schedule': { web: 'screen:/recurring-expenses', mcp: 'manage_financing_schedule · show' },
   actors: { web: 'screen:/settings', mcp: 'manage_actors · list' },
   categories: { web: 'screen:/settings', mcp: 'manage_categories · list' },

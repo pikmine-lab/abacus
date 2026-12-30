@@ -4,7 +4,7 @@ import {
   type Context,
   cards as cardsOf,
   categories as categoriesOf,
-  commitments as commitmentsOf,
+  commitmentNames,
   correctMovement,
   decimalText,
   declareMovement,
@@ -430,7 +430,7 @@ export function registerMovementTools(server: McpServer, context: Context): void
             listActivities(userId),
             cardsOf(context, {}),
             // Ended ones included: an old occurrence still belongs to its commitment.
-            commitmentsOf(context, { activeOnly: false }),
+            commitmentNames(context, {}),
             invoiceIds.length > 0 ? listInvoices(userId, { ids: invoiceIds }) : [],
             expenseIds.length > 0 ? movements(context, { ids: expenseIds, limit: expenseIds.length }) : null,
           ])

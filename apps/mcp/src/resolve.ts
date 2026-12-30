@@ -1,9 +1,9 @@
 import {
   accounts as accountsOf,
-  type CommitmentRead,
+  type CommitmentNamed,
   cards as cardsOf,
   categories as categoriesOf,
-  commitments as commitmentsOf,
+  commitmentNames,
   contextFor,
   createActor,
   listActors,
@@ -37,9 +37,9 @@ function once<T>(read: () => Promise<T>): () => Promise<T> {
 /**
  * The lists the names of one tool call are looked up in, each read when a name
  * first needs it and kept for the others: the accounts come with their balances
- * and the cards with their statements, the commitments with all they cost, too
- * much to compute again for each line of a batch. Made inside a call that names several, never kept from one call
- * to the next. A call that creates an account, a card or a category and then
+ * and the cards with their statements, too much to compute again for each line
+ * of a batch. Made inside a call that names several, never kept from one call to
+ * the next. A call that creates an account, a card or a category and then
  * names it would need them read again; an actor is looked up afresh each time.
  */
 export function listsFor(userId: string) {
@@ -49,10 +49,7 @@ export function listsFor(userId: string) {
     cards: once(async () => cardsOf(await context(), {})),
     categories: once(async () => categoriesOf(await context(), {})),
     // Ended ones included: they are still named, to be read or refused by what they are.
-    commitments: once(async () => {
-      const everyOne = { activeOnly: false, sort: { field: 'next', direction: 'asc' } } as const
-      return (await commitmentsOf(await context(), everyOne)).commitments
-    }),
+    commitments: once(async () => (await commitmentNames(await context(), {})).commitments),
   }
 }
 
@@ -132,7 +129,7 @@ export async function requireCommitment(
   userId: string,
   labelOrId: string,
   lists = listsFor(userId),
-): Promise<CommitmentRead> {
+): Promise<CommitmentNamed> {
   const all = await lists.commitments()
   const wanted = labelOrId.trim().toLowerCase()
   const matches = all.filter((c) => c.id === labelOrId || c.label.toLowerCase() === wanted)

@@ -118,6 +118,7 @@ const WITHOUT_PAGES: Readonly<Record<string, string>> = {
   'card-statements': 'one line a month, for one card',
   'account.daily-balance': 'one line per day and per account, within the window it is asked for',
   commitments: 'the person declares each commitment themselves',
+  'commitment.names': 'the person declares each commitment themselves',
   'financing.schedule': 'one contract, 1,600 lines at most',
 }
 
