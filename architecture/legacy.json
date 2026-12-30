@@ -3,9 +3,7 @@
     "ledger.account": [
       "packages/core/src/db/datasources/accounts.ts",
       "packages/core/src/db/datasources/investments.ts",
-      "packages/core/src/db/datasources/measures.ts",
-      "packages/core/src/db/datasources/movements.ts",
-      "packages/core/src/db/datasources/reports.ts"
+      "packages/core/src/db/datasources/movements.ts"
     ],
     "ledger.actor": [
       "packages/core/src/db/datasources/actors.ts",
@@ -31,7 +29,6 @@
       "packages/core/src/db/datasources/reports.ts"
     ],
     "ledger.movement": [
-      "packages/core/src/db/datasources/accounts.ts",
       "packages/core/src/db/datasources/actors.ts",
       "packages/core/src/db/datasources/advances.ts",
       "packages/core/src/db/datasources/balanceChecks.ts",

@@ -2,7 +2,6 @@ import { type SearchTerm, searchTerms } from '../../domain/search.ts'
 import type { SortChoice } from '../../domain/sort.ts'
 import type { AdvanceFilter, LevyDue, Movement, MovementKind, Reading } from '../../domain/types.ts'
 import { compact, type Executor } from '../client.ts'
-import { debitedOnly } from './cards.ts'
 
 export interface NewMovement {
   userId: string
@@ -334,53 +333,6 @@ export async function selectionTotals(
     ${movementWhere(tx, userId, f)}
   `
   return row!
-}
-
-/**
- * What the account held on that day: its opening plus the signed sum of
- * everything that entered and left it. `except` leaves one movement out, which
- * is how a balance check is recomputed without counting the adjustment it
- * produced.
- */
-export async function accountBalance(
-  tx: Executor,
-  accountId: string,
-  upTo?: string,
-  except?: string,
-): Promise<string> {
-  const [row] = await tx<{ balance: string }[]>`
-    select (
-      -- Where the account started. A check dated before it compares against
-      -- nothing, which is why the opening carries its day: without this the
-      -- first check of an account taken over would report a gap equal to
-      -- everything that happened before the ledger.
-      coalesce((
-        select opening_balance from account
-        where id = ${accountId}
-        ${upTo ? tx`and opened_on <= ${upTo}` : tx``}
-      ), 0)
-      -- A deferred card's purchase has left nothing until its debit is stated.
-      + coalesce((
-        select sum(case when mv.target_account_id = ${accountId} then mv.amount else -mv.amount end)
-        from movement mv
-        where (mv.source_account_id = ${accountId} or mv.target_account_id = ${accountId})
-        and ${debitedOnly(tx, 'mv')}
-        ${upTo ? tx`and mv.happened_on <= ${upTo}` : tx``}
-        ${except ? tx`and mv.id <> ${except}` : tx``}
-      ), 0)
-      -- Operations move the cash of an investment account just as movements do,
-      -- and a balance check compares against its cash: without them the check
-      -- would report no gap on an account whose cash is thousands off, which is
-      -- the one thing the check exists to catch.
-      + coalesce((
-        select sum(case when type in ('sell', 'dividend') then amount else -amount end)
-        from investment_operation
-        where account_id = ${accountId}
-        ${upTo ? tx`and operated_on <= ${upTo}` : tx``}
-      ), 0)
-    )::numeric(14,2) as balance
-  `
-  return row!.balance
 }
 
 export async function countMovementsForCommitment(tx: Executor, commitmentId: string): Promise<number> {

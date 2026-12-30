@@ -4,6 +4,9 @@
  * that hold it all against the bank. The balance of an account is defined here
  * and nowhere else.
  *
+ * - `listAccounts`, `balancesOn`, `balanceOf` and `balanceSeries` give what the
+ *   accounts hold, on a day or day by day, all from the same entries.
+ *   `defaultWindow` and `firstDeclaredDay` give the days worth drawing.
  * - `accountOf`, `actorOf`, `categoryOf` and `cardOf` read one row by its id,
  *   and refuse with `<what>_not_found` what is missing or someone else's.
  * - `recordCashEntry`, `correctCashEntry` and `deleteCashEntry` keep the money
@@ -16,6 +19,14 @@
  * This module depends on no other. What another one attaches to a movement or
  * to an actor is not read here.
  */
+export {
+  balanceOf,
+  balanceSeries,
+  balancesOn,
+  defaultWindow,
+  firstDeclaredDay,
+  listAccounts,
+} from './balance.ts'
 export {
   type CardEdit,
   type CardInput,

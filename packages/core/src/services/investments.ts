@@ -1,4 +1,4 @@
-import { correctCashEntry, deleteCashEntry, recordCashEntry } from '@abacus/ledger'
+import { correctCashEntry, deleteCashEntry, listAccounts, recordCashEntry } from '@abacus/ledger'
 import {
   type Fetcher,
   type HistoryFetcher,
@@ -9,7 +9,7 @@ import {
 } from '@abacus/market'
 import type { CalendarDate } from '@abacus/platform'
 import { db, type Executor } from '../db/client.ts'
-import { getAccount, listAccountsWithBalance } from '../db/datasources/accounts.ts'
+import { getAccount } from '../db/datasources/accounts.ts'
 import { countPlansForAsset } from '../db/datasources/commitments.ts'
 import {
   assetHistory as assetHistoryDs,
@@ -492,10 +492,11 @@ export async function portfolio(
   sort: SortChoice<PositionSortField> = DEFAULT_POSITION_SORT,
 ): Promise<PortfolioAccount[]> {
   const sql = db()
-  const accounts = (await listAccountsWithBalance(sql, userId, await currentDayOf(userId, sql))).filter(
+  const today = await currentDayOf(userId, sql)
+  const accounts = (await listAccounts(sql, userId, today as CalendarDate)).filter(
     (a) => a.behavior === 'investment',
   )
-  const contributions = await netContributionsPerAccount(sql, userId)
+  const contributions = await netContributionsPerAccount(sql, userId, today)
   return await Promise.all(
     accounts.map(async (account) => {
       const held = await positionsDs(sql, userId, account.id, sort)

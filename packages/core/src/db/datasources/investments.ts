@@ -298,12 +298,17 @@ export async function positions(
  * What was put into an investment account, net of what was taken out: the cash
  * it already held when it was taken over, plus what movements brought since.
  * An opening is money put in like any transfer, never a gain: counting it out
- * would show the whole takeover as performance the account never made.
+ * would show the whole takeover as performance the account never made. It is in
+ * from the day it is stated for, as it is in the balance.
  */
-export async function netContributionsPerAccount(tx: Executor, userId: string): Promise<Map<string, string>> {
+export async function netContributionsPerAccount(
+  tx: Executor,
+  userId: string,
+  on: string,
+): Promise<Map<string, string>> {
   const rows = await tx<{ accountId: string; net: string }[]>`
     select a.id as account_id,
-           (a.opening_balance + coalesce(
+           (case when a.opened_on <= ${on} then a.opening_balance else 0 end + coalesce(
              sum(case when m.target_account_id = a.id then m.amount else -m.amount end), 0
            ))::numeric(14,2) as net
     from account a

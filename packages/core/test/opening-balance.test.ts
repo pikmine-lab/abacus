@@ -12,7 +12,7 @@ import {
   valuationHistory,
 } from '../src/services/investments.ts'
 import { declareMovement } from '../src/services/movements.ts'
-import { balanceSeries, firstDeclaredDay, flowTotals } from '../src/services/reports.ts'
+import { flowTotals } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 
 before(setupDb)
@@ -48,35 +48,6 @@ test('an account taken over starts at what it already held, and no flow says so'
   const totals = await flowTotals(user, '2026-01-01', '2026-02-28')
   assert.equal(totals.income, '0.00')
   assert.equal(totals.expenseGross, '200.00')
-})
-
-test('the opening holds from its day, in the series as in a check', async () => {
-  const user = await seedUser()
-  const account = await createAccount({
-    userId: user,
-    name: 'Livret',
-    behavior: 'savings',
-    openingBalance: 500,
-    openedOn: '2026-03-10',
-  })
-
-  // A check dated before the account opened compares against nothing.
-  const before = await recordBalanceCheck(user, account.id, 0, '2026-03-09')
-  assert.equal(before.check.computedBalance, '0.00')
-
-  const series = await balanceSeries(user, '2026-03-09', '2026-03-11')
-  assert.deepEqual(
-    series.map((p) => [p.day, p.balance]),
-    [
-      ['2026-03-09', '0.00'],
-      ['2026-03-10', '500.00'],
-      ['2026-03-11', '500.00'],
-    ],
-  )
-
-  // And the window of the "everything" preset reaches back to that day, so the
-  // plateau is drawn instead of starting at the first movement.
-  assert.equal(await firstDeclaredDay(user), '2026-03-10')
 })
 
 test('an opening is corrected like anything else, and needs the day it holds from', async () => {
@@ -147,4 +118,19 @@ test('on an investment account the opening is cash put in, never performance', a
   const history = await valuationHistory(user, '2026-01-03', '2026-01-03')
   assert.equal(history!.end.contributions, 5000)
   assert.equal(history!.end.performance, 0)
+})
+
+test('an opening dated ahead is neither cash nor money put in until its day', async () => {
+  const user = await seedUser()
+  await createAccount({
+    userId: user,
+    name: 'PEA',
+    behavior: 'investment',
+    openingBalance: 5000,
+    openedOn: '2999-01-01',
+  })
+  const [held] = await portfolio(user)
+  assert.equal(held!.cash, '0.00')
+  assert.equal(held!.netContributions, '0.00')
+  assert.equal(held!.totalReturn, '0.00')
 })

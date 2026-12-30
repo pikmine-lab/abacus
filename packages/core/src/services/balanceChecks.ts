@@ -1,3 +1,5 @@
+import { balanceOf } from '@abacus/ledger'
+import type { CalendarDate } from '@abacus/platform'
 import { db } from '../db/client.ts'
 import { getAccount } from '../db/datasources/accounts.ts'
 import {
@@ -9,8 +11,8 @@ import {
   listBalanceChecks,
   updateBalanceCheckRow,
 } from '../db/datasources/balanceChecks.ts'
-import { accountBalance, movementByBalanceCheck } from '../db/datasources/movements.ts'
-import { DomainError, rethrowUnique } from '../domain/errors.ts'
+import { movementByBalanceCheck } from '../db/datasources/movements.ts'
+import { DomainError, rethrowUnique, throughModule } from '../domain/errors.ts'
 import { boundedNote } from '../domain/note.ts'
 import type { BalanceCheck, Movement } from '../domain/types.ts'
 import { currentDayOf } from './day.ts'
@@ -71,7 +73,7 @@ export async function recordBalanceCheck(
     const account = await getAccount(tx, userId, accountId)
     if (!account) throw new DomainError('account_not_found', `No account ${accountId} for this user`)
     const on = checkedOn ?? (await currentDayOf(userId, tx))
-    const computed = await accountBalance(tx, accountId, on)
+    const computed = await throughModule(() => balanceOf(tx, userId, accountId, on as CalendarDate))
     const check = await insertBalanceCheck(tx, {
       userId,
       accountId,
@@ -129,7 +131,9 @@ export async function correctBalanceCheck(
     const checkedOn = input.checkedOn ?? current.checkedOn
     // The check's own adjustment is not part of what the books say happened on
     // the account: counting it would make every gap settle itself.
-    const computed = await accountBalance(tx, current.accountId, checkedOn, adjustment?.id)
+    const computed = await throughModule(() =>
+      balanceOf(tx, userId, current.accountId, checkedOn as CalendarDate, adjustment?.id),
+    )
     const check = (await updateBalanceCheckRow(tx, userId, id, {
       checkedOn,
       declaredBalance: input.declaredBalance ?? Number(current.declaredBalance),

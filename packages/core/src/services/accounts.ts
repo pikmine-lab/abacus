@@ -1,9 +1,10 @@
+import { listAccounts as accountsWithBalance } from '@abacus/ledger'
+import type { CalendarDate } from '@abacus/platform'
 import { db } from '../db/client.ts'
 import {
   countInvestmentOperations,
   getAccount,
   insertAccount,
-  listAccountsWithBalance,
   type NewAccount,
   setAccountClosedOn,
   updateAccountRow,
@@ -44,7 +45,7 @@ export async function createAccount(input: NewAccount): Promise<Account> {
 
 export async function listAccounts(userId: string): Promise<(Account & { balance: string })[]> {
   const sql = db()
-  return await listAccountsWithBalance(sql, userId, await currentDayOf(userId, sql))
+  return await accountsWithBalance(sql, userId, (await currentDayOf(userId, sql)) as CalendarDate)
 }
 
 /**
