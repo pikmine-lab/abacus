@@ -153,6 +153,12 @@ const RULES: Rule[] = [
     (f) => f.income({ invoiceId: f.invoice.id }),
     (f) => ({ reservesCommitmentId: f.gym.id }),
   ],
+  [
+    'invoice_currency_mismatch',
+    'dollars on an invoice in euros',
+    (f) => f.income({ activityId: f.activity.id, currency: 'USD', eurAmount: 55 }),
+    (f) => ({ invoiceId: f.invoice.id }),
+  ],
   ['transfer_has_no_vat', 'even none of it', (f) => f.transfer(), () => ({ vatAmount: 0 })],
   [
     'vat_outside_amount',
@@ -188,6 +194,26 @@ for (const [code, what, from, wrong] of RULES)
     await assert.rejects(correctMovement(f.user, movement.id, correction), refused(code))
     assert.deepEqual(await written(), declared)
   })
+
+test('an invoice in a foreign currency is paid in it, whatever the euros received, and in no other', async () => {
+  const f = await fixture()
+  const invoice = await declareInvoice(f.user, {
+    activityId: f.activity.id,
+    actorId: f.client.id,
+    issuedOn: '2026-03-01',
+    baseAmount: 60,
+    currency: 'USD',
+  })
+  const paying = { invoiceId: invoice.id }
+  await assert.rejects(declareMovement(f.user, f.income(paying)), refused('invoice_currency_mismatch'))
+  const paid = await declareMovement(f.user, f.income({ ...paying, currency: 'USD', eurAmount: 55 }))
+  assert.deepEqual([paid.invoiceId, paid.originalAmount, paid.amount], [invoice.id, '60.00', '55.00'])
+  // Said to be in euros after all, it no longer pays that invoice.
+  await assert.rejects(
+    correctMovement(f.user, paid.id, { currency: 'EUR', amount: 55 }),
+    refused('invoice_currency_mismatch'),
+  )
+})
 
 test('vat_needs_registered_activity: neither a personal activity nor one that charges no VAT states it', async () => {
   const f = await fixture()
