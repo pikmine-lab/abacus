@@ -1,15 +1,16 @@
 import {
   accounts as accountsOf,
+  type CommitmentRead,
   cards as cardsOf,
   categories as categoriesOf,
+  commitments as commitmentsOf,
   contextFor,
   createActor,
   listActors,
 } from '@abacus/application'
-import type { Activity, Asset, Commitment } from '@abacus/core/domain'
+import type { Activity, Asset } from '@abacus/core/domain'
 import { DomainError } from '@abacus/core/domain/errors'
 import { listActivities } from '@abacus/core/services/catalog'
-import { listCommitments } from '@abacus/core/services/commitments'
 import { listAssets } from '@abacus/core/services/investments'
 import { type InvoiceView, listInvoices } from '@abacus/core/services/invoices'
 
@@ -36,8 +37,8 @@ function once<T>(read: () => Promise<T>): () => Promise<T> {
 /**
  * The lists the names of one tool call are looked up in, each read when a name
  * first needs it and kept for the others: the accounts come with their balances
- * and the cards with their statements, too much to compute again for each line
- * of a batch. Made inside a call that names several, never kept from one call
+ * and the cards with their statements, the commitments with all they cost, too
+ * much to compute again for each line of a batch. Made inside a call that names several, never kept from one call
  * to the next. A call that creates an account, a card or a category and then
  * names it would need them read again; an actor is looked up afresh each time.
  */
@@ -47,6 +48,11 @@ export function listsFor(userId: string) {
     accounts: once(async () => accountsOf(await context(), {})),
     cards: once(async () => cardsOf(await context(), {})),
     categories: once(async () => categoriesOf(await context(), {})),
+    // Ended ones included: they are still named, to be read or refused by what they are.
+    commitments: once(async () => {
+      const everyOne = { activeOnly: false, sort: { field: 'next', direction: 'asc' } } as const
+      return (await commitmentsOf(await context(), everyOne)).commitments
+    }),
   }
 }
 
@@ -122,8 +128,12 @@ export async function requireActorByName(
 }
 
 /** Commitments are addressed by their label (or id, for disambiguation). */
-export async function requireCommitment(userId: string, labelOrId: string): Promise<Commitment> {
-  const all = await listCommitments(userId, false)
+export async function requireCommitment(
+  userId: string,
+  labelOrId: string,
+  lists = listsFor(userId),
+): Promise<CommitmentRead> {
+  const all = await lists.commitments()
   const wanted = labelOrId.trim().toLowerCase()
   const matches = all.filter((c) => c.id === labelOrId || c.label.toLowerCase() === wanted)
   if (matches.length === 1) return matches[0]!

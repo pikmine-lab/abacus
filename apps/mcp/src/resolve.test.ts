@@ -5,11 +5,13 @@ import {
   type Context,
   cards,
   categories,
+  commitments,
   contextFor,
   createAccount,
   createActor,
   createCard,
   createCategory,
+  createSubscription,
 } from '@abacus/application'
 import { db } from '@abacus/core/db'
 import { createActivity } from '@abacus/core/services/catalog'
@@ -160,4 +162,32 @@ test('an account a call creates is found by the next one', async () => {
     await call(userId, 'declare_movements', { movements: [{ ...moved, toAccount: 'Joint' }] }),
   ) as { failed: number }
   assert.equal(failed, 0)
+})
+
+test('a batch of occurrences reads the commitments once, however many lines it carries', async () => {
+  const person = await contextFor(await seedUser())
+  const { id: accountId } = await createAccount(person, {
+    name: 'Courant',
+    behavior: 'payment',
+    openedOn: '2026-01-01',
+  })
+  const labels = ['Streaming', 'Musique', 'Presse']
+  for (const label of labels)
+    await createSubscription(person, {
+      label,
+      actor: { name: label, create: true },
+      accountId,
+      amount: '12',
+      periodUnit: 'month',
+      firstDueOn: '2026-03-05',
+    })
+  const [list] = await sentBy(() => commitments(person, { activeOnly: false }))
+  assert.ok(list)
+  const reads = async (names: string[]) => {
+    const items = names.map((commitment) => ({ commitment, action: 'confirm' }))
+    const sent = await sentBy(() => call(person.userId, 'confirm_due_movements', { items }))
+    return sent.filter((query) => query === list).length
+  }
+  assert.equal(await reads(['Streaming']), 1)
+  assert.equal(await reads(labels), 1)
 })

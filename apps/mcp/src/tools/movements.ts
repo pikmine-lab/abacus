@@ -4,6 +4,7 @@ import {
   type Context,
   cards as cardsOf,
   categories as categoriesOf,
+  commitments as commitmentsOf,
   correctMovement,
   decimalText,
   declareMovement,
@@ -13,12 +14,11 @@ import {
   preferences,
 } from '@abacus/application'
 import { DEFAULT_MOVEMENT_SORT, MOVEMENT_SORTS } from '@abacus/application/vocabulary'
-import { ADVANCE_FILTERS, type ShareInput } from '@abacus/core/domain/advance'
+import { ADVANCE_FILTERS } from '@abacus/core/domain/advance'
 import { DomainError } from '@abacus/core/domain/errors'
 import { resolveSort } from '@abacus/core/domain/sort'
 import { closeShare, openClaims, removeShare, setShareSchedule } from '@abacus/core/services/advances'
 import { listActivities } from '@abacus/core/services/catalog'
-import { listCommitments } from '@abacus/core/services/commitments'
 import { listInvoices } from '@abacus/core/services/invoices'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
@@ -49,26 +49,12 @@ export const expectedRefunds = z
   )
   .min(1)
 
-/** The shares as the core states them, each debtor resolved by name. */
-export async function sharesOf(
-  userId: string,
-  list: { from: string; amount: number }[],
-  createIfUnknown?: boolean,
-): Promise<ShareInput[]> {
-  const shares: ShareInput[] = []
-  for (const share of list)
-    shares.push({
-      debtorActorId: (await requireActorByName(userId, share.from, { createIfUnknown })).actor.id,
-      amount: share.amount,
-    })
-  return shares
-}
-
 /** An amount as the application layer takes it: the exact text of the number given. */
-const amountText = (value: number | undefined) => (value === undefined ? undefined : decimalText(value))
+export const amountText = (value: number | undefined) =>
+  value === undefined ? undefined : decimalText(value)
 
 /** What was paid in another currency, as the tools say it: "99 USD". */
-const paidAbroad = ({ amount, currency }: Amount) => `${Number(amount)} ${currency}`
+export const paidAbroad = ({ amount, currency }: Amount) => `${Number(amount)} ${currency}`
 
 /**
  * Every open claim, told in full: who owes, what is left, what it was
@@ -314,7 +300,7 @@ export function registerMovementTools(server: McpServer, context: Context): void
             refundsMovementId: m.refundsMovementId,
             refundsShareId: m.claimId,
             reservesCommitmentId: m.forCommitment
-              ? (await requireCommitment(userId, m.forCommitment)).id
+              ? (await requireCommitment(userId, m.forCommitment, lists)).id
               : undefined,
             invoiceId: m.invoice ? (await requireInvoice(userId, m.invoice)).id : undefined,
             vatAmount: amountText(m.vatAmount),
@@ -436,7 +422,7 @@ export function registerMovementTools(server: McpServer, context: Context): void
         // Read in one query each, whatever the number of rows.
         const invoiceIds = [...new Set(page.flatMap((m) => (m.invoiceId ? [m.invoiceId] : [])))]
         const expenseIds = [...new Set(tiedOnlyByTheExpense.map((m) => m.refundsMovementId!))]
-        const [accounts, { actors }, categories, activities, cards, commitments, invoices, refunded] =
+        const [accounts, { actors }, categories, activities, cards, { commitments }, invoices, refunded] =
           await Promise.all([
             accountsOf(context, {}),
             listActors(context, {}),
@@ -444,7 +430,7 @@ export function registerMovementTools(server: McpServer, context: Context): void
             listActivities(userId),
             cardsOf(context, {}),
             // Ended ones included: an old occurrence still belongs to its commitment.
-            listCommitments(userId, false),
+            commitmentsOf(context, { activeOnly: false }),
             invoiceIds.length > 0 ? listInvoices(userId, { ids: invoiceIds }) : [],
             expenseIds.length > 0 ? movements(context, { ids: expenseIds, limit: expenseIds.length }) : null,
           ])
@@ -808,7 +794,7 @@ export function registerMovementTools(server: McpServer, context: Context): void
           // "none" on either side unlinks: an income pays back one share or none.
           refundsMovementId: advanced,
           refundsShareId: claim,
-          reservesCommitmentId: reserve ? (await requireCommitment(userId, reserve)).id : reserve,
+          reservesCommitmentId: reserve ? (await requireCommitment(userId, reserve, lists)).id : reserve,
           invoiceId: invoice ? (await requireInvoice(userId, invoice)).id : invoice,
           vatAmount: f.vatAmount === null ? null : amountText(f.vatAmount),
           cardId: card ? (await requireCardByName(userId, card, lists)).id : card,

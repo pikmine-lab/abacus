@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { contextFor, createAccount, createActor, createCategory, Refusal } from '@abacus/application'
+import {
+  type Context,
+  contextFor,
+  createAccount,
+  createActor,
+  createCategory,
+  createFinancing,
+  createSubscription,
+  listActors,
+} from '@abacus/application'
 import { db } from '@abacus/core/db'
 import { createActivity } from '@abacus/core/services/catalog'
-import { createFinancing, createSubscription } from '@abacus/core/services/commitments'
+import { declareAsset } from '@abacus/core/services/investments'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { AuthInfo } from '@modelcontextprotocol/server'
 import { createMcpHandler } from '@modelcontextprotocol/server'
@@ -71,33 +80,33 @@ test('list_commitments says who a commitment pays, how it is filed, and what com
   const gym = await createActor(person, { name: 'Salle' })
   const shop = await createActor(person, { name: 'Magasin' })
   const paul = await createActor(person, { name: 'Paul' })
-  await createSubscription(userId, {
+  await createSubscription(person, {
     label: 'Streaming',
-    actorId: stream.id,
+    actor: { id: stream.id },
     accountId: account.id,
     categoryId: leisure.id,
     activityId: workshop.id,
-    amount: 15,
+    amount: '15',
     periodUnit: 'month',
     firstDueOn: '2026-03-05',
-    refundShares: [{ debtorActorId: paul.id, amount: 5 }],
+    refundShares: [{ debtor: { id: paul.id }, amount: '5' }],
   })
   // Billed once a year: what comes back is said a month, like the cost.
-  await createSubscription(userId, {
+  await createSubscription(person, {
     label: 'Sport',
-    actorId: gym.id,
+    actor: { id: gym.id },
     accountId: account.id,
-    amount: 240,
+    amount: '240',
     periodUnit: 'year',
     firstDueOn: '2026-09-01',
-    refundShares: [{ debtorActorId: paul.id, amount: 60 }],
+    refundShares: [{ debtor: { id: paul.id }, amount: '60' }],
   })
-  await createFinancing(userId, {
+  await createFinancing(person, {
     label: 'Canapé',
-    actorId: shop.id,
+    actor: { id: shop.id },
     accountId: account.id,
     installmentsTotal: 3,
-    totalAmount: 900,
+    totalAmount: '900',
     firstDueOn: '2026-10-10',
   })
   assert.deepEqual(await commitments(userId), [
@@ -134,11 +143,11 @@ test('a judgment note is counted in characters: 500 emojis are kept, 501 refused
     openedOn: '2026-03-01',
   })
   const provider = await createActor(person, { name: 'Diffuseur' })
-  await createSubscription(userId, {
+  await createSubscription(person, {
     label: 'Streaming',
-    actorId: provider.id,
+    actor: { id: provider.id },
     accountId: account.id,
-    amount: 12,
+    amount: '12',
     periodUnit: 'month',
     firstDueOn: '2026-03-05',
   })
@@ -155,7 +164,8 @@ test('a judgment note is counted in characters: 500 emojis are kept, 501 refused
   assert.equal((await judge(`${note}🙂`)).isError, true)
 })
 
-test('confirm_due_movements settles the lines around one the application layer refuses', async (t) => {
+/** Someone with an account, and a shop that bills them. */
+async function buyer() {
   const userId = await seedUser()
   const person = await contextFor(userId)
   const account = await createAccount(person, {
@@ -163,34 +173,178 @@ test('confirm_due_movements settles the lines around one the application layer r
     behavior: 'payment',
     openedOn: '2026-01-01',
   })
-  const provider = await createActor(person, { name: 'Streamflix' })
-  for (const label of ['Before', 'Refused', 'After'])
-    await createSubscription(userId, {
-      label,
-      actorId: provider.id,
-      accountId: account.id,
-      amount: 12,
-      periodUnit: 'month',
-      firstDueOn: '2026-03-05',
-    })
-  // One transaction a line: the second is refused the way a migrated gesture refuses.
-  const { mock } = t.mock.method(db(), 'begin')
-  mock.mockImplementationOnce(() => Promise.reject(new Refusal('bad_currency', 'for developers')), 1)
+  const shop = await createActor(person, { name: 'Magasin' })
+  const terms = { actor: { id: shop.id }, accountId: account.id }
+  return {
+    userId,
+    person,
+    subscribe: (label: string) =>
+      createSubscription(person, {
+        ...terms,
+        label,
+        amount: '12',
+        periodUnit: 'month',
+        firstDueOn: '2026-03-05',
+      }),
+    /** Pays for a sofa in installments of these amounts, the first on March 5th, one a month. */
+    finance: (...amounts: [string, string, string]) =>
+      createFinancing(person, {
+        ...terms,
+        label: 'Canapé',
+        installmentsTotal: amounts.length,
+        firstDueOn: '2026-03-05',
+        installments: amounts.map((amount, index) => ({ dueOn: `2026-0${3 + index}-05`, amount })),
+      }),
+  }
+}
 
+interface Settled {
+  commitment: string
+  ok?: false
+  error?: string
+  amount?: number
+}
+
+async function settle(userId: string, ...items: Record<string, unknown>[]): Promise<Settled[]> {
   const reply = await call(userId, 'confirm_due_movements', {
-    items: ['Before', 'Refused', 'After'].map((commitment) => ({ commitment, action: 'confirm' })),
+    items: items.map((item) => ({ action: 'confirm', ...item })),
   })
-
   assert.equal(reply.isError, false, reply.text)
-  // A settled line carries no `ok`: only a refused one says false.
-  const { results } = reply.json() as { results: { commitment: string; ok?: false; error?: string }[] }
-  assert.deepEqual(
-    results.map(({ commitment, ok }) => [commitment, ok ?? true]),
-    [
-      ['Before', true],
-      ['Refused', false],
-      ['After', true],
-    ],
+  return (reply.json() as { results: Settled[] }).results
+}
+
+const names = async (person: Context) => (await listActors(person, {})).actors.map((actor) => actor.name)
+
+test('confirm_due_movements settles the lines around one that is refused', async () => {
+  const { userId, subscribe, finance } = await buyer()
+  await subscribe('Before')
+  await finance('100', '150', '150')
+  await subscribe('After')
+  const [before, refused, after] = await settle(
+    userId,
+    { commitment: 'Before' },
+    { commitment: 'Canapé', action: 'skip' },
+    { commitment: 'After' },
   )
-  assert.deepEqual(results[1], { commitment: 'Refused', ok: false, error: REFUSALS.bad_currency })
+  assert.equal(before?.amount, 12)
+  assert.deepEqual(refused, { commitment: 'Canapé', ok: false, error: REFUSALS.cannot_skip_financing })
+  assert.equal(after?.amount, 12)
+})
+
+test('the amount of a financing changes with its schedule, never as a price', async () => {
+  const { userId, finance } = await buyer()
+  await finance('100', '150', '150')
+  for (const [tool, action] of [
+    ['manage_subscription', 'change_price'],
+    ['manage_investment_plan', 'change_amount'],
+  ] as const) {
+    const reply = await call(userId, tool, { action, commitment: 'Canapé', amount: 200 })
+    assert.equal(reply.isError, true, tool)
+    assert.equal(reply.text, REFUSALS.financing_price_is_its_schedule, tool)
+  }
+  const shown = await call(userId, 'manage_financing_schedule', { action: 'show', commitment: 'Canapé' })
+  const { totalAmount, installments } = shown.json() as {
+    totalAmount: number
+    installments: { amount: number }[]
+  }
+  assert.deepEqual([totalAmount, installments.map(({ amount }) => amount)], [400, [100, 150, 150]])
+})
+
+test('an installment id the financing does not have is answered with how to read the current ones', async () => {
+  const { userId, finance } = await buyer()
+  await finance('100', '150', '150')
+  for (const id of ['not-an-id', '00000000-0000-4000-8000-000000000000']) {
+    const reply = await call(userId, 'manage_financing_schedule', {
+      action: 'revise',
+      commitment: 'Canapé',
+      installments: [{ id, dueOn: '2026-03-05', amount: 400 }],
+    })
+    assert.equal(reply.isError, true, id)
+    assert.equal(reply.text, REFUSALS.installment_not_found, id)
+  }
+})
+
+test('a scheduled placement stays in euros', async () => {
+  const { userId, person } = await buyer()
+  await createAccount(person, { name: 'Titres', behavior: 'investment', openedOn: '2026-01-01' })
+  await declareAsset(userId, { name: 'Monde' })
+  const created = await call(userId, 'manage_investment_plan', {
+    action: 'create',
+    label: 'Versement Monde',
+    account: 'Courant',
+    targetAccount: 'Titres',
+    asset: 'Monde',
+    amount: 200,
+    firstDueOn: '2026-03-05',
+  })
+  assert.equal(created.isError, false, created.text)
+  const reply = await call(userId, 'manage_subscription', {
+    action: 'change_price',
+    commitment: 'Versement Monde',
+    amount: 250,
+    currency: 'USD',
+  })
+  assert.equal(reply.isError, true)
+  assert.equal(reply.text, REFUSALS.plan_stays_eur)
+})
+
+test('a commitment creates the actors it names, and none when it is refused', async () => {
+  const { userId, person } = await buyer()
+  const subscription = {
+    action: 'create',
+    label: 'Transport',
+    actor: 'Régie',
+    account: 'Courant',
+    amount: 80,
+    firstDueOn: '2026-03-05',
+    expectedRefunds: [{ from: 'Employeur', amount: 40 }],
+  }
+  const financing = {
+    label: 'Vélo',
+    actor: 'Cycles',
+    account: 'Courant',
+    totalAmount: 900,
+    installmentsTotal: 3,
+    firstDueOn: '2026-03-05',
+    expectedRefunds: [{ from: 'Colocataire', amount: 100 }],
+  }
+  const known = await names(person)
+  for (const [tool, args] of [
+    ['manage_subscription', { ...subscription, account: 'Joint' }],
+    ['manage_subscription', { ...subscription, card: 'Gold' }],
+    ['manage_subscription', { ...subscription, expectedRefunds: [{ from: 'Employeur', amount: 90 }] }],
+    ['declare_financing', { ...financing, account: 'Joint' }],
+    ['declare_financing', { ...financing, card: 'Gold' }],
+    ['declare_financing', { ...financing, expectedRefunds: [{ from: 'Colocataire', amount: 400 }] }],
+  ] as const) {
+    assert.equal((await call(userId, tool, args)).isError, true, JSON.stringify(args))
+    assert.deepEqual(await names(person), known, JSON.stringify(args))
+  }
+
+  for (const [tool, args] of [
+    ['manage_subscription', subscription],
+    ['declare_financing', financing],
+  ] as const) {
+    const reply = await call(userId, tool, args)
+    assert.equal(reply.isError, false, reply.text)
+  }
+  assert.deepEqual(
+    (await names(person)).sort(),
+    [...known, 'Régie', 'Employeur', 'Cycles', 'Colocataire'].sort(),
+  )
+})
+
+test('a commitment whose currency has no known rate costs nothing a month rather than a guess', async (t) => {
+  const { userId, subscribe } = await buyer()
+  const { commitment } = await subscribe('Logiciel')
+  // Written straight in the base, and no source answers: its rate is unknown.
+  t.mock.method(globalThis, 'fetch', () => Promise.reject(new Error('no network in tests')))
+  await db()`update commitment set currency = 'USD' where id = ${commitment.id}`
+  const reply = await call(userId, 'list_commitments', {})
+  assert.equal(reply.isError, false, reply.text)
+  const { commitments } = reply.json() as { commitments: { amount: number; monthlyEquivalent: number }[] }
+  assert.deepEqual(
+    commitments.map(({ amount, monthlyEquivalent }) => [amount, monthlyEquivalent]),
+    [[12, 0]],
+  )
 })

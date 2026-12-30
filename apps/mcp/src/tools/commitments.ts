@@ -1,33 +1,29 @@
 import {
   accounts as accountsOf,
+  type CommitmentRead,
   type Context,
+  cancelCommitment,
   cards as cardsOf,
   categories as categoriesOf,
-  listActors,
-} from '@abacus/application'
-import { resolveSort } from '@abacus/core/domain/sort'
-import { listActivities } from '@abacus/core/services/catalog'
-import {
-  COMMITMENT_SORTS,
-  cancelCommitment,
-  changeAmount,
-  confirmNextOccurrence,
+  changeCommitmentAccount,
+  changeCommitmentPrice,
+  commitments as commitmentsOf,
+  confirmOccurrence,
   createFinancing,
   createInvestmentPlan,
   createSubscription,
-  DEFAULT_COMMITMENT_SORT,
+  decimalText,
   editCommitment,
   financingSchedule,
-  groupCommitments,
-  listCommitmentsWithProgress,
-  monthlyEquivalentEur,
-  monthlyExpectedRefundEur,
-  moveAccount,
+  judgeSubscription,
+  listActors,
+  Refusal,
   reviseSchedule,
-  setJudgment,
-  skipNextOccurrence,
-  sortCommitments,
-} from '@abacus/core/services/commitments'
+  skipOccurrence,
+} from '@abacus/application'
+import { COMMITMENT_SORTS, DEFAULT_COMMITMENT_SORT } from '@abacus/application/vocabulary'
+import { resolveSort } from '@abacus/core/domain/sort'
+import { listActivities } from '@abacus/core/services/catalog'
 import { listAssets } from '@abacus/core/services/investments'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
@@ -42,7 +38,7 @@ import {
   requireCategoryByName,
   requireCommitment,
 } from '../resolve.ts'
-import { expectedRefunds, sharesOf } from './movements.ts'
+import { amountText, expectedRefunds, paidAbroad } from './movements.ts'
 import { clearable, fail, freeNote, isoDate, lineError, ok, orderedBy, run, sortDirection } from './shared.ts'
 
 /** Who owes what of a commitment: per occurrence, or, on a financing, on its total. */
@@ -66,17 +62,27 @@ const commitmentRefunds = z
   )
   .min(1)
 
-async function commitmentSharesOf(
-  userId: string,
-  list: { from: string; amount: number; onTotal?: boolean }[],
-  createIfUnknown?: boolean,
-) {
-  const shares = await sharesOf(userId, list, createIfUnknown)
-  return shares.map((share, index) => ({ ...share, perOccurrence: !list[index]!.onTotal }))
-}
+/** The shares a declaration states: who owes one is created with the commitment, when nobody has that name. */
+const declaredShares = (list: { from: string; amount: number }[]) =>
+  list.map(({ from, amount }) => ({ debtor: { name: from, create: true }, amount: decimalText(amount) }))
+
+const perOccurrence = ({ onTotal }: { onTotal?: boolean | undefined }) => !onTotal
 
 export function registerCommitmentTools(server: McpServer, context: Context): void {
   const { userId } = context
+
+  /** The shares a correction states: each debtor must already be known, and one who is not is refused with the names close to theirs. */
+  async function knownShares(list: z.output<typeof commitmentRefunds>) {
+    const shares = []
+    for (const share of list)
+      shares.push({
+        debtor: { id: (await requireActorByName(userId, share.from)).actor.id },
+        amount: decimalText(share.amount),
+        perOccurrence: perOccurrence(share),
+      })
+    return shares
+  }
+
   server.registerTool(
     'manage_subscription',
     {
@@ -142,12 +148,13 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
         if (a.action === 'create') {
           if (!a.label || !a.actor || !a.account || !a.amount || !a.firstDueOn)
             return fail('create requires label, actor, account, amount and firstDueOn.')
-          const commitment = await createSubscription(userId, {
+          const { commitment } = await createSubscription(context, {
             label: a.label,
-            actorId: (await requireActorByName(userId, a.actor, { createIfUnknown: true })).actor.id,
+            // Created with the subscription when nobody has that name: refused, it leaves nobody behind.
+            actor: { name: a.actor, create: true },
             accountId: (await requireAccountByName(userId, a.account)).id,
             direction: a.direction,
-            amount: a.amount,
+            amount: decimalText(a.amount),
             currency: a.currency,
             periodUnit: a.periodUnit ?? 'month',
             periodCount: a.periodCount,
@@ -158,7 +165,7 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
             judgmentNote: a.judgmentNote,
             engagedUntil: a.engagedUntil,
             cardId: a.card ? (await requireCardByName(userId, a.card)).id : undefined,
-            refundShares: a.expectedRefunds ? await sharesOf(userId, a.expectedRefunds, true) : undefined,
+            refundShares: a.expectedRefunds && declaredShares(a.expectedRefunds),
           })
           return ok({ commitmentId: commitment.id, label: commitment.label, nextDueOn: commitment.nextDueOn })
         }
@@ -166,26 +173,37 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
         const target = await requireCommitment(userId, a.commitment)
         if (a.action === 'change_price') {
           if (!a.amount) return fail('change_price requires amount (the new price).')
-          const updated = await changeAmount(userId, target.id, a.amount, a.effectiveOn, {
+          const { commitment } = await changeCommitmentPrice(context, {
+            id: target.id,
+            amount: decimalText(a.amount),
             currency: a.currency,
+            effectiveOn: a.effectiveOn,
           })
+          const { amount, currency } = commitment.amount
           return ok({
-            commitmentId: updated.id,
-            amount: Number(updated.amount),
-            ...(updated.currency !== 'EUR' ? { currency: updated.currency } : {}),
+            commitmentId: commitment.id,
+            amount: Number(amount),
+            ...(currency !== 'EUR' ? { currency } : {}),
             note: 'Change recorded in the dated history.',
           })
         }
         if (a.action === 'set_judgment') {
           if (!a.judgment) return fail('set_judgment requires judgment.')
-          const updated = await setJudgment(userId, target.id, a.judgment, a.judgmentNote)
+          const { commitment } = await judgeSubscription(context, {
+            id: target.id,
+            judgment: a.judgment,
+            note: a.judgmentNote,
+          })
           return ok({
-            commitmentId: updated.id,
-            judgment: updated.judgment,
-            judgmentNote: updated.judgmentNote,
+            commitmentId: commitment.id,
+            judgment: commitment.judgment,
+            judgmentNote: commitment.judgmentNote,
           })
         }
-        const cancelled = await cancelCommitment(userId, target.id, a.effectiveOn)
+        const { commitment: cancelled } = await cancelCommitment(context, {
+          id: target.id,
+          effectiveOn: a.effectiveOn,
+        })
         return ok({ commitmentId: cancelled.id, cancelledOn: cancelled.cancelledOn })
       }),
   )
@@ -240,9 +258,11 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
         const category = clearable(u.category)
         const activity = clearable(u.activity)
         const card = clearable(u.card)
-        const updated = await editCommitment(userId, target.id, {
+        const actor = u.actor ? { id: (await requireActorByName(userId, u.actor)).actor.id } : undefined
+        const { commitment: updated } = await editCommitment(context, {
+          id: target.id,
           label: u.label,
-          actorId: u.actor ? (await requireActorByName(userId, u.actor)).actor.id : undefined,
+          actor,
           categoryId: category ? (await requireCategoryByName(userId, category)).id : category,
           activityId: activity ? (await requireActivityByName(userId, activity)).id : activity,
           periodUnit: u.periodUnit,
@@ -258,7 +278,7 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
               ? undefined
               : u.expectedRefunds === 'none'
                 ? null
-                : await commitmentSharesOf(userId, u.expectedRefunds),
+                : await knownShares(u.expectedRefunds),
         })
         return ok({
           commitmentId: updated.id,
@@ -287,7 +307,11 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
       run(async () => {
         const target = await requireCommitment(userId, m.commitment)
         const account = await requireAccountByName(userId, m.account)
-        const updated = await moveAccount(userId, target.id, account.id, m.effectiveOn)
+        const { commitment: updated } = await changeCommitmentAccount(context, {
+          id: target.id,
+          accountId: account.id,
+          effectiveOn: m.effectiveOn,
+        })
         const from = m.effectiveOn ?? 'today'
         return ok({
           commitmentId: updated.id,
@@ -351,32 +375,36 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
     },
     async (f) =>
       run(async () => {
-        const commitment = await createFinancing(userId, {
+        const { commitment } = await createFinancing(context, {
           label: f.label,
-          actorId: (await requireActorByName(userId, f.actor, { createIfUnknown: true })).actor.id,
+          actor: { name: f.actor, create: true },
           accountId: (await requireAccountByName(userId, f.account)).id,
           cardId: f.card ? (await requireCardByName(userId, f.card)).id : undefined,
-          installments: f.installments,
+          installments: f.installments?.map(({ dueOn, amount }) => ({ dueOn, amount: decimalText(amount) })),
           installmentsTotal: f.installmentsTotal,
-          totalAmount: f.totalAmount,
+          totalAmount: decimalText(f.totalAmount),
           currency: f.currency,
           periodUnit: f.periodUnit,
           periodCount: f.periodCount,
           firstDueOn: f.firstDueOn,
           categoryId: f.category ? (await requireCategoryByName(userId, f.category)).id : undefined,
-          refundShares: f.expectedRefunds
-            ? await commitmentSharesOf(userId, f.expectedRefunds, true)
-            : undefined,
+          refundShares:
+            f.expectedRefunds &&
+            declaredShares(f.expectedRefunds).map((share, index) => ({
+              ...share,
+              perOccurrence: perOccurrence(f.expectedRefunds![index]!),
+            })),
         })
+        const { installments } = await financingSchedule(context, { id: commitment.id })
         return ok({
           commitmentId: commitment.id,
           label: commitment.label,
-          totalAmount: Number(commitment.totalAmount),
+          totalAmount: Number(commitment.totalAmount!.amount),
           installmentsTotal: commitment.installmentsTotal,
-          schedule: (await financingSchedule(userId, commitment.id)).map((i) => ({
+          schedule: installments.map((i) => ({
             position: i.position,
             dueOn: i.dueOn,
-            amount: Number(i.amount),
+            amount: Number(i.amount.amount),
           })),
         })
       }),
@@ -413,20 +441,36 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
           return fail(GUIDANCE.not_a_financing ?? 'Only a financing carries a written schedule.')
         if (action === 'revise' && !installments)
           return fail('revise requires installments: the whole plan you want, one entry per installment.')
+        if (action === 'revise') {
+          // An id copied wrong is answered like one that is gone, whatever it looks like.
+          const { installments: current } = await financingSchedule(context, { id: target.id })
+          const known = new Set(current.map((line) => line.id))
+          if (installments!.some(({ id }) => id !== undefined && !known.has(id)))
+            throw new Refusal('installment_not_found', 'No such installment in this financing')
+        }
         const financing =
-          action === 'revise' ? await reviseSchedule(userId, target.id, installments!) : target
+          action === 'revise'
+            ? (
+                await reviseSchedule(context, {
+                  id: target.id,
+                  installments: installments!.map((line) => ({ ...line, amount: decimalText(line.amount) })),
+                })
+              ).commitment
+            : target
+        const { amount: total, currency } = financing.totalAmount!
+        const schedule = await financingSchedule(context, { id: financing.id })
         return ok({
           commitmentId: financing.id,
           label: financing.label,
-          totalAmount: Number(financing.totalAmount),
+          totalAmount: Number(total),
           // The whole plan is written in this currency: revise in it too.
-          ...(financing.currency !== 'EUR' ? { currency: financing.currency } : {}),
+          ...(currency !== 'EUR' ? { currency } : {}),
           nextDueOn: financing.nextDueOn,
-          installments: (await financingSchedule(userId, financing.id)).map((i) => ({
+          installments: schedule.installments.map((i) => ({
             id: i.id,
             position: i.position,
             dueOn: i.dueOn,
-            amount: Number(i.amount),
+            amount: Number(i.amount.amount),
             status: i.movementId ? 'paid' : 'due',
           })),
         })
@@ -475,12 +519,12 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
           const lists = listsFor(userId)
           const target = await requireAccountByName(userId, p.targetAccount, lists)
           const asset = await requireAssetByName(userId, p.asset)
-          const plan = await createInvestmentPlan(userId, {
+          const { commitment: plan } = await createInvestmentPlan(context, {
             label: p.label,
             accountId: (await requireAccountByName(userId, p.account, lists)).id,
             targetAccountId: target.id,
-            assetId: asset.id,
-            amount: p.amount,
+            asset: { id: asset.id },
+            amount: decimalText(p.amount),
             periodUnit: p.periodUnit ?? 'month',
             periodCount: p.periodCount,
             firstDueOn: p.firstDueOn,
@@ -499,14 +543,21 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
         const plan = await requireCommitment(userId, p.commitment)
         if (p.action === 'change_amount') {
           if (!p.amount) return fail('change_amount requires amount (the new instalment).')
-          const updated = await changeAmount(userId, plan.id, p.amount, p.effectiveOn)
+          const { commitment } = await changeCommitmentPrice(context, {
+            id: plan.id,
+            amount: decimalText(p.amount),
+            effectiveOn: p.effectiveOn,
+          })
           return ok({
-            commitmentId: updated.id,
-            amount: Number(updated.amount),
+            commitmentId: commitment.id,
+            amount: Number(commitment.amount.amount),
             note: 'Change recorded in the dated history.',
           })
         }
-        const cancelled = await cancelCommitment(userId, plan.id, p.effectiveOn)
+        const { commitment: cancelled } = await cancelCommitment(context, {
+          id: plan.id,
+          effectiveOn: p.effectiveOn,
+        })
         return ok({ commitmentId: cancelled.id, cancelledOn: cancelled.cancelledOn })
       }),
   )
@@ -530,9 +581,11 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
     async ({ includeCancelled, sortBy, direction }) =>
       run(async () => {
         const sort = resolveSort(COMMITMENT_SORTS, DEFAULT_COMMITMENT_SORT, sortBy, direction)
+        // An order asked for ranks the lines of each account too; without one, they keep the screen's.
+        const order = sortBy ? { subscriptions: sort, financings: sort } : undefined
         // Independent reads, run together.
         const [listed, accounts, assets, cards, { actors }, categories, activities] = await Promise.all([
-          listCommitmentsWithProgress(userId, !includeCancelled),
+          commitmentsOf(context, { activeOnly: !includeCancelled, sort, order }),
           accountsOf(context, {}),
           listAssets(userId),
           cardsOf(context, {}),
@@ -540,11 +593,10 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
           categoriesOf(context, {}),
           listActivities(userId),
         ])
-        const commitments = sortCommitments(listed, sort)
         const names = new Map(accounts.map((a) => [a.id, a.name]))
         // A move already declared for a later date belongs in the review: it is
         // state nothing else would show before the day it takes effect.
-        const account = (c: (typeof commitments)[number]) => ({
+        const account = (c: CommitmentRead) => ({
           account: names.get(c.accountId),
           movingTo: c.nextAccountMove
             ? { account: names.get(c.nextAccountMove.accountId), on: c.nextAccountMove.effectiveOn }
@@ -557,47 +609,52 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
         const activityNames = new Map(activities.map((a) => [a.id, a.name]))
         // Who it pays (or, for a recurring income, who pays it), how it is
         // filed, and what is expected back a month: each absent when it has none.
-        const about = (c: (typeof commitments)[number]) => ({
+        const about = (c: CommitmentRead) => ({
           ...(c.actorId ? { payee: actorNames.get(c.actorId) } : {}),
           ...(c.categoryId ? { category: categoryNames.get(c.categoryId) } : {}),
           ...(c.activityId ? { activity: activityNames.get(c.activityId) } : {}),
-          ...(c.refundEur !== null
-            ? { monthlyExpectedRefund: { amount: monthlyExpectedRefundEur(c).toFixed(2), currency: 'EUR' } }
-            : {}),
+          ...(c.monthlyExpectedBack ? { monthlyExpectedRefund: c.monthlyExpectedBack } : {}),
         })
         // Absent unless someone pays part of it back: who, how much, and whether
         // of every occurrence or of a financing's total.
-        const owedBack = (c: (typeof commitments)[number]) =>
+        const owedBack = (c: CommitmentRead) =>
           c.shares.length === 0
             ? {}
             : {
                 expectedRefunds: c.shares.map((share) => ({
                   from: actorNames.get(share.debtorActorId),
-                  amount: Number(share.amount),
+                  amount: Number(share.amount.amount),
                   ...(share.perOccurrence ? {} : { onTotal: true }),
                 })),
               }
         // A claim on its total: what came back already covered of the paid
         // installments, and what came back ahead of the ones to come.
-        const coverage = (c: (typeof commitments)[number]) => {
-          const refunds = c.progress?.coverage?.refunds
-          return refunds ? { coveredByRefunds: refunds.covered, refundedAhead: refunds.ahead } : {}
+        const coverage = (c: CommitmentRead) => {
+          const refunds = c.coverage?.refunds
+          return refunds
+            ? {
+                coveredByRefunds: Number(refunds.covered.amount),
+                refundedAhead: Number(refunds.ahead.amount),
+              }
+            : {}
         }
         // Absent unless an income was received for it: what came in, what its
         // occurrences drew, and what is left, held for the ones to come until
         // the commitment ends and it becomes an income (releasedOn).
-        const reserve = (c: (typeof commitments)[number]) =>
+        const reserve = (c: CommitmentRead) =>
           c.reserve
             ? {
                 reserve: {
-                  received: Number(c.reserve.received),
-                  drawn: Number(c.reserve.drawn),
-                  remaining: Number(c.reserve.remaining),
+                  received: Number(c.reserve.received.amount),
+                  drawn: Number(c.reserve.drawn.amount),
+                  remaining: Number(c.reserve.remaining.amount),
                   ...(c.reserve.releasedOn ? { releasedOn: c.reserve.releasedOn } : {}),
                 },
               }
             : {}
-        const view = commitments.map((c) => {
+        // Nothing rather than a guess while no rate of its currency is known.
+        const monthly = (c: CommitmentRead) => Number(c.monthlyEur?.amount ?? 0)
+        const view = listed.commitments.map((c) => {
           if (c.kind === 'investment_plan') {
             return {
               type: 'investment_plan',
@@ -605,11 +662,11 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
               id: c.id,
               ...account(c),
               ...about(c),
-              amount: Number(c.amount),
+              amount: Number(c.amount.amount),
               every: `${c.periodCount} ${c.periodUnit}`,
               // Saving, not spending: the caller must not add this into a cost
               // total beside the subscriptions.
-              monthlyInvested: monthlyEquivalentEur(c),
+              monthlyInvested: monthly(c),
               buys: assetNames.get(c.assetId ?? ''),
               into: names.get(c.targetAccountId ?? ''),
               cancelledOn: c.cancelledOn ?? undefined,
@@ -626,10 +683,10 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
               ...(c.cardId ? { card: cardNames.get(c.cardId) } : {}),
               // The plan's own currency: installment, remaining due and total
               // are all stated in it.
-              ...(c.currency !== 'EUR' ? { currency: c.currency } : {}),
-              installment: Number(c.amount),
-              paidInstallments: `${c.progress.paidInstallments}/${c.installmentsTotal}`,
-              remainingDue: c.progress.remainingDue,
+              ...(c.amount.currency !== 'EUR' ? { currency: c.amount.currency } : {}),
+              installment: Number(c.amount.amount),
+              paidInstallments: `${c.progress.paid}/${c.installmentsTotal}`,
+              remainingDue: Number(c.progress.remainingDue.amount),
               ...owedBack(c),
               ...coverage(c),
               ...reserve(c),
@@ -646,14 +703,14 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
             ...about(c),
             direction: c.direction,
             ...(c.cardId ? { card: cardNames.get(c.cardId) } : {}),
-            amount: Number(c.amount),
-            ...(c.currency !== 'EUR' ? { currency: c.currency } : {}),
+            amount: Number(c.amount.amount),
+            ...(c.amount.currency !== 'EUR' ? { currency: c.amount.currency } : {}),
             every: `${c.periodCount} ${c.periodUnit}`,
             ...owedBack(c),
             ...reserve(c),
             // Always in euros (latest rate on a foreign commitment), so the
             // caller can add these up. What leaves the account, like the totals.
-            monthlyEquivalent: monthlyEquivalentEur(c),
+            monthlyEquivalent: monthly(c),
             judgment: c.judgment ?? 'not judged',
             judgmentNote: c.judgmentNote ?? undefined,
             engagedUntil: c.engagedUntil ?? undefined,
@@ -661,25 +718,21 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
             nextDueOn: c.nextDueOn,
           }
         })
-        // Same grouping as the screen: an agent adding the lines itself would
-        // convert nothing and could count a placement. An order asked for
-        // ranks both kinds; without one, each keeps the screen's.
-        const costs = commitments.filter(
-          (c) => c.direction === 'outgoing' && c.kind !== 'investment_plan' && !c.cancelledOn && !c.settledOn,
-        )
-        const order = sortBy ? { subscriptions: sort, financings: sort } : {}
-        const costByAccount = groupCommitments(costs, order).map((group) => ({
+        // The groups of the screen, already totalled: an agent adding the lines
+        // itself would convert nothing and could count a placement.
+        const paying = listed.accounts.filter((group) => group.direction === 'outgoing')
+        const costByAccount = paying.map((group) => ({
           account: names.get(group.accountId),
-          monthlyCost: group.monthlyEur,
+          monthlyCost: Number(group.monthly.amount),
           paidBy: group.means.map((means) => ({
             ...(means.cardId ? { card: cardNames.get(means.cardId) } : { directDebit: true }),
-            monthlyCost: means.monthlyEur,
+            monthlyCost: Number(means.monthly.amount),
             subscriptions: {
-              monthlyCost: means.subscriptions.monthlyEur,
+              monthlyCost: Number(means.subscriptions.monthly.amount),
               commitments: means.subscriptions.lines.map((c) => c.label),
             },
             financings: {
-              monthlyCost: means.financings.monthlyEur,
+              monthlyCost: Number(means.financings.monthly.amount),
               commitments: means.financings.lines.map((c) => c.label),
             },
           })),
@@ -744,41 +797,40 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
     async ({ items }) => {
       const results: unknown[] = []
       const names = new Map((await accountsOf(context, {})).map((a) => [a.id, a.name]))
+      let lists = listsFor(userId)
       for (const item of items) {
         try {
-          const commitment = await requireCommitment(userId, item.commitment)
+          const { id, label, amount: usual } = await requireCommitment(userId, item.commitment, lists)
           if (item.action === 'skip') {
-            const updated = await skipNextOccurrence(userId, commitment.id)
-            results.push({ commitment: commitment.label, skipped: true, nextDueOn: updated.nextDueOn })
+            const { nextDueOn } = await skipOccurrence(context, { id })
+            results.push({ commitment: label, skipped: true, nextDueOn })
           } else {
-            const expected = Number(commitment.amount)
-            const { movement, operation } = await confirmNextOccurrence(userId, commitment.id, {
-              amount: item.amount,
+            const { movement, operation, settled, nextDueOn } = await confirmOccurrence(context, {
+              id,
+              amount: amountText(item.amount),
               happenedOn: item.date,
-              updateReference: item.amountIsTheNewNorm,
-              eurAmount: item.eurAmount,
-              quantity: item.quantity,
-              investedAmount: item.investedAmount,
+              usualFromNowOn: item.amountIsTheNewNorm,
+              eurAmount: amountText(item.eurAmount),
+              quantity: amountText(item.quantity),
+              investedAmount: amountText(item.investedAmount),
             })
+            // A financing paid off is no longer among those an unknown name is answered with.
+            if (nextDueOn === null) lists = listsFor(userId)
+            const { currency } = usual
+            const expected = Number(usual.amount)
             const diverged = item.amount !== undefined && item.amount !== expected
             results.push({
-              commitment: commitment.label,
+              commitment: label,
               movementId: movement.id,
-              amount: Number(movement.amount),
-              ...(movement.originalCurrency
-                ? { paid: `${Number(movement.originalAmount)} ${movement.originalCurrency}` }
-                : {}),
+              amount: Number(movement.amount.amount),
+              ...(movement.original ? { paid: paidAbroad(movement.original) } : {}),
               // A plan wrote a purchase too, and its cash remainder is the one
               // thing a reader cannot infer from the amounts above.
               ...(operation
                 ? {
                     bought: Number(operation.quantity),
-                    invested: Number(operation.amount),
-                    ...(Number(operation.amount) !== Number(movement.amount)
-                      ? {
-                          leftAsCash: Number((Number(movement.amount) - Number(operation.amount)).toFixed(2)),
-                        }
-                      : {}),
+                    invested: Number(operation.amount.amount),
+                    ...(settled.leftInCash ? { leftAsCash: Number(settled.leftInCash.amount) } : {}),
                   }
                 : {}),
               // The account of the movement's own date: an occurrence confirmed
@@ -792,8 +844,8 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
                 ? {
                     expected,
                     reference: item.amountIsTheNewNorm
-                      ? `Updated to ${item.amount} ${commitment.currency} and recorded as a dated price change.`
-                      : `Left at ${expected} ${commitment.currency}, treated as a one-off. Pass amountIsTheNewNorm if it is permanent.`,
+                      ? `Updated to ${item.amount} ${currency} and recorded as a dated price change.`
+                      : `Left at ${expected} ${currency}, treated as a one-off. Pass amountIsTheNewNorm if it is permanent.`,
                   }
                 : {}),
             })

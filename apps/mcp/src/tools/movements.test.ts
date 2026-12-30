@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import {
+  confirmOccurrence,
   contextFor,
   createAccount,
   createActor,
   createCard,
   createCategory,
+  createFinancing,
+  createSubscription,
   declareMovement,
   listActors,
   Refusal,
@@ -14,7 +17,6 @@ import {
 } from '@abacus/application'
 import { db } from '@abacus/core/db'
 import { createActivity } from '@abacus/core/services/catalog'
-import { confirmNextOccurrence, createFinancing, createSubscription } from '@abacus/core/services/commitments'
 import { declareInvoice, settleInvoice } from '@abacus/core/services/invoices'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { AuthInfo } from '@modelcontextprotocol/server'
@@ -110,16 +112,16 @@ test('list_movements ties an occurrence and the refund of its share to their com
   })
   const stream = await createActor(person, { name: 'Streamflix' })
   const paul = await createActor(person, { name: 'Paul' })
-  const subscription = await createSubscription(userId, {
+  const { commitment: subscription } = await createSubscription(person, {
     label: 'Streaming',
-    actorId: stream.id,
+    actor: { id: stream.id },
     accountId: account.id,
-    amount: 15,
+    amount: '15',
     periodUnit: 'month',
     firstDueOn: '2026-03-05',
-    refundShares: [{ debtorActorId: paul.id, amount: 5 }],
+    refundShares: [{ debtor: { id: paul.id }, amount: '5' }],
   })
-  const { movement: occurrence } = await confirmNextOccurrence(userId, subscription.id)
+  const { movement: occurrence } = await confirmOccurrence(person, { id: subscription.id })
   await declareMovement(person, {
     happenedOn: '2026-03-08',
     amount: '5',
@@ -272,16 +274,16 @@ test('list_movements gives every field of each kind of movement, and no other', 
     refundShares: [{ debtor: { id: paul.id }, amount: '30' }],
   })
   const refund = await receive('2026-03-05', '10', paul.id, { refundsMovementId: advance.id })
-  const subscription = await createSubscription(userId, {
+  const { commitment: subscription } = await createSubscription(person, {
     label: 'Gym membership',
-    actorId: gym.id,
+    actor: { id: gym.id },
     accountId: checking.id,
-    amount: 32,
+    amount: '32',
     periodUnit: 'month',
     firstDueOn: '2026-03-10',
   })
   const feeding = await receive('2026-03-09', '50', paul.id, { reservesCommitmentId: subscription.id })
-  const { movement: occurrence } = await confirmNextOccurrence(userId, subscription.id)
+  const { movement: occurrence } = await confirmOccurrence(person, { id: subscription.id })
   const abroad = await spend('2026-03-12', '12', { currency: 'USD', eurAmount: '11' })
   const { movement: taxed } = await declareMovement(person, {
     happenedOn: '2026-03-13',
@@ -292,14 +294,14 @@ test('list_movements gives every field of each kind of movement, and no other', 
     activityId: freelance.id,
   })
   const windfall = await receive('2026-03-14', '7', shop.id, { ghost: true })
-  const financing = await createFinancing(userId, {
+  const { commitment: financing } = await createFinancing(person, {
     label: 'Sofa',
-    actorId: shop.id,
+    actor: { id: shop.id },
     accountId: checking.id,
-    totalAmount: 900,
+    totalAmount: '900',
     installmentsTotal: 3,
     firstDueOn: '2027-01-05',
-    refundShares: [{ debtorActorId: paul.id, amount: 300, perOccurrence: false }],
+    refundShares: [{ debtor: { id: paul.id }, amount: '300', perOccurrence: false }],
   })
   const claims = (await call(userId, 'list_outstanding_advances', {})).json() as {
     claimId: string
