@@ -146,6 +146,14 @@ export const BOUNDS = [
   field('commitments.financing_installment', 'amount', 'occurrence.confirm.amount'),
   field('investment_operation', 'quantity', 'occurrence.confirm.quantity'),
   field('investment_operation', 'amount', 'occurrence.confirm.investedAmount'),
+  // A revision sends the whole schedule back, each line by its id.
+  {
+    ...field('commitments.financing_installment', 'amount', 'financing.revise-schedule.installments'),
+    query: `
+      select commitment_id::text as id,
+             json_agg(json_build_object('id', id, 'dueOn', due_on::text, 'amount', amount::text)) as value
+      from commitments.financing_installment group by commitment_id`,
+  },
 ]
 
 /** The fields that no stored value can be read against, and why. */

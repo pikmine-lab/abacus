@@ -59,7 +59,6 @@
     "share.drop-plan",
     "share.refund",
     "share.close",
-    "financing.revise-schedule",
     "invoice.declare",
     "invoice.correct",
     "invoice.remind",
