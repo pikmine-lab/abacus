@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
 import { openClaims } from '@abacus/core/services/advances'
-import { listMovements, refundShare } from '@abacus/core/services/movements'
+import { refundShare } from '@abacus/core/services/movements'
 import { flowTotals } from '@abacus/core/services/reports'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
@@ -14,6 +14,7 @@ import {
   createCategory,
   declareMovement,
   listActors,
+  movements,
   Refusal,
   type RefusalCode,
 } from '../index.ts'
@@ -164,9 +165,9 @@ test('correcting a movement re-derives its kind and keeps its origin links', asy
   assert.equal(fixed.categoryId, dining.id)
   assert.equal(fixed.note, 'diner')
   // A correction that says nothing about the claim leaves it alone.
-  const [share] = (await listMovements(userId, { advances: 'open' }))[0]?.shares ?? []
+  const [share] = (await movements(person, { advances: 'open' })).movements[0]?.shares ?? []
   assert.equal(share?.debtorActorId, friend.id)
-  assert.equal(share?.amount, '90.00')
+  assert.equal(share?.amount.amount, '90.00')
 
   // Reclassifying the counterparty keeps the row valid and re-derives nothing
   // it should not: an expense stays an expense when the actor changes.

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, afterEach, beforeEach, mock, test } from 'node:test'
 import { closeActivity, createActivity, setActivityAccounts } from '@abacus/core/services/catalog'
-import { listMovements } from '@abacus/core/services/movements'
 import { flowTotals } from '@abacus/core/services/reports'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
@@ -16,6 +15,7 @@ import {
   dailyBalance,
   declareMovement,
   listActors,
+  movements,
   Refusal,
   type RefusalCode,
   recordBalanceCheck,
@@ -179,7 +179,7 @@ test('a refused declaration leaves no movement, and none of the actors it had cr
   )
 
   assert.deepEqual(await known(), [])
-  assert.deepEqual(await listMovements(userId), [])
+  assert.deepEqual((await movements(person, {})).movements, [])
 })
 
 test('a refused link leaves no statement on the card either', async () => {
@@ -228,7 +228,7 @@ test('what cannot be read is refused by its own code, and nothing is written', a
       JSON.stringify(input),
     )
   assert.deepEqual(await known(), [])
-  assert.deepEqual(await listMovements(userId), [])
+  assert.deepEqual((await movements(person, {})).movements, [])
 })
 
 test('nothing of someone else can be named', async () => {
@@ -454,8 +454,8 @@ test('a deferred purchase belongs to the activity it was bought under, and says 
   )
 
   // Declared after its statement was validated, it is already in the balance.
-  const [stored] = await listMovements(userId)
-  await validateStatement(person, { id: stored?.cardStatementId ?? '', debitedOn: '2026-07-31' })
+  const [statement] = (await cardStatements(person, { cardId: card.id })).statements
+  await validateStatement(person, { id: statement?.id ?? '', debitedOn: '2026-07-31' })
   const late = await declared({ ...bought, happenedOn: '2026-07-02', amount: '10' })
   assert.equal(late.happenedOn, '2026-07-31')
   assert.equal(late.awaitingDebit, false)
@@ -483,7 +483,7 @@ test('a merchant refund comes back through the card, an advance comes back to th
     refundShares: [{ debtor: { id: friend.id }, amount: '40' }],
     refundedNow: true,
   })
-  const [refund] = await listMovements(userId, { actorId: friend.id })
+  const [refund] = (await movements(person, { actorId: friend.id })).movements
   assert.equal(refund?.refundsMovementId, advance.id)
   assert.equal(refund?.cardId, null)
   assert.equal(refund?.happenedOn, '2026-09-26')
@@ -556,7 +556,7 @@ test('an expense of the day counts in the balance of the day', async () => {
     sourceAccountId: checking.id,
     targetActor: { name: 'Shop', create: true },
   })
-  const [expense] = await listMovements(userId)
+  const [expense] = (await movements(person, {})).movements
   assert.equal(expense?.happenedOn, '2026-11-01')
   assert.equal(await balance(), '960.00')
 

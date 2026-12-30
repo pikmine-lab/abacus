@@ -9,7 +9,7 @@ import type { CheckPage } from '@/components/balance-check-history'
 export async function checkPage(context: Context, accountId: string, after?: string): Promise<CheckPage> {
   const { checks, next } = await balanceChecks(context, { accountId, after })
   return {
-    checks: checks.map((check) => ({
+    rows: checks.map((check) => ({
       id: check.id,
       checkedOn: check.checkedOn,
       declared: Number(check.declaredBalance.amount),

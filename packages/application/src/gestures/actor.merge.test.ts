@@ -4,7 +4,6 @@ import { openClaims } from '@abacus/core/services/advances'
 import { createActivity } from '@abacus/core/services/catalog'
 import { createSubscription } from '@abacus/core/services/commitments'
 import { declareInvoice, listInvoices, settleInvoice } from '@abacus/core/services/invoices'
-import { listMovements } from '@abacus/core/services/movements'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
@@ -15,6 +14,7 @@ import {
   declareMovement,
   listActors,
   mergeActors,
+  movements,
   Refusal,
   type RefusalCode,
 } from '../index.ts'
@@ -60,7 +60,7 @@ test('merging reassigns references and keeps the absorbed name as alias', async 
 
   assert.deepEqual(await mergeActors(person, { keepId: keep.id, absorbedId: duplicate.id }), keep)
 
-  const [movement] = await listMovements(userId)
+  const [movement] = (await movements(person, {})).movements
   assert.equal(movement?.sourceActorId, keep.id)
   assert.equal((await listActors(person, { name: 'ACME Corp' })).actors[0]?.id, keep.id)
 })
@@ -86,7 +86,7 @@ test('the invoices of the absorbed actor follow, paid or not, with what was paid
     before.map((each) => ({ ...each, actorId: keep.id })),
   )
   assert.deepEqual(
-    (await listMovements(userId)).map((movement) => [movement.invoiceId, movement.sourceActorId]),
+    (await movements(person, {})).movements.map((movement) => [movement.invoiceId, movement.sourceActorId]),
     [[paid.id, keep.id]],
   )
 })

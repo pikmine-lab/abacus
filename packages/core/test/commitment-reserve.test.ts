@@ -9,10 +9,10 @@ import {
   createSubscription,
   listCommitmentsWithProgress,
 } from '../src/services/commitments.ts'
-import { correctMovement, listMovements, refundShare } from '../src/services/movements.ts'
+import { correctMovement, refundShare } from '../src/services/movements.ts'
 import { flowTotals } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, declareMovement } from './ledger.ts'
+import { createAccount, createActor, declareMovement, listMovements } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
@@ -53,7 +53,7 @@ async function fixture(refundShares: { debtorActorId: string; amount: number }[]
 
 /** What each movement drew from a reserve, by id. */
 async function drawnOn(user: string, ids: string[]) {
-  const rows = await listMovements(user, { limit: 500 })
+  const rows = await listMovements(user)
   return ids.map((id) => rows.find((m) => m.id === id)?.drawn ?? null)
 }
 

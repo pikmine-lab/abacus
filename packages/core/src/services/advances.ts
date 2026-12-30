@@ -1,3 +1,4 @@
+import { DEFAULT_MOVEMENT_SORT, listMovements } from '@abacus/ledger'
 import { db, type Executor } from '../db/client.ts'
 import { getActor } from '../db/datasources/actors.ts'
 import {
@@ -17,7 +18,7 @@ import {
 } from '../db/datasources/advances.ts'
 import { getCommitment } from '../db/datasources/commitments.ts'
 import { installmentByMovement, listInstallments } from '../db/datasources/installments.ts'
-import { getMovement, listMovements } from '../db/datasources/movements.ts'
+import { getMovement, linkedIds, movementLinks } from '../db/datasources/movements.ts'
 import { checkShares, type ShareInput, type ShareProgress, shareProgress } from '../domain/advance.ts'
 import { DomainError } from '../domain/errors.ts'
 import { addPeriod } from '../domain/period.ts'
@@ -543,11 +544,19 @@ export async function linkCandidates(
   search?: string,
   limit = 20,
 ): Promise<Movement[]> {
-  return await listMovements(db(), userId, {
-    kind: side,
-    search,
-    unlinked: side === 'income' || undefined,
-    limit,
+  const sql = db()
+  const unlinked = side === 'income' ? await linkedIds(sql, userId, { unlinked: true }) : null
+  const filters = { kind: side, ...(search !== undefined && { search }), ...unlinked }
+  const { movements } = await listMovements(sql, userId, filters, { sort: DEFAULT_MOVEMENT_SORT, limit })
+  const links = await movementLinks(
+    sql,
+    userId,
+    movements.map((m) => m.id),
+  )
+  const linksOf = new Map(links.map((link) => [link.id, link]))
+  return movements.flatMap((movement) => {
+    const own = linksOf.get(movement.id)
+    return own ? { ...movement, ...own } : []
   })
 }
 

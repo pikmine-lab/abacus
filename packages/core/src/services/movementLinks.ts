@@ -2,7 +2,7 @@ import { correctMovement, declareMovement, type LedgerMovement, type RateLookup 
 import { type CalendarDate, decimalText } from '@abacus/platform'
 import type { Executor } from '../db/client.ts'
 import { getActor } from '../db/datasources/actors.ts'
-import { getShareForUpdate, sharesOfMovement } from '../db/datasources/advances.ts'
+import { getShareForUpdate, sharesOfMovement, sharesOfMovements } from '../db/datasources/advances.ts'
 import { getActivity, soleActivityOfAccount } from '../db/datasources/catalog.ts'
 import { getCommitment } from '../db/datasources/commitments.ts'
 import {
@@ -15,6 +15,10 @@ import {
   detachFromMovement,
   getMovement,
   hasRefunds,
+  type LinkFilters,
+  type ListedLinks,
+  linkedIds,
+  listedLinks,
   type MovementLinks,
   movementLinks,
   roundedToCents,
@@ -22,7 +26,7 @@ import {
 } from '../db/datasources/movements.ts'
 import type { ShareInput } from '../domain/advance.ts'
 import { DomainError, throughModule } from '../domain/errors.ts'
-import type { Activity, Invoice, Movement } from '../domain/types.ts'
+import type { Activity, Invoice, Movement, ShareState } from '../domain/types.ts'
 import { refundShareFor, setMovementSharesIn } from './advances.ts'
 import { currentDayOf } from './day.ts'
 import { NO_RATES } from './fx.ts'
@@ -77,7 +81,8 @@ type Links = Pick<
 >
 
 /** The links the ledger's row carries for the modules that will own them. */
-export type { MovementLinks }
+export type { LinkFilters, MovementLinks }
+export { linkedIds }
 
 const isTransfer = (movement: LedgerMovement) => movement.kind === 'transfer'
 
@@ -452,6 +457,25 @@ export async function linksOf(
 ): Promise<Map<string, MovementLinks>> {
   const rows = await movementLinks(sql, userId, ids)
   return new Map(rows.map(({ id, ...links }) => [id, links]))
+}
+
+/**
+ * What a page of the list says of each of its movements beside what the ledger
+ * keeps: its links, what came back of an advance and who owes what of it, what
+ * an occurrence drew from a reserve. Two queries, whatever the page holds.
+ */
+export async function listedLinksOf(
+  sql: Executor,
+  userId: string,
+  ids: readonly string[],
+): Promise<Map<string, ListedLinks & { shares: ShareState[] }>> {
+  const rows = await listedLinks(sql, userId, ids)
+  const shares = await sharesOfMovements(
+    sql,
+    rows.map(({ id }) => id),
+  )
+  const owed = Map.groupBy(shares, ({ movementId }) => movementId)
+  return new Map(rows.map(({ id, ...links }) => [id, { ...links, shares: owed.get(id) ?? [] }]))
 }
 
 /**

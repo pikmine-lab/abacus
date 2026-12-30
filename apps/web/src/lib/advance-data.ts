@@ -28,7 +28,7 @@ async function advancedOn(
  */
 export async function refundLabels(
   userId: string,
-  movements: Movement[],
+  movements: Pick<Movement, 'refundsShareId' | 'reservesCommitmentId'>[],
   actorName: Map<string, string>,
 ): Promise<Map<string, string>> {
   const t = await getTranslations('movements.links')

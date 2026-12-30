@@ -11,9 +11,8 @@ import {
   skipNextOccurrence,
 } from '../src/services/commitments.ts'
 import { declareAsset, listOperations, positions, stopFollowing } from '../src/services/investments.ts'
-import { listMovements } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, listAccounts } from './ledger.ts'
+import { createAccount, listAccounts, listMovements } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

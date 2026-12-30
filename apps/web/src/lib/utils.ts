@@ -29,12 +29,13 @@ export function daysBetween(from: string, to: string): number {
   return Math.round((utcDay(to) - utcDay(from)) / 86_400_000)
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 /**
  * Accepts a URL parameter only if it could be an id. Filters come from the
- * address bar, where a stale link or a hand-edited value would otherwise reach
- * Postgres and fail the whole page on a cast error.
+ * address bar, where a stale link or a hand-edited value would otherwise be
+ * refused by the application layer and fail the whole page. No looser, then,
+ * than what that layer takes for an id.
  */
 export function idParam(value: string | undefined): string | undefined {
   return value && UUID.test(value) ? value : undefined

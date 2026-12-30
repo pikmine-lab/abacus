@@ -1,7 +1,25 @@
 import { eur, type Steps } from '@abacus/use-case-language'
-import type { McpContext } from './context.ts'
+import type { Arguments, McpContext } from './context.ts'
 
 type MovementRef = Parameters<Steps['deleteMovement']>[0]
+type MovementFilter = Parameters<Steps['readMovements']>[0]
+
+/** A line of the history, as far as a list goes. */
+interface Line {
+  date: string
+  counterparty: string
+  amount: number
+}
+
+const lineOf = (m: Line) => ({ on: m.date, counterparty: m.counterparty, amount: eur(m.amount.toFixed(2)) })
+
+/** A filter as the history takes it. */
+const selectionOf = ({ category, activity, sort, ...stated }: MovementFilter): Arguments => ({
+  ...stated,
+  ...(category === undefined ? {} : { category: category ?? 'none' }),
+  ...(activity === undefined ? {} : { activity: activity ?? 'none' }),
+  ...(sort ? { sortBy: sort } : {}),
+})
 
 /** A movement as the history lists it, with the claims of an advance. */
 export interface ListedMovement {
@@ -14,12 +32,36 @@ export interface ListedMovement {
   origin?: 'commitment' | 'balanceCheck'
 }
 
+/** One answer of the history, and what asks for the lines that follow it, when some do. */
+export interface MovementPage<Movement> {
+  movements: Movement[]
+  next?: string
+}
+
+/** Every movement of a selection: the history is asked again, as its tool says, while lines remain. */
+export async function everyMovement<Movement>(
+  { call }: McpContext,
+  selection: Arguments,
+): Promise<Movement[]> {
+  const movements: Movement[] = []
+  let after: string | undefined
+  do {
+    const page: MovementPage<Movement> = await call('list_movements', {
+      ...selection,
+      ...(after && { after }),
+    })
+    movements.push(...page.movements)
+    after = page.next
+  } while (after)
+  return movements
+}
+
 /** The movement a case points at, found in the history of its day. */
 export async function movementOf(
-  { call }: McpContext,
+  ctx: McpContext,
   { counterparty, on }: MovementRef,
 ): Promise<ListedMovement> {
-  const { movements } = await call<{ movements: ListedMovement[] }>('list_movements', { from: on, to: on })
+  const movements = await everyMovement<ListedMovement>(ctx, { from: on, to: on })
   const found = movements.find((m) => m.counterparty === counterparty)
   if (!found) throw new Error(`no movement with "${counterparty}" on ${on}`)
   return found
@@ -37,6 +79,16 @@ export function ledgerSteps(ctx: McpContext): Partial<Steps> {
   // The person names each counterparty on purpose: it is created if new.
   const declare = (movement: Record<string, unknown>) =>
     batch('declare_movements', { movements: [movement], createUnknownActors: true })
+  /** The list being read a page at a time: its selection, and where its rest starts. */
+  let reading: { selection: Arguments; next?: string } | undefined
+  const readPage = async (selection: Arguments, after?: string) => {
+    const { movements, next } = await call<MovementPage<Line>>('list_movements', {
+      ...selection,
+      ...(after && { after }),
+    })
+    reading = { selection, next }
+    return movements.map(lineOf)
+  }
 
   return {
     async declareExpense({ account, amount, payee, on }) {
@@ -99,20 +151,15 @@ export function ledgerSteps(ctx: McpContext): Partial<Steps> {
       })
       return eur((rows[0]?.net ?? 0).toFixed(2))
     },
-    async readMovements({ category, activity, sort, ...stated }) {
-      const { movements } = await call<{
-        movements: { date: string; counterparty: string; amount: number }[]
-      }>('list_movements', {
-        ...stated,
-        ...(category === undefined ? {} : { category: category ?? 'none' }),
-        ...(activity === undefined ? {} : { activity: activity ?? 'none' }),
-        ...(sort ? { sortBy: sort } : {}),
-      })
-      return movements.map((m) => ({
-        on: m.date,
-        counterparty: m.counterparty,
-        amount: eur(m.amount.toFixed(2)),
-      }))
+    async readMovements(filter) {
+      return (await everyMovement<Line>(ctx, selectionOf(filter))).map(lineOf)
+    },
+    async readFirstMovements(filter) {
+      return readPage(selectionOf(filter))
+    },
+    async readNextMovements() {
+      if (!reading) throw new Error('no list is being read')
+      return reading.next ? readPage(reading.selection, reading.next) : []
     },
     async readMovementLinks(movement) {
       const { activity, commitment, invoice, origin } = await movementOf(ctx, movement)

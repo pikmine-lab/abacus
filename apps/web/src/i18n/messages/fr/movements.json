@@ -34,6 +34,7 @@
     "ghostHint": "Compté dans les soldes, dans aucune analyse",
     "more": "Afficher plus ({shown} sur {total})",
     "loadingMore": "Chargement…",
+    "moreFailed": "La suite de la liste ne s’est pas chargée. Réessaie.",
     "invoiceOption": "{name} · reste {remaining}",
     "paysBack": "Rembourse : {what}",
     "receivedFor": "Versé pour : {what}",

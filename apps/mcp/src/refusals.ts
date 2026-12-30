@@ -24,6 +24,8 @@ export const REFUSALS: Readonly<Record<RefusalCode, string>> = {
     'That day is not in the calendar. A day is written YYYY-MM-DD (2026-08-31) and has to exist: February has no 31st. Ask the user for the right one rather than guessing it.',
   bad_month:
     'A month is written YYYY-MM (2026-08). Pass the month the movement is about, not a description of it.',
+  bad_cursor:
+    'That is not a place in this list. Pass next back exactly as the last answer gave it, with the same sortBy and direction, or leave after out to start again from the first page.',
   note_too_long: `A note holds ${NOTE_MAX_LENGTH} characters at most`,
   advance_needs_amount:
     'Each share in expectedRefunds says how much that person owes back. Ask the user for it if it was not stated, rather than assuming an even split or the whole expense.',

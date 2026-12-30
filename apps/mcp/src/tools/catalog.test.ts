@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { contextFor, createAccount, createActor, declareMovement, editActor } from '@abacus/application'
+import {
+  contextFor,
+  createAccount,
+  createActor,
+  declareMovement,
+  editActor,
+  movements,
+} from '@abacus/application'
 import { createActivity } from '@abacus/core/services/catalog'
-import { listMovements } from '@abacus/core/services/movements'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { AuthInfo } from '@modelcontextprotocol/server'
 import { createMcpHandler } from '@modelcontextprotocol/server'
@@ -92,7 +98,8 @@ test('manage_actors preview_reattach counts what reattach_history would take, an
     since: '2026-06-03',
   })
   // A preview changes nothing: both movements still carry no activity.
-  assert.equal((await listMovements(userId, { activityId: null })).length, 2)
+  const untouched = await movements(await contextFor(userId), { activityId: null })
+  assert.equal(untouched.movements.length, 2)
 })
 
 test('manage_actors preview_reattach takes the same scope as reattach_history', async () => {

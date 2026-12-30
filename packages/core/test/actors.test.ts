@@ -3,9 +3,8 @@ import { after, before, beforeEach, test } from 'node:test'
 import type { DomainError } from '../src/domain/errors.ts'
 import { countReattachableMovements, reattachActorHistory } from '../src/services/actors.ts'
 import { createActivity } from '../src/services/catalog.ts'
-import { listMovements } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, declareMovement, editActor } from './ledger.ts'
+import { createAccount, createActor, declareMovement, editActor, listMovements } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

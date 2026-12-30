@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, type TestContext, test } from 'node:test'
-import { listMovements } from '@abacus/core/services/movements'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
@@ -14,6 +13,7 @@ import {
   createCard,
   declareMovement,
   listActors,
+  movements,
   Refusal,
   type RefusalCode,
 } from '../index.ts'
@@ -35,7 +35,6 @@ const empty = () =>
   })
 
 let person: Context
-let userId: string
 
 beforeEach(async () => {
   await empty()
@@ -43,7 +42,6 @@ beforeEach(async () => {
     insert into auth_user (id, name, email, "emailVerified") values ('first', 'first', 'first@test.local', true)
   `
   person = await contextFor('first')
-  userId = person.userId
 })
 after(async () => {
   await empty()
@@ -316,7 +314,7 @@ test('a refused gesture writes no movement and keeps the closes it read', async 
   const abroad = { ...expense, targetActor: { name: 'Diner', create: true } }
 
   await assert.rejects(declareMovement(person, abroad), refusal('account_closed'))
-  assert.deepEqual(await listMovements(userId), [])
+  assert.deepEqual((await movements(person, {})).movements, [])
   assert.deepEqual(
     (await listActors(person, {})).actors.map(({ name }) => name),
     ['Shop'],

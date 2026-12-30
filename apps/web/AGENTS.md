@@ -107,6 +107,9 @@ Quatre contrôles ne se prennent pas dans le catalogue tel quel :
   opérations) trie en SQL, sinon la limite couperait avant l'ordre et la page serait
   classée à la place de la liste ; une liste chargée entière trie dans son service, au
   collateur français.
+- **Une liste longue se lit par `usePages` et `ShowMore`** (`src/components/show-more.tsx`) :
+  la page rend le début, « Afficher plus » ajoute la suite dessous. La position de lecture
+  (`next`) peut porter un nom : elle se poste, jamais dans une adresse ni dans un journal.
 - **`aria-sort` ne sort pas d'une table.** Il vit sur la cellule d'en-tête d'une vraie
   `<table>` (les mouvements) ; ailleurs les rangées sont des flex et poser les rôles ARIA
   d'un tableau pour l'attribut ferait promettre une structure qui n'existe pas. Le bouton

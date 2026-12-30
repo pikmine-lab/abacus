@@ -5,10 +5,10 @@ import type { CalendarDate } from '@abacus/platform'
 import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
 import { closeShare, openClaims } from '../src/services/advances.ts'
-import { listMovements, refundShare } from '../src/services/movements.ts'
+import { refundShare } from '../src/services/movements.ts'
 import { spendingBreakdown } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, createCategory, declareMovement } from './ledger.ts'
+import { createAccount, createActor, createCategory, declareMovement, listMovements } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

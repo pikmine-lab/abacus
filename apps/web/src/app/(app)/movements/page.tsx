@@ -3,36 +3,28 @@ import {
   cards as cardsOf,
   categories as categoriesOf,
   listActors,
+  movements as movementsOf,
 } from '@abacus/application'
+import { DEFAULT_MOVEMENT_SORT, MOVEMENT_SORTS } from '@abacus/application/vocabulary'
 import type { MovementKind } from '@abacus/core/domain'
-import { ADVANCE_FILTERS, shareState } from '@abacus/core/domain/advance'
+import { ADVANCE_FILTERS } from '@abacus/core/domain/advance'
 import { listActivities } from '@abacus/core/services/catalog'
 import { outstandingInvoices } from '@abacus/core/services/invoices'
-import {
-  DEFAULT_MOVEMENT_SORT,
-  listMovements,
-  MOVEMENT_SORTS,
-  selectionTotals,
-} from '@abacus/core/services/movements'
-import Link from 'next/link'
-import { useTranslations } from 'next-intl'
 import { getTranslations } from 'next-intl/server'
 import { ActionCard } from '@/components/composition'
 import { EntryDock } from '@/components/entry-dock'
 import { EntrySheet } from '@/components/entry-sheet'
 import { MovementFilters } from '@/components/movement-filters'
 import { MovementForm } from '@/components/movement-form'
-import { MovementOpener } from '@/components/movement-opener'
 import { MovementPanel } from '@/components/movement-panel'
+import { MovementList } from '@/components/movement-rows'
 import { OutstandingAdvances } from '@/components/outstanding-advances'
 import { PageBody } from '@/components/page-shell'
 import { PeriodHeader } from '@/components/period-header'
-import { ShowMore } from '@/components/show-more'
-import { SortButton, SortHead } from '@/components/sort'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { linkChoices, openClaims, refundLabels } from '@/lib/advance-data'
+import { linkChoices, openClaims } from '@/lib/advance-data'
 import { getFormat } from '@/lib/format-server'
 import { movementFormOptions } from '@/lib/movement-form-data'
+import { type MovementSelection, movementRows } from '@/lib/movement-rows'
 import { resolvePeriod } from '@/lib/period'
 import { currentReading } from '@/lib/reading'
 import { requestContext } from '@/lib/request-context'
@@ -48,7 +40,9 @@ export async function generateMetadata() {
 
 const PATH = '/movements'
 const KINDS: MovementKind[] = ['expense', 'income', 'transfer']
-const PAGE_SIZE = 100
+
+/** The longest text the search of the movements takes. */
+const SEARCH_MAX_LENGTH = 1_000
 
 export default async function MovementsPage({
   searchParams,
@@ -63,8 +57,6 @@ export default async function MovementsPage({
   // A ledger opens on its whole history, newest first and cut at a page: a
   // search then finds what is remembered without first guessing its date.
   const period = resolvePeriod({ t: await getTranslations('common.period'), format }, params, today, 'all')
-
-  const limit = Number(params.limit) > 0 ? Math.min(Number(params.limit), 1000) : PAGE_SIZE
 
   // The vocabulary first: a filter naming something this user does not own
   // (a stale link, a deleted category) is dropped rather than silently
@@ -86,12 +78,12 @@ export default async function MovementsPage({
     raw === NONE ? null : known(idParam(raw), among)
 
   // The order is part of the framing, like the period and the filters, and it
-  // is settled in SQL: the list is cut at `limit`, so ordering what came back
+  // is settled in SQL: the list comes a page at a time, so ordering what came back
   // would rank the page and pass it off as the ledger.
   const sort = sorter('sort', MOVEMENT_SORTS, DEFAULT_MOVEMENT_SORT, params)
   const reading = await currentReading(params, context)
 
-  const filters = {
+  const selection: MovementSelection = {
     from: period.from,
     to: period.to,
     reading,
@@ -100,20 +92,17 @@ export default async function MovementsPage({
     categoryId: knownOrNone(params.category, categories),
     actorId: known(idParam(params.actor), actors),
     activityId: knownOrNone(params.activity, activities),
-    search: params.q,
+    // Nobody types that much to find a movement: a longer text is cut, not refused.
+    search: params.q?.slice(0, SEARCH_MAX_LENGTH),
     advances: ADVANCE_FILTERS.find((v) => v === params.advances),
     sort: sort.current,
   }
 
-  const [movements, selection] = await Promise.all([
-    listMovements(userId, { ...filters, limit }),
-    selectionTotals(userId, filters),
-  ])
+  // The first page only: the list asks for the following ones as it is read.
+  const { movements, next, totals } = await movementsOf(context, { ...selection, totals: true })
 
   const accountName = new Map(accounts.map((a) => [a.id, a.name]))
   const actorName = new Map(actors.map((a) => [a.id, a.name]))
-  const categoryName = new Map(categories.map((c) => [c.id, c.name]))
-  const cardName = new Map(cards.map((c) => [c.id, c.name]))
 
   // The claims to settle: outside the period on purpose, an advance from four
   // months ago is exactly the one that got forgotten. One line per person.
@@ -137,24 +126,13 @@ export default async function MovementsPage({
     late: c.lateAmount,
   }))
 
-  // What each listed expense still has owed on it, person by person.
-  const stillOwed = new Map<string, { debtor: string; remaining: number }[]>()
-  for (const c of claims)
-    if (c.movement)
-      stillOwed.set(c.movement.id, [
-        ...(stillOwed.get(c.movement.id) ?? []),
-        { debtor: actorName.get(c.share.debtorActorId) ?? '?', remaining: c.remaining },
-      ])
-  // A column that would be empty on every row says nothing: what is owed only
-  // takes its place in the table when the selection holds a live claim.
-  const owedInList = movements.some((m) => stillOwed.has(m.id))
-
-  const [links, refunds] = await Promise.all([
+  const [links, rows] = await Promise.all([
     linkChoices(userId, claims, actorName),
-    refundLabels(userId, movements, actorName),
+    movementRows(userId, movements, { accounts, actors, categories, cards }),
   ])
+  const first = { rows, next }
 
-  const count = Number(selection.count)
+  const { count, expense, income, transfer } = totals!
   const options = movementFormOptions({ accounts, actors, categories, activities, cards })
 
   return (
@@ -213,30 +191,30 @@ export default async function MovementsPage({
                     ),
                   })}
                 </span>
-                {Number(selection.expense) > 0 && (
+                {Number(expense.amount) > 0 && (
                   <span className="text-faint">
                     {t.rich('list.expenses', {
-                      value: format.eur(selection.expense),
+                      value: format.eur(expense.amount),
                       amount: (chunks) => (
                         <span className="font-mono tabular text-muted-foreground">{chunks}</span>
                       ),
                     })}
                   </span>
                 )}
-                {Number(selection.income) > 0 && (
+                {Number(income.amount) > 0 && (
                   <span className="text-faint">
                     {t.rich('list.income', {
-                      value: format.eur(selection.income),
+                      value: format.eur(income.amount),
                       amount: (chunks) => (
                         <span className="font-mono tabular text-muted-foreground">{chunks}</span>
                       ),
                     })}
                   </span>
                 )}
-                {Number(selection.transfer) > 0 && (
+                {Number(transfer.amount) > 0 && (
                   <span className="text-faint">
                     {t.rich('list.transfers', {
-                      value: format.eur(selection.transfer),
+                      value: format.eur(transfer.amount),
                       amount: (chunks) => (
                         <span className="font-mono tabular text-muted-foreground">{chunks}</span>
                       ),
@@ -246,310 +224,10 @@ export default async function MovementsPage({
               </div>
             )}
 
-            {movements.length === 0 ? (
-              <p className="py-8 text-center text-[13px] text-faint">{t('list.empty')}</p>
-            ) : (
-              // Columns follow the room the table has, not the screen: the docked
-              // panel narrows it as much as a tablet does. What qualifies a line
-              // then passes under its name rather than squeezing it, the date
-              // last, on a phone (DESIGN.md § Composition).
-              <div className="@container">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="hover:bg-transparent">
-                      <SortHead
-                        sorter={sort}
-                        field="date"
-                        label={t('fields.date')}
-                        className="hidden w-20 @md:table-cell"
-                      />
-                      <TableHead
-                        aria-sort={
-                          sort.current.field === 'counterparty'
-                            ? sort.current.direction === 'asc'
-                              ? 'ascending'
-                              : 'descending'
-                            : 'none'
-                        }
-                      >
-                        {/* Without its column the date keeps its sort here, the
-                          button announcing its own order. */}
-                        {/* Joined to the name it now sits under, and first: the
-                          name's chevron, reserved until hovered, then ends the
-                          group instead of opening a gap that reads as a
-                          column of its own. */}
-                        <span className="flex items-center gap-1.5">
-                          <SortButton
-                            sorter={sort}
-                            field="date"
-                            label={t('fields.date')}
-                            className="@md:hidden"
-                          />
-                          <span aria-hidden className="text-faint @md:hidden">
-                            ·
-                          </span>
-                          <SortButton sorter={sort} field="counterparty" label={t('fields.counterparty')} />
-                        </span>
-                      </TableHead>
-                      <SortHead
-                        sorter={sort}
-                        field="account"
-                        label={t('fields.account')}
-                        className="hidden @2xl:table-cell"
-                      />
-                      <SortHead
-                        sorter={sort}
-                        field="category"
-                        label={t('fields.category')}
-                        className="hidden @2xl:table-cell"
-                      />
-                      {/* Not sortable: the column only exists while the selection
-                    holds a live claim, so an order resting on it would come
-                    and go with the filters. */}
-                      {owedInList && (
-                        <TableHead className="hidden w-28 text-right @3xl:table-cell">
-                          {t('list.owed')}
-                        </TableHead>
-                      )}
-                      <SortHead
-                        sorter={sort}
-                        field="amount"
-                        label={t('fields.amount')}
-                        className="w-28 text-right"
-                      />
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {movements.map((m) => {
-                      const isTransfer = m.kind === 'transfer'
-                      const isIncome = m.kind === 'income'
-                      const counterparty = isTransfer
-                        ? `${accountName.get(m.sourceAccountId!) ?? '?'} → ${accountName.get(m.targetAccountId!) ?? '?'}`
-                        : (actorName.get((isIncome ? m.sourceActorId : m.targetActorId)!) ?? '?')
-                      const account = isTransfer
-                        ? t('list.internalTransfer')
-                        : (accountName.get((isIncome ? m.targetAccountId : m.sourceAccountId)!) ?? '?')
-                      const category = m.categoryId ? (categoryName.get(m.categoryId) ?? '') : ''
-                      const card = m.cardId && (
-                        // Leads to the card: a click on it does not open the movement.
-                        <Link
-                          href={`/accounts/cards/${m.cardId}?from=movements`}
-                          className="text-[11px] text-faint transition-colors hover:text-primary"
-                        >
-                          {t('list.card', { name: cardName.get(m.cardId) ?? '' })}
-                        </Link>
-                      )
-                      // What is still owed, which is not the same as "was an advance":
-                      // a share that came back in full has nothing left to announce.
-                      const owed = stillOwed.get(m.id)
-                      // A share no longer live is history: told under the amount,
-                      // quieter than one still owed, which is work to do.
-                      const closedClaims = (m.shares ?? []).flatMap((share) => {
-                        const debtor = actorName.get(share.debtorActorId) ?? '?'
-                        const state = shareState(share)
-                        if (state === 'settled')
-                          return [
-                            t('list.claimSettled', {
-                              debtor,
-                              amount: format.eur(Number(share.refunded), 2),
-                              date: format.date(share.lastRefundedOn!),
-                            }),
-                          ]
-                        if (state === 'written_off')
-                          return [
-                            t('list.claimWrittenOff', {
-                              debtor,
-                              refunded: format.eur(Number(share.refunded), 2),
-                              owed: format.eur(Number(share.amount), 2),
-                            }),
-                          ]
-                        return []
-                      })
-                      return (
-                        // The whole row opens the movement; the open one is washed.
-                        <TableRow
-                          key={m.id}
-                          data-movement-row
-                          className="cursor-pointer has-focus-visible:bg-muted/50 has-[[aria-current=true]]:bg-secondary has-[[aria-current=true]]:hover:bg-secondary"
-                        >
-                          <TableCell className="hidden font-mono text-[11.5px] text-faint @md:table-cell">
-                            {format.date(m.happenedOn)}
-                            {/* Only when it differs from the date's own month: the
-                          arrow is there to be noticed, not to repeat. */}
-                            {m.accrualMonth && (
-                              <span
-                                className="block text-[10.5px] text-primary"
-                                title={t('list.accruedIn', { month: format.month(m.accrualMonth) })}
-                              >
-                                → {format.month(m.accrualMonth)}
-                              </span>
-                            )}
-                            {/* The date above is the debit of the card's statement: the
-                          expected one while it waits, in no balance until then. */}
-                            {m.purchasedOn && (
-                              <span
-                                className="block text-[10.5px]"
-                                title={
-                                  m.awaitingDebit
-                                    ? t('list.purchaseAwaitingDebit')
-                                    : t('list.purchaseDebited')
-                                }
-                              >
-                                {t('list.purchasedOn', { date: format.date(m.purchasedOn) })}
-                                {m.awaitingDebit && <span className="block">{t('list.expected')}</span>}
-                              </span>
-                            )}
-                          </TableCell>
-                          <TableCell className="max-w-0">
-                            {/* A transfer wraps rather than lose its destination,
-                              the fact that tells two transfers apart. The cell
-                              is nowrap, so wrapping is turned back on here. */}
-                            <MovementOpener
-                              id={m.id}
-                              label={`${format.date(m.happenedOn)} · ${counterparty} · ${format.eur(Number(m.amount), 2)}`}
-                              className={`text-[13px] ${isTransfer ? 'break-words whitespace-normal' : 'truncate'}`}
-                            >
-                              {counterparty}
-                            </MovementOpener>
-                            {/* The category before the account: it is what tells
-                              two lines on the same account apart, and the end of
-                              the line is what gets cut. */}
-                            <span className="block truncate text-[11.5px] text-faint @2xl:hidden">
-                              <span className="font-mono text-[11px] @md:hidden">
-                                {format.date(m.happenedOn)} ·{' '}
-                              </span>
-                              {category && `${category} · `}
-                              {account}
-                              {card && <> · {card}</>}
-                            </span>
-                            {(m.accrualMonth || m.purchasedOn) && (
-                              <span className="block truncate font-mono text-[10.5px] text-faint @md:hidden">
-                                {m.accrualMonth && (
-                                  <span className="text-primary">→ {format.month(m.accrualMonth)}</span>
-                                )}
-                                {m.accrualMonth && m.purchasedOn && ' · '}
-                                {m.purchasedOn &&
-                                  t(m.awaitingDebit ? 'list.purchasedOnExpected' : 'list.purchasedOn', {
-                                    date: format.date(m.purchasedOn),
-                                  })}
-                              </span>
-                            )}
-                            {/* A refund says what it pays back: the share, by name. */}
-                            {m.refundsShareId && refunds.has(m.refundsShareId) && (
-                              <span className="block truncate text-[11px] text-faint">
-                                {t('list.paysBack', { what: refunds.get(m.refundsShareId)! })}
-                              </span>
-                            )}
-                            {/* Money received for a commitment says which one it feeds. */}
-                            {m.reservesCommitmentId && refunds.has(m.reservesCommitmentId) && (
-                              <span className="block truncate text-[11px] text-faint">
-                                {t('list.receivedFor', { what: refunds.get(m.reservesCommitmentId)! })}
-                              </span>
-                            )}
-                            {m.note && (
-                              <span className="block truncate text-[11px] text-faint">{m.note}</span>
-                            )}
-                          </TableCell>
-                          <TableCell className="hidden text-[12px] text-muted-foreground @2xl:table-cell">
-                            {account}
-                            {card && <span className="block">{card}</span>}
-                          </TableCell>
-                          <TableCell className="hidden text-[12px] text-muted-foreground @2xl:table-cell">
-                            {category}
-                          </TableCell>
-                          {owedInList && (
-                            <TableCell className="hidden text-right @3xl:table-cell">
-                              {owed?.map((o) => (
-                                <span key={o.debtor} className="block">
-                                  <span className="block font-mono text-[12.5px] tabular text-primary">
-                                    {format.eur(o.remaining, 2)}
-                                  </span>
-                                  <span className="block truncate text-[11px] text-faint">{o.debtor}</span>
-                                </span>
-                              ))}
-                            </TableCell>
-                          )}
-                          <TableCell
-                            className={`text-right font-mono text-[13px] tabular ${
-                              isIncome ? 'text-good' : isTransfer ? 'text-faint' : ''
-                            }`}
-                          >
-                            {isIncome ? '+' : isTransfer ? '' : '−'}
-                            {format.eur(Number(m.amount), 2)}
-                            {m.originalCurrency && (
-                              <span className="block text-[11px] font-normal text-faint">
-                                {format.money(Number(m.originalAmount), m.originalCurrency)}
-                              </span>
-                            )}
-                            {/* Without its column, what is owed keeps a place by the
-                              amount it is part of, never on the note's line. */}
-                            {owed?.map((o) => (
-                              <span
-                                key={o.debtor}
-                                className="block font-sans text-[11px] font-normal text-primary @3xl:hidden"
-                              >
-                                {t('list.owes', { debtor: o.debtor, amount: format.eur(o.remaining, 2) })}
-                              </span>
-                            ))}
-                            {/* Part of it was paid from money received ahead: said by the
-                              amount it comes off, the way a refund is. */}
-                            {m.drawn && (
-                              <span className="block font-sans text-[11px] font-normal text-faint">
-                                {t('list.drawnFromReserve', { amount: format.eur(Number(m.drawn), 2) })}
-                              </span>
-                            )}
-                            {closedClaims.map((line) => (
-                              <span key={line} className="block font-sans text-[11px] font-normal text-faint">
-                                {line}
-                              </span>
-                            ))}
-                            {/* Under the amount, because that is what it qualifies:
-                          this figure is in no total above and in no analysis. */}
-                            {m.ghost && (
-                              <span
-                                className="block text-[11px] font-normal text-faint"
-                                title={t('list.ghostHint')}
-                              >
-                                {t('list.ghost')}
-                              </span>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      )
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-
-            {count > movements.length && (
-              <MoreLink params={params} limit={limit} shown={movements.length} total={count} />
-            )}
+            <MovementList selection={selection} sorter={sort} first={first} total={count} />
           </div>
         </PageBody>
       </MovementPanel>
     </EntryDock>
-  )
-}
-
-/** The limit travels in the URL, so a list grown this way survives a reload. */
-function MoreLink({
-  params,
-  limit,
-  shown,
-  total,
-}: {
-  params: Record<string, string | undefined>
-  limit: number
-  shown: number
-  total: number
-}) {
-  const t = useTranslations('movements.list')
-  const next = new URLSearchParams(
-    Object.entries(params).filter(([, v]) => v !== undefined) as [string, string][],
-  )
-  next.set('limit', String(limit + PAGE_SIZE))
-  return (
-    <ShowMore href={`${PATH}?${next}`} label={t('more', { shown, total })} pendingLabel={t('loadingMore')} />
   )
 }

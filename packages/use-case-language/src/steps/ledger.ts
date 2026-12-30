@@ -79,6 +79,8 @@ export interface LedgerSteps {
     payee: string
     on: string
   }): Promise<void>
+  /** An expense that counts in the balance of its account and in no total nor analysis. */
+  declareGhostExpense(input: { account: string; amount: Money; payee: string; on: string }): Promise<void>
   declareIncome(input: { account: string; amount: Money; payer: string; on: string }): Promise<void>
   declareTransfer(input: { from: string; to: string; amount: Money; on: string }): Promise<void>
   /** An expense paid for others too: each share is what one person owes back of it. */
@@ -109,6 +111,10 @@ export interface LedgerSteps {
   attachMovementToMonth(input: { movement: MovementRef; month: string }): Promise<void>
   /** What a movement is tied to, read on the movement itself. */
   readMovementLinks(movement: MovementRef): Promise<MovementLinks>
-  /** The movements a filter keeps, in the order the list shows them. */
+  /** The movements a filter keeps, all of them, in the order the list shows them. */
   readMovements(filter: MovementFilter): Promise<MovementLine[]>
+  /** The start of that list: as much of it as the interface gives at once. */
+  readFirstMovements(filter: MovementFilter): Promise<MovementLine[]>
+  /** What follows the lines the last of these two steps read, in the same list. Empty: it was the end. */
+  readNextMovements(): Promise<MovementLine[]>
 }

@@ -2,13 +2,7 @@ import { resolveSort } from '@abacus/core/domain/sort'
 import { listActivities } from '@abacus/core/services/catalog'
 import { listCommitments } from '@abacus/core/services/commitments'
 import { listInvoices } from '@abacus/core/services/invoices'
-import {
-  DEFAULT_MOVEMENT_SORT,
-  listMovements,
-  MOVEMENT_SORTS,
-  readMovement,
-  correctMovement as unlinkRefund,
-} from '@abacus/core/services/movements'
+import { correctMovement as unlinkRefund } from '@abacus/core/services/movements'
 import { spendingBreakdown } from '@abacus/core/services/reports'
 import { eur, type Steps } from '@abacus/use-case-language'
 import {
@@ -19,11 +13,15 @@ import {
   declareMovement,
   deleteMovement,
   listActors,
+  movements as movementsOf,
   preferences,
 } from '../src/index.ts'
+import { DEFAULT_MOVEMENT_SORT, MOVEMENT_SORTS } from '../src/vocabulary.ts'
 import type { PreparationContext } from './context.ts'
 
 type MovementRef = Parameters<Steps['deleteMovement']>[0]
+type MovementFilter = Parameters<Steps['readMovements']>[0]
+type Selection = Parameters<typeof movementsOf>[1]
 
 /** The first and last day of a month, "YYYY-MM". */
 export function monthBounds(month: string): { from: string; to: string } {
@@ -35,8 +33,8 @@ export function monthBounds(month: string): { from: string; to: string } {
 /** The movement a case points at: the one of that day whose counterparty bears that name. */
 export async function movementOf(userId: string, { counterparty, on }: MovementRef) {
   const context = await contextFor(userId)
-  const [movements, { actors }, accounts] = await Promise.all([
-    listMovements(userId, { from: on, to: on }),
+  const [{ movements }, { actors }, accounts] = await Promise.all([
+    movementsOf(context, { from: on, to: on }),
     listActors(context, {}),
     accountsOf(context, {}),
   ])
@@ -61,6 +59,49 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
   const declare = async (movement: Parameters<typeof declareMovement>[1]) => {
     await declareMovement(await contextFor(user.id), movement)
   }
+  /** The list being read a page at a time: its selection, and where its rest starts. */
+  let reading: { selection: Selection; next: string | null } | undefined
+  const selectionOf = async (filter: MovementFilter): Promise<Selection> => {
+    const { account, actor, category, activity, sort, direction, ...stated } = filter
+    const context = await contextFor(user.id)
+    const [accounts, { actors }, categories, activities, preferred] = await Promise.all([
+      accountsOf(context, {}),
+      listActors(context, {}),
+      categoriesOf(context, {}),
+      listActivities(user.id),
+      preferences(context, {}),
+    ])
+    return {
+      reading: preferred.reading,
+      ...stated,
+      ...(account ? { accountId: idOf(accounts, account) } : {}),
+      ...(actor ? { actorId: idOf(actors, actor) } : {}),
+      ...(category === undefined ? {} : { categoryId: category && idOf(categories, category) }),
+      ...(activity === undefined ? {} : { activityId: activity && idOf(activities, activity) }),
+      sort: resolveSort(MOVEMENT_SORTS, DEFAULT_MOVEMENT_SORT, sort, direction),
+    }
+  }
+  const readPage = async (selection: Selection, after?: string) => {
+    const context = await contextFor(user.id)
+    const [{ movements, next }, { actors }, accounts] = await Promise.all([
+      movementsOf(context, { ...selection, after }),
+      listActors(context, {}),
+      accountsOf(context, {}),
+    ])
+    reading = { selection, next }
+    const name = new Map([...actors, ...accounts].map((e) => [e.id, e.name]))
+    return movements.map((m) => ({
+      on: m.happenedOn,
+      counterparty:
+        name.get((m.kind === 'transfer' ? m.targetAccountId : (m.sourceActorId ?? m.targetActorId)) ?? '') ??
+        '?',
+      amount: m.amount,
+    }))
+  }
+  const readNext = async () => {
+    if (!reading) throw new Error('no list is being read')
+    return reading.next === null ? [] : readPage(reading.selection, reading.next)
+  }
   const correct = async (ref: MovementRef, correction: Omit<Parameters<typeof correctMovement>[1], 'id'>) => {
     const { id } = await movementOf(user.id, ref)
     await correctMovement(await contextFor(user.id), { id, ...correction })
@@ -82,6 +123,15 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
         eurAmount: debited.amount,
         sourceAccountId: await accountId(account),
         targetActor: { id: await actorId(payee) },
+      })
+    },
+    async declareGhostExpense({ account, amount, payee, on }) {
+      await declare({
+        happenedOn: on,
+        ...amount,
+        sourceAccountId: await accountId(account),
+        targetActor: { id: await actorId(payee) },
+        ghost: true,
       })
     },
     async declareIncome({ account, amount, payer, on }) {
@@ -153,37 +203,19 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
     async attachMovementToMonth({ movement, month }) {
       await correct(movement, { accrualMonth: month })
     },
-    async readMovements({ account, actor, category, activity, sort, direction, ...stated }) {
-      const context = await contextFor(user.id)
-      const [accounts, { actors }, categories, activities, { reading }] = await Promise.all([
-        accountsOf(context, {}),
-        listActors(context, {}),
-        categoriesOf(context, {}),
-        listActivities(user.id),
-        preferences(context, {}),
-      ])
-      const movements = await listMovements(user.id, {
-        reading,
-        ...stated,
-        ...(account ? { accountId: idOf(accounts, account) } : {}),
-        ...(actor ? { actorId: idOf(actors, actor) } : {}),
-        ...(category === undefined ? {} : { categoryId: category && idOf(categories, category) }),
-        ...(activity === undefined ? {} : { activityId: activity && idOf(activities, activity) }),
-        sort: resolveSort(MOVEMENT_SORTS, DEFAULT_MOVEMENT_SORT, sort, direction),
-      })
-      const name = new Map([...actors, ...accounts].map((e) => [e.id, e.name]))
-      return movements.map((m) => ({
-        on: m.happenedOn,
-        counterparty:
-          name.get(
-            (m.kind === 'transfer' ? m.targetAccountId : (m.sourceActorId ?? m.targetActorId)) ?? '',
-          ) ?? '?',
-        amount: eur(m.amount),
-      }))
+    async readMovements(filter) {
+      const lines = await readPage(await selectionOf(filter))
+      while (reading?.next) lines.push(...(await readNext()))
+      return lines
     },
+    async readFirstMovements(filter) {
+      return readPage(await selectionOf(filter))
+    },
+    readNextMovements: readNext,
     async readMovementLinks(movement) {
       const m = await movementOf(user.id, movement)
-      const expense = m.refundsMovementId ? await readMovement(user.id, m.refundsMovementId) : null
+      const ids = m.refundsMovementId ? [m.refundsMovementId] : []
+      const [expense] = (await movementsOf(await contextFor(user.id), { ids })).movements
       const commitmentId =
         m.commitmentId ?? m.reservesCommitmentId ?? m.refundsCommitmentId ?? expense?.commitmentId ?? null
       const [activities, commitments, invoices] = await Promise.all([

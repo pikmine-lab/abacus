@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import { claimState } from '../src/domain/advance.ts'
 import { closeShare } from '../src/services/advances.ts'
-import { listMovements, refundShare, selectionTotals } from '../src/services/movements.ts'
+import { refundShare } from '../src/services/movements.ts'
 import { seedUser, setupDb, shareOf, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, declareMovement } from './ledger.ts'
+import { createAccount, createActor, declareMovement, listMovements, selectionTotals } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
@@ -73,7 +73,7 @@ test('a listed advance carries what came back and when, and reads its own state'
   assert.equal(state.get(c.settledThenClosed.id), 'settled')
 
   // A refund is no advance: nothing to sum on it.
-  const [refund] = await listMovements(c.user, { advances: 'refunds', limit: 1 })
+  const [refund] = await listMovements(c.user, { advances: 'refunds' })
   assert.equal(refund!.refunded, null)
   assert.equal(claimState(refund!), null)
 })
@@ -94,6 +94,6 @@ test('an advance is selected on the day it was paid, a refund on the day it came
     ['2026-09-03', '25.00', c.settled.id],
   ])
   const totals = await selectionTotals(c.user, { ...september, advances: 'refunds', actorId: c.employer.id })
-  assert.equal(totals.count, '2')
+  assert.equal(totals.count, 2)
   assert.equal(totals.income, '55.00')
 })
