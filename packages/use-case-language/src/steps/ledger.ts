@@ -109,6 +109,10 @@ export interface LedgerSteps {
   attachMovementToMonth(input: { movement: MovementRef; month: string }): Promise<void>
   /** What a movement is tied to, read on the movement itself. */
   readMovementLinks(movement: MovementRef): Promise<MovementLinks>
-  /** The movements a filter keeps, in the order the list shows them. */
+  /** The movements a filter keeps, all of them, in the order the list shows them. */
   readMovements(filter: MovementFilter): Promise<MovementLine[]>
+  /** The start of that list: as much of it as the interface gives at once. */
+  readFirstMovements(filter: MovementFilter): Promise<MovementLine[]>
+  /** What follows the lines the last of these two steps read, in the same list. Empty: it was the end. */
+  readNextMovements(): Promise<MovementLine[]>
 }

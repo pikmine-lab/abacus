@@ -3,6 +3,7 @@ import type { Locator } from 'playwright'
 import { moneyOf, typed, type WebContext } from './context.ts'
 
 type MovementRef = Parameters<Steps['deleteMovement']>[0]
+type MovementFilter = Parameters<Steps['readMovements']>[0]
 
 /** A day as the lists write it: "03/06/26". */
 export const shortDate = (day: string) =>
@@ -90,6 +91,61 @@ export function ledgerSteps(ctx: WebContext): Partial<Steps> {
       values.push([key, new URL(page.url()).searchParams.get(key) as string])
     }
     return values
+  }
+
+  const lines = page.getByRole('button', { name: /^Ouvrir \d\d\/\d\d\/\d\d · / })
+  /** The following lines, which come under those already there. False: they were all there. */
+  async function showMore() {
+    const more = page.getByRole('button', { name: /^Afficher plus/ })
+    if ((await more.count()) === 0) return false
+    const shown = await lines.count()
+    await more.click()
+    await lines.nth(shown).waitFor()
+    return true
+  }
+
+  /** Opens the list on a filter, and waits for its first lines. */
+  async function openMovements(filter: MovementFilter) {
+    const { from, to, kind, account, actor: who, category, activity, advances, search } = filter
+    const query = new URLSearchParams([
+      ...(from
+        ? [
+            ['period', 'range'],
+            ['ref', `${from}..${to}`],
+          ]
+        : []),
+      ...(filter.reading ? [['reading', filter.reading]] : []),
+      ...(kind ? [['type', kind]] : []),
+      ...(advances ? [['advances', advances]] : []),
+      ...(search ? [['q', search]] : []),
+      ...(category === null ? [['category', 'none']] : []),
+      ...(activity === null ? [['activity', 'none']] : []),
+      ...(await filterValues([
+        ...(account ? [{ key: 'account', field: 'Compte', name: account }] : []),
+        ...(who ? [{ key: 'actor', field: 'Acteur', name: who }] : []),
+        ...(category ? [{ key: 'category', field: 'Catégorie', name: category }] : []),
+        ...(activity ? [{ key: 'activity', field: 'Activité', name: activity }] : []),
+      ])),
+      ...(filter.sort
+        ? [['sort', filter.direction ? `${filter.sort}-${filter.direction}` : filter.sort]]
+        : []),
+    ])
+    await visit(`/movements?${query}`)
+    const empty = page.getByText('Rien ne correspond à cette sélection.')
+    await lines.or(empty).first().waitFor()
+  }
+
+  /** The lines on screen, those before `from` left out. */
+  async function readLines(from = 0) {
+    const labels = await lines.evaluateAll((found) =>
+      found.map((row) => row.getAttribute('aria-label') ?? ''),
+    )
+    return labels.slice(from).map((label) => {
+      const [, day, name, amount] = label.match(/^Ouvrir (\S+) · (.+) · ([^·]+)$/) ?? []
+      if (!(day && name && amount)) throw new Error(`not a movement: "${label}"`)
+      // A transfer names both its accounts, "from → to".
+      return { on: isoDay(day), counterparty: name.split(' → ').at(-1) as string, amount: moneyOf(amount) }
+    })
   }
 
   return {
@@ -181,43 +237,17 @@ export function ledgerSteps(ctx: WebContext): Partial<Steps> {
       return moneyOf(label.slice(payee.length + 2).split(', ')[0] as string)
     },
     async readMovements(filter) {
-      const { from, to, kind, account, actor: who, category, activity, advances, search } = filter
-      const query = new URLSearchParams([
-        ...(from
-          ? [
-              ['period', 'range'],
-              ['ref', `${from}..${to}`],
-            ]
-          : []),
-        ...(filter.reading ? [['reading', filter.reading]] : []),
-        ...(kind ? [['type', kind]] : []),
-        ...(advances ? [['advances', advances]] : []),
-        ...(search ? [['q', search]] : []),
-        ...(category === null ? [['category', 'none']] : []),
-        ...(activity === null ? [['activity', 'none']] : []),
-        ...(await filterValues([
-          ...(account ? [{ key: 'account', field: 'Compte', name: account }] : []),
-          ...(who ? [{ key: 'actor', field: 'Acteur', name: who }] : []),
-          ...(category ? [{ key: 'category', field: 'Catégorie', name: category }] : []),
-          ...(activity ? [{ key: 'activity', field: 'Activité', name: activity }] : []),
-        ])),
-        ...(filter.sort
-          ? [['sort', filter.direction ? `${filter.sort}-${filter.direction}` : filter.sort]]
-          : []),
-      ])
-      await visit(`/movements?${query}`)
-      const rows = page.getByRole('button', { name: /^Ouvrir \d\d\/\d\d\/\d\d · / })
-      const empty = page.getByText('Rien ne correspond à cette sélection.')
-      await rows.or(empty).first().waitFor()
-      const labels = await rows.evaluateAll((found) =>
-        found.map((row) => row.getAttribute('aria-label') ?? ''),
-      )
-      return labels.map((label) => {
-        const [, day, name, amount] = label.match(/^Ouvrir (\S+) · (.+) · ([^·]+)$/) ?? []
-        if (!(day && name && amount)) throw new Error(`not a movement: "${label}"`)
-        // A transfer names both its accounts, "from → to".
-        return { on: isoDay(day), counterparty: name.split(' → ').at(-1) as string, amount: moneyOf(amount) }
-      })
+      await openMovements(filter)
+      while (await showMore());
+      return readLines()
+    },
+    async readFirstMovements(filter) {
+      await openMovements(filter)
+      return readLines()
+    },
+    async readNextMovements() {
+      const shown = await lines.count()
+      return (await showMore()) ? readLines(shown) : []
     },
     async readMovementLinks({ counterparty, on }) {
       await visit('/movements')

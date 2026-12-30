@@ -1,5 +1,6 @@
 import { directsToSignIn, type Steps } from '@abacus/use-case-language'
 import { type McpContext, ToolRefusal } from './context.ts'
+import { everyMovement } from './ledger.ts'
 
 /** A refusal of the server, as the case reads it; any other failure is not one. */
 async function refusedOr(gesture: () => Promise<unknown>): Promise<'corrected' | 'refused'> {
@@ -12,7 +13,8 @@ async function refusedOr(gesture: () => Promise<unknown>): Promise<'corrected' |
   }
 }
 
-export function identitySteps({ url, call }: McpContext): Partial<Steps> {
+export function identitySteps(ctx: McpContext): Partial<Steps> {
+  const { url, call } = ctx
   return {
     async comeAnonymously() {
       const response = await fetch(url, {
@@ -28,8 +30,7 @@ export function identitySteps({ url, call }: McpContext): Partial<Steps> {
       return accounts.map((a) => a.name)
     },
     async readMovementCounterparties() {
-      const { movements } = await call<{ movements: { counterparty: string }[] }>('list_movements', {})
-      return movements.map((m) => m.counterparty)
+      return (await everyMovement<{ counterparty: string }>(ctx, {})).map((m) => m.counterparty)
     },
     async correctSomeoneElsesMovement(movementId, amount) {
       return refusedOr(() =>
