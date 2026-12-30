@@ -457,3 +457,22 @@ test('a plan feeds an open investment account, which is not the one it leaves', 
   await refuses('account_closed', () => plan({ targetAccountId: CLOSED_BROKER }))
   await refuses('same_account', () => plan({ accountId: BROKER }))
 })
+
+test('a financing opens on its oldest installment, the first of the contract when two fall together', async () => {
+  const kitchen = await financing({
+    installments: lines(['2026-07-10', '30'], ['2026-05-10', '10'], ['2026-05-10', '20']),
+  })
+  assert.deepEqual([kitchen.nextDueOn, kitchen.amount], ['2026-05-10', '10.00'])
+  assert.deepEqual(await history(kitchen), [
+    { type: 'created', occurredOn: TODAY, amount: '10.00', currency: 'EUR' },
+  ])
+  // The order of the contract is kept.
+  assert.deepEqual(
+    (await schedule(kitchen)).map(([position, dueOn, amount]) => [position, dueOn, amount]),
+    [
+      [1, '2026-07-10', '30.00'],
+      [2, '2026-05-10', '10.00'],
+      [3, '2026-05-10', '20.00'],
+    ],
+  )
+})

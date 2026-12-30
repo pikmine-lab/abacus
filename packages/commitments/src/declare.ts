@@ -2,7 +2,7 @@ import { amountOf, type CalendarDate, compare, type PeriodUnit, sum } from '@aba
 import { accountOf, actorOf, categoryOf, type RateLookup, type RateNeed } from '@abacus/ledger'
 import { type Executor, Refusal } from '@abacus/platform'
 import { defaultSchedule } from './plan.ts'
-import { type Commitment, commitmentOf, recordCreated } from './rows.ts'
+import { type Commitment, commitmentOf, recordCreated, resyncFinancing } from './rows.ts'
 import {
   billingCurrency,
   CENTS,
@@ -106,15 +106,7 @@ type Row = Pick<
   Partial<
     Pick<
       Commitment,
-      | 'direction'
-      | 'targetAccountId'
-      | 'categoryId'
-      | 'cardId'
-      | 'judgment'
-      | 'judgmentNote'
-      | 'engagedUntil'
-      | 'installmentsTotal'
-      | 'totalAmount'
+      'direction' | 'targetAccountId' | 'categoryId' | 'cardId' | 'judgment' | 'judgmentNote' | 'engagedUntil'
     >
   > & {
     /** Goes with `targetAccountId`: without it, the key that keeps that account an investment one checks nothing. */
@@ -123,7 +115,11 @@ type Row = Pick<
 
 type Line = { dueOn: CalendarDate; amount: string }
 
-/** Writes a commitment, the lines of its schedule when it has one, and the first event of its history. */
+/**
+ * Writes a commitment, the lines of its schedule when it has one, and the first
+ * event of its history. With a schedule, the number of installments, their total
+ * and the next one come from the lines written, like after any change to them.
+ */
 async function record(
   tx: Executor,
   userId: string,
@@ -137,6 +133,7 @@ async function record(
   if (schedule.length > 0) {
     const lines = schedule.map((line, index) => ({ commitmentId: id, position: index + 1, ...line }))
     await tx`insert into commitments.financing_installment ${tx(lines)}`
+    await resyncFinancing(tx, id)
   }
   const commitment = await commitmentOf(tx, userId, id, today)
   const { amount, currency } = commitment
@@ -208,7 +205,7 @@ export async function createFinancing(
   if (cardId)
     await requireCardFor(tx, userId, cardId, { kind: 'financing', direction: 'outgoing', accountId })
   const currency = billingCurrency(input.currency, today, rates)
-  const { schedule, total } = scheduleOf(input, periodUnit, periodCount)
+  const schedule = scheduleOf(input, periodUnit, periodCount)
   if (categoryId) await categoryOf(tx, userId, categoryId)
   requirePeriodUnit(periodUnit)
   requirePeriodCount(periodCount)
@@ -225,18 +222,12 @@ export async function createFinancing(
     periodUnit,
     periodCount,
     nextDueOn: first.dueOn,
-    installmentsTotal: schedule.length,
-    totalAmount: total,
   }
   return await record(tx, userId, row, today, schedule)
 }
 
-/** The lines of a financing, one at least, each to the cent, and what they add up to. */
-function scheduleOf(
-  input: FinancingInput,
-  unit: PeriodUnit,
-  count: number,
-): { schedule: Line[]; total: string } {
+/** The lines of a financing, one at least, each to the cent. */
+function scheduleOf(input: FinancingInput, unit: PeriodUnit, count: number): Line[] {
   const { totalAmount, installmentsTotal, installments } = input
   if (totalAmount === undefined && installments === undefined)
     throw new Refusal('financing_needs_amount', 'A financing needs a total amount or a schedule')
@@ -254,11 +245,9 @@ function scheduleOf(
       'schedule_sum_mismatch',
       `The installments add up to ${amountOf(scheduled)} but the total is ${amountOf(total)}`,
     )
-  return {
-    // First: no line at all adds up to nothing, which is refused.
-    total: kept(total),
-    schedule: cents.map((amount, index) => ({ dueOn: lines[index]!.dueOn, amount: kept(amount) })),
-  }
+  // Refuses a schedule without a line too, which adds up to nothing.
+  kept(total)
+  return cents.map((amount, index) => ({ dueOn: lines[index]!.dueOn, amount: kept(amount) }))
 }
 
 /** Equal lines, one period apart. None for a number of them that is no number of lines: its length is then wrong. */
