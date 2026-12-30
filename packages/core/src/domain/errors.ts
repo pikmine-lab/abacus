@@ -9,11 +9,13 @@ import { Refusal } from '@abacus/platform/refusals'
  */
 export class DomainError extends Error {
   readonly code: string
+  readonly values: Readonly<Record<string, string>>
 
-  constructor(code: string, message: string) {
+  constructor(code: string, message: string, values: Readonly<Record<string, string>> = {}) {
     super(message)
     this.name = 'DomainError'
     this.code = code
+    this.values = values
   }
 }
 
@@ -26,7 +28,7 @@ export async function throughModule<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work()
   } catch (e) {
-    throw e instanceof Refusal ? new DomainError(e.code, e.message) : e
+    throw e instanceof Refusal ? new DomainError(e.code, e.message, e.values) : e
   }
 }
 

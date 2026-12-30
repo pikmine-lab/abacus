@@ -119,14 +119,17 @@ export type RefusalCode = (typeof REFUSAL_CODES)[number]
 
 /**
  * What was asked cannot be done, for a reason the person can act on. The
- * message is for developers: interfaces show their own text for the code.
+ * message is for developers: interfaces show their own text for the code, and
+ * fill it with the values, a day written YYYY-MM-DD.
  */
 export class Refusal extends Error {
   readonly code: RefusalCode
+  readonly values: Readonly<Record<string, string>>
 
-  constructor(code: RefusalCode, message: string) {
+  constructor(code: RefusalCode, message: string, values: Readonly<Record<string, string>> = {}) {
     super(message)
     this.name = 'Refusal'
     this.code = code
+    this.values = values
   }
 }

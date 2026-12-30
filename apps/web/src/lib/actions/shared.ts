@@ -8,6 +8,7 @@ import { redirect } from 'next/navigation'
 import { getLocale, getTranslations } from 'next-intl/server'
 import { INTL_LOCALE } from '@/i18n/config'
 import type { Messages } from '@/i18n/messages/fr'
+import { getFormat } from '@/lib/format-server'
 import { returnPath } from '@/lib/return-path'
 
 /** Why a gesture was refused: a code that never changes with the wording, and what to say about it. */
@@ -106,13 +107,24 @@ export async function refusal(e: unknown): Promise<string> {
 /** The same with its code, for a screen that carries it beside the sentence. */
 export async function refused(e: unknown): Promise<Refused> {
   const t = await getTranslations('errors')
-  if (e instanceof Refusal) return { code: e.code, message: t(e.code) }
+  if (e instanceof Refusal) return { code: e.code, message: t(e.code, await written(e.values)) }
   if (e instanceof DomainError) {
     const code = e.code as keyof Messages['errors']
-    return { code, message: t.has(code) ? t(code) : e.message }
+    return { code, message: t.has(code) ? t(code, await written(e.values)) : e.message }
   }
   if ((e as { code?: string }).code === '23505') return { code: 'duplicateName', message: t('duplicateName') }
   throw e
+}
+
+/** A refusal states its days as they are stored; its sentence writes them as the screens do. */
+async function written(values: Readonly<Record<string, string>>): Promise<Record<string, string>> {
+  const format = await getFormat()
+  return Object.fromEntries(
+    Object.entries(values).map(([name, value]) => [
+      name,
+      /^\d{4}-\d{2}-\d{2}$/.test(value) ? format.date(value) : value,
+    ]),
+  )
 }
 
 /**

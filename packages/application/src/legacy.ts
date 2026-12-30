@@ -12,6 +12,6 @@ export async function throughLegacy<T>(work: () => Promise<T>): Promise<T> {
     return await work()
   } catch (error) {
     const code = error instanceof DomainError && REFUSAL_CODES.find((known) => known === error.code)
-    throw code ? new Refusal(code, error.message) : error
+    throw code ? new Refusal(code, error.message, error.values) : error
   }
 }

@@ -12,6 +12,11 @@ test('a refusal is an error that carries its code beside its message', () => {
   }
 })
 
+test('a refusal carries the values its sentence fills in, none unless it is given some', () => {
+  assert.deepEqual(new Refusal('bad_day', 'why').values, {})
+  assert.deepEqual(new Refusal('bad_day', 'why', { day: '2026-02-31' }).values, { day: '2026-02-31' })
+})
+
 // Checked by the compiler, never run: only a code of the registry makes a refusal.
 void ((text: string) => [
   // @ts-expect-error a code nobody registered
