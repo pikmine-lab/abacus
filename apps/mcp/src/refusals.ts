@@ -175,6 +175,8 @@ export const REFUSALS: Readonly<Record<RefusalCode, string>> = {
     'A claim on the total of a financing is in euros, and this plan is in another currency: share it per instalment instead (drop onTotal).',
   asset_not_found:
     'No such asset for this user. Get the current names from manage_assets with action list, and declare it there if it was never declared.',
+  asset_exists:
+    'That name is taken, or that instrument is already held under another name. Reuse it: one instrument held twice would split the position in half.',
   reserve_is_income:
     "Only an income is received for a commitment: money from someone into one of the user's accounts. Declare it as an income, or drop forCommitment.",
   reserve_or_refund:
@@ -297,8 +299,6 @@ export const GUIDANCE: Readonly<Record<string, string>> = {
     'No such operation for this user. Get a current id from list_investment_operations: an id from an earlier answer may already be gone.',
   amount_or_unit_price:
     'An operation carries either a total amount or a unit price, not both: passing both would state two different totals. Pick the one the user actually gave.',
-  asset_exists:
-    'That name is taken, or that instrument is already held under another name. Reuse it: one instrument held twice would split the position in half.',
   asset_is_quoted:
     'This asset follows a price source, so its price comes from the market: a hand-typed one would be a second answer to the same question. Only an asset declared without a source takes set_price.',
   levy_has_settlements:

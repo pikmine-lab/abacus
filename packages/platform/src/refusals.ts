@@ -92,6 +92,7 @@ export const REFUSAL_CODES = [
   'needs_quantity',
   'not_an_investment_account',
   'asset_not_found',
+  'asset_exists',
   'card_needs_expense',
   'refund_share_above_price',
   'refund_share_keeps_currency',
