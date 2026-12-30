@@ -26,8 +26,8 @@ after(teardownDb)
 
 const refused = (code: string) => (e: DomainError) => e.code === code
 
-async function fixture() {
-  const user = await seedUser()
+async function fixture(as?: string) {
+  const user = await seedUser(as)
   const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
   const savings = await createAccount({ userId: user, name: 'Savings', behavior: 'savings' })
   const shop = await createActor(user, { name: 'Shop' })
@@ -214,6 +214,26 @@ test('an invoice in a foreign currency is paid in it, whatever the euros receive
     refused('invoice_currency_mismatch'),
   )
 })
+
+const NAMED: [code: string, what: string, link: (f: Fixture) => Partial<DeclareMovementInput>][] = [
+  ['claim_not_found', 'a share', (f) => ({ refundsShareId: f.shareId })],
+  ['movement_not_found', 'an expense', (f) => ({ refundsMovementId: f.advance.id })],
+  ['commitment_not_found', 'a commitment', (f) => ({ reservesCommitmentId: f.gym.id })],
+  ['invoice_not_found', 'an invoice', (f) => ({ invoiceId: f.invoice.id })],
+]
+for (const [code, what, link] of NAMED)
+  test(`${code}: an income is tied to ${what} of its own ledger only`, async () => {
+    const f = await fixture()
+    const other = await fixture('user-2')
+    const income = await declareMovement(f.user, f.income())
+    const stored = await written()
+    await assert.rejects(declareMovement(f.user, f.income(link(other))), refused(code))
+    await assert.rejects(
+      correctMovement(f.user, income.id, link(other) as CorrectMovementInput),
+      refused(code),
+    )
+    assert.deepEqual(await written(), stored)
+  })
 
 test('vat_needs_registered_activity: neither a personal activity nor one that charges no VAT states it', async () => {
   const f = await fixture()
