@@ -1,3 +1,4 @@
+import { holdPaidBy } from '@abacus/commitments'
 import { releaseMovement } from '@abacus/core/services/movementLinks'
 import * as ledger from '@abacus/ledger'
 import * as z from 'zod'
@@ -16,7 +17,9 @@ export const deleteMovement = defineEntry({
   access: 'owner',
   input: z.object({ id }),
   output: z.void(),
-  async run({ sql, context: { userId } }, { id }) {
+  async run({ sql, context: { userId, today } }, { id }) {
+    // The commitment first: a revised schedule holds it, then the movements that paid it.
+    await holdPaidBy(sql, userId, [id], today)
     await throughLegacy(() => releaseMovement(sql, userId, id))
     await ledger.deleteMovement(sql, userId, id)
   },

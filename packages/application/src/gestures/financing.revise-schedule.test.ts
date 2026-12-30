@@ -9,6 +9,7 @@ import {
   commitments,
   confirmOccurrence,
   contextFor,
+  correctMovement,
   createAccount,
   createActor,
   createCard,
@@ -302,6 +303,52 @@ test('a plan is not revised below what others owe of it, and neither is one of i
   const { shares } = await written()
   await reviseSchedule(person, { id, installments: [...lines, { dueOn: '2026-10-01', amount: '90' }] })
   assert.deepEqual((await written()).shares, shares)
+})
+
+/**
+ * A financing of these lines, 120 of its total owed by Sam, whose first line is
+ * paid, `owed` of that payment being owed by Kim.
+ */
+async function owedTwice(amounts: string[], owed: string) {
+  const id = await financing(
+    amounts.map((amount, index) => ({ dueOn: `2026-0${index + 2}-01`, amount })),
+    { refundShares: [{ debtor: { name: 'Sam', create: true }, amount: '120', perOccurrence: false }] },
+  )
+  const { movement } = await confirmOccurrence(person, { id })
+  await correctMovement(person, {
+    id: movement.id,
+    refundShares: [{ debtor: { name: 'Kim', create: true }, amount: owed }],
+  })
+  const [first, ...others] = await linesOf(id)
+  return { id, first: first!, others }
+}
+
+test('what others owe of a paid line is held against its part of the new total: too much of it is refused', async () => {
+  // Of 350, 120 leave 65.71 of a line of 100.
+  const { id, first, others } = await owedTwice(['100', '100', '150'], '50')
+  const moved = { ...first, dueOn: '2026-02-03' }
+  // Of 200, 120 leave 40 of it.
+  await refusesAndWritesNothing(id, [moved, others[0]!], 'advance_amount_too_large')
+  // Of 250, they leave 52.
+  const { commitment } = await reviseSchedule(person, { id, installments: [moved, others[1]!] })
+  assert.deepEqual(commitment.totalAmount, eur('250.00'))
+})
+
+test('what others owe of a paid line is held against its part of the new total: what fits is accepted', async () => {
+  // Of 200, 120 leave 40 of a line of 100, and would leave 32 of one of 80.
+  const { id, first, others } = await owedTwice(['100', '100'], '40')
+  const lower = { ...first, amount: '80' }
+  await refusesAndWritesNothing(
+    id,
+    [lower, others[0]!, { dueOn: '2026-05-01', amount: '20' }],
+    'advance_amount_too_large',
+  )
+  // Of 400, they leave 56 of it.
+  const { commitment } = await reviseSchedule(person, {
+    id,
+    installments: [lower, others[0]!, { dueOn: '2026-05-01', amount: '220' }],
+  })
+  assert.deepEqual(commitment.totalAmount, eur('400.00'))
 })
 
 test('a revision the ledger refuses leaves the schedule and every movement as they were', async () => {

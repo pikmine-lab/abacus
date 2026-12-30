@@ -6,12 +6,15 @@ import {
   accounts,
   type Context,
   closeAccount,
+  confirmOccurrence,
   contextFor,
   correctMovement,
   createAccount,
   createActor,
   createCard,
+  createFinancing,
   declareMovement,
+  financingSchedule,
   listActors,
   movements,
   Refusal,
@@ -349,4 +352,43 @@ test('a currency is corrected even when the day of the movement is corrected els
   // The gesture started again: who it creates is created once.
   assert.deepEqual(createdActors, [{ id: movement.targetActorId, name: 'Pub' }])
   assert.deepEqual((await listActors(person, {})).actors.map(({ name }) => name).sort(), ['Pub', 'Shop'])
+})
+
+/** A financing of two lines of 50 from January 2nd, the first one paid; gives its movement and what its line says. */
+async function paidLine(currency: string) {
+  const { checking, shop } = await inDollars()
+  const { commitment } = await createFinancing(person, {
+    label: 'Gear',
+    actor: { id: shop.id },
+    accountId: checking.id,
+    totalAmount: '100',
+    installmentsTotal: 2,
+    currency,
+    firstDueOn: '2026-01-02',
+  })
+  const { movement } = await confirmOccurrence(person, { id: commitment.id })
+  const line = async () => (await financingSchedule(person, { id: commitment.id })).installments[0]?.amount
+  return { movement, line }
+}
+
+test('a line of a financing in dollars says what its corrected movement paid in dollars', async (t) => {
+  // The rate of the day of the payment, and that of today, which the declaration asks for.
+  quoting(t, [...ON_THE_2ND, { quotedOn: person.today, price: 0.8 }])
+  const { movement, line } = await paidLine('USD')
+  assert.deepEqual([movement.amount, movement.original], [eur('45.00'), usd('50.00')])
+
+  const repaid = await corrected(movement.id, { amount: '55', currency: 'USD' })
+  assert.deepEqual([repaid.amount, await line()], [eur('49.50'), usd('55.00')])
+
+  // The euros of the bank say nothing of what was paid in dollars.
+  await corrected(movement.id, { amount: '48' })
+  assert.deepEqual(await line(), usd('55.00'))
+})
+
+test('a line keeps its amount when its movement is corrected into another currency', async (t) => {
+  const { movement, line } = await paidLine('EUR')
+  quoting(t, ON_THE_2ND)
+  // 60 dollars are not 60 euros.
+  await corrected(movement.id, { amount: '60', currency: 'USD' })
+  assert.deepEqual(await line(), eur('50.00'))
 })

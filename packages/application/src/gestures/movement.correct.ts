@@ -1,3 +1,4 @@
+import { holdPaidBy } from '@abacus/commitments'
 import { relinkMovement } from '@abacus/core/services/movementLinks'
 import * as ledger from '@abacus/ledger'
 import * as z from 'zod'
@@ -60,7 +61,9 @@ export const correctMovement = defineGestureAtRates({
     const edit = stated({ happenedOn, currency, eurAmount, sourceAccountId, targetAccountId })
     return ledger.correctionRateNeeds(sql, userId, input.id, edit)
   },
-  async run({ sql, context: { userId }, rates }, input) {
+  async run({ sql, context: { userId, today }, rates }, input) {
+    // The commitments first: a revised schedule holds one, then the movements that paid it.
+    await holdPaidBy(sql, userId, [input.id, ...(input.refundedBy ?? [])], today)
     const before = await movementBefore(sql, userId, input.id)
     const actors = actorsNamed(sql, userId)
     const after = await ledger.correctMovement(
