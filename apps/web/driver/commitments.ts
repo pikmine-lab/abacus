@@ -81,12 +81,15 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
 
   /**
    * `settle` for a revised plan: the warning that a paid line is dropped wears
-   * the colour of a refusal, and is there before the plan is sent.
+   * the colour of a refusal, and is there before the plan is sent. What the
+   * colour already said then is that warning, whatever its words; what it says
+   * next is the refusal.
    */
-  async function revised(panel: Locator) {
-    const refusal = panel
-      .locator('form .text-destructive')
-      .filter({ hasText: /\S/, hasNotText: /déjà payée/ })
+  async function revised(panel: Locator, warnings: string[]) {
+    const refusal = warnings.reduce(
+      (said, warning) => said.filter({ hasNotText: warning }),
+      panel.locator('form .text-destructive').filter({ hasText: /\S/ }),
+    )
     await Promise.race([refusal.first().waitFor(), panel.waitFor({ state: 'detached' })])
     if (await refusal.count()) throw new Error((await refusal.allInnerTexts()).join(' ').trim())
   }
@@ -311,8 +314,9 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
         await panel.getByRole('button', { name: 'Ajouter une échéance' }).click()
       while ((await amounts.count()) > plan.length) await remove(await amounts.count())
       await writeLines(panel, plan)
+      const warnings = await panel.locator('form .text-destructive').filter({ hasText: /\S/ }).allInnerTexts()
       await panel.getByRole('button', { name: 'Enregistrer l’échéancier' }).click()
-      await revised(panel)
+      await revised(panel, warnings)
     },
     async readSchedule(financing) {
       const { panel, amounts } = await scheduleLines(financing)
