@@ -66,7 +66,7 @@ test('a code of the register reads the same text when packages/core still raises
 })
 
 test('a name that resolves to nothing answers with what exists, not with the text of its code', () => {
-  for (const code of ['account_not_found', 'actor_unknown', 'activity_not_found']) {
+  for (const code of ['account_not_found', 'actor_unknown', 'activity_not_found', 'asset_not_found']) {
     const message = `No such thing. Existing ones: Joint, Broker (${code})`
     assert.equal(lineError(new DomainError(code, message)), message)
   }

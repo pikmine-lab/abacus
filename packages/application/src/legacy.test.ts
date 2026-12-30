@@ -51,14 +51,8 @@ function behindTheEntries(): URL[] {
   return [...reached.values()].filter(({ pathname }) => pathname.includes('/packages/core/'))
 }
 
-/** Raised by the plan of a share and by the shares of a commitment, which no entry carries yet. */
-const NOT_ENTERED = [
-  'bad_count',
-  'claim_needs_eur',
-  'claim_needs_financing',
-  'schedule_empty',
-  'schedule_sum_mismatch',
-]
+/** Raised by the plan of a share, which no entry carries yet. */
+const NOT_ENTERED = ['bad_count']
 
 test('every code packages/core raises behind an entry is in the register', () => {
   const raised = behindTheEntries().flatMap((file) =>

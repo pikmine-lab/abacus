@@ -114,6 +114,45 @@ export const REFUSALS: Readonly<Record<RefusalCode, string>> = {
   commitment_not_found: 'No such commitment for this user. Get the current ones from list_commitments.',
   commitment_over:
     'This commitment is over (cancelled, or a financing paid off): nothing will draw on this money any more. Declare it as a plain income, or ask the user which running commitment it was for.',
+  already_cancelled: 'This commitment is already cancelled.',
+  cancelled: 'This commitment is cancelled: there is no occurrence left to confirm.',
+  financing_settled: 'Every installment of this financing is already paid: it is settled.',
+  financing_keeps_currency:
+    'A financing plan is written in its currency for its whole life. To change it, the honest way is to close this financing and declare the new plan.',
+  financing_has_no_lock_in:
+    'A financing ends at its last installment, so it has no lock-in date. A lock-in period only makes sense on a subscription.',
+  not_a_financing:
+    'Only a financing carries a written schedule. A subscription is open-ended: change its amount with manage_subscription.',
+  schedule_empty:
+    'A revision cannot leave a financing without a single installment. To end it early, either revise it down to the installments that remain owed, or cancel it with manage_subscription.',
+  schedule_sum_mismatch:
+    'The plan does not add up to what is owed: the total of a financing, or the amount of a claim. Fix one or the other: a plan that does not sum to it would make the remaining due, or the lateness of a claim, wrong.',
+  installment_not_found:
+    'No installment with that id in this financing. Call manage_financing_schedule with action show to get the current ids: they change when a line is dropped.',
+  installment_repeated:
+    'The same installment id appears twice in the revision. Each line of the plan is one installment: use one entry per installment, and omit the id to add a new one.',
+  not_a_placement:
+    'Only a scheduled placement feeds an investment account and buys an asset: asset and targetAccount do not apply to this commitment.',
+  placement_has_no_actor:
+    'A scheduled placement pays nobody: it is an internal transfer, so it carries no actor, no category and no lock-in date. Drop those fields.',
+  same_account:
+    'A placement moves money between two different accounts of the user: the one it leaves and the investment account it feeds. Those two are the same here.',
+  needs_quantity:
+    'A buy or a sell needs the quantity it moved, not just the amount, and confirming a scheduled placement needs it too: it writes the purchase its transfer funded. Ask the user for the units the broker states, and never work them out from a price: the order executed at an intraday price, so a quantity computed from a daily close would set a wrong average cost for as long as the holding is held.',
+  not_an_investment_account:
+    'Only an investment account carries operations, so only one can be bought inside or fed by a scheduled placement. Money reaching or leaving that account is a plain movement (declare_movements); what happens inside it is an operation. Check the account name, or declare it with behavior investment.',
+  card_needs_expense:
+    'Only an expense is billed to a card, an outgoing subscription or a financing: a revenue is not paid by card, and a placement is a transfer between two accounts.',
+  refund_share_above_price:
+    'The subscription carries shares paid back on each occurrence, and the new price would be below them. Lower them first with update_commitment (expectedRefunds), or drop them, then change the price.',
+  refund_share_keeps_currency:
+    'The shares paid back on each occurrence are stated in the current billing currency. Drop or restate them with update_commitment before changing the currency, then set them again in the new one.',
+  claim_needs_financing:
+    'Only a financing has a total to owe: on a subscription, every share is a part of each occurrence. Drop onTotal.',
+  claim_needs_eur:
+    'A claim on the total of a financing is in euros, and this plan is in another currency: share it per instalment instead (drop onTotal).',
+  asset_not_found:
+    'No such asset for this user. Get the current names from manage_assets with action list, and declare it there if it was never declared.',
   reserve_is_income:
     "Only an income is received for a commitment: money from someone into one of the user's accounts. Declare it as an income, or drop forCommitment.",
   reserve_or_refund:
@@ -190,6 +229,7 @@ const SAID_BY_THEIR_MESSAGE: ReadonlySet<string> = new Set<RefusalCode>([
   'activity_not_found',
   'commitment_not_found',
   'invoice_not_found',
+  'asset_not_found',
 ])
 
 /**
@@ -198,50 +238,17 @@ const SAID_BY_THEIR_MESSAGE: ReadonlySet<string> = new Set<RefusalCode>([
  */
 export const GUIDANCE: Readonly<Record<string, string>> = {
   ...Object.fromEntries(Object.entries(REFUSALS).filter(([code]) => !SAID_BY_THEIR_MESSAGE.has(code))),
-  card_needs_expense:
-    'Only an expense is billed to a card, an outgoing subscription or a financing: a revenue is not paid by card, and a placement is a transfer between two accounts.',
-  refund_share_above_price:
-    'The subscription carries shares paid back on each occurrence, and the new price would be below them. Lower them first with update_commitment (expectedRefunds), or drop them, then change the price.',
-  refund_share_keeps_currency:
-    'The shares paid back on each occurrence are stated in the current billing currency. Drop or restate them with update_commitment before changing the currency, then set them again in the new one.',
-  claim_needs_financing:
-    'Only a financing has a total to owe: on a subscription, every share is a part of each occurrence. Drop onTotal.',
-  claim_needs_eur:
-    'A claim on the total of a financing is in euros, and this plan is in another currency: share it per instalment instead (drop onTotal).',
   bad_count: 'A plan has a whole, positive number of payments.',
-  financing_keeps_currency:
-    'A financing plan is written in its currency for its whole life. To change it, the honest way is to close this financing and declare the new plan.',
-  financing_settled: 'Every installment of this financing is already paid: it is settled.',
-  cancelled: 'This commitment is cancelled: there is no occurrence left to confirm.',
-  already_cancelled: 'This commitment is already cancelled.',
   actor_has_no_activity:
     'This actor has no activity, so there is nothing to reattach its history to: attach one with update first.',
   not_a_subscription: 'Only subscriptions carry a judgment (essential / reducible / to_cancel).',
-  same_account:
-    'A placement moves money between two different accounts of the user: the one it leaves and the investment account it feeds. Those two are the same here.',
-  placement_has_no_actor:
-    'A scheduled placement pays nobody: it is an internal transfer, so it carries no actor, no category and no lock-in date. Drop those fields.',
-  not_a_placement:
-    'Only a scheduled placement feeds an investment account and buys an asset: asset and targetAccount do not apply to this commitment.',
   asset_has_plans:
     'A scheduled placement buys this asset, so forgetting it would leave the plan with nothing to buy. Cancel the placement first (manage_investment_plan), or keep the asset.',
   financing_needs_amount: 'A financing needs its total amount (totalAmount) over N installments.',
   schedule_length_mismatch:
     'The schedule you passed has a different number of installments than installmentsTotal: make them match.',
-  schedule_sum_mismatch:
-    'The plan does not add up to what is owed: the total of a financing, or the amount of a claim. Fix one or the other: a plan that does not sum to it would make the remaining due, or the lateness of a claim, wrong.',
   cannot_skip_financing:
     'A financing installment cannot be skipped: it is owed. Confirm it when it is paid, or cancel the financing if the plan ended early.',
-  not_a_financing:
-    'Only a financing carries a written schedule. A subscription is open-ended: change its amount with manage_subscription.',
-  financing_has_no_lock_in:
-    'A financing ends at its last installment, so it has no lock-in date. A lock-in period only makes sense on a subscription.',
-  schedule_empty:
-    'A revision cannot leave a financing without a single installment. To end it early, either revise it down to the installments that remain owed, or cancel it with manage_subscription.',
-  installment_not_found:
-    'No installment with that id in this financing. Call manage_financing_schedule with action show to get the current ids: they change when a line is dropped.',
-  installment_repeated:
-    'The same installment id appears twice in the revision. Each line of the plan is one installment: use one entry per installment, and omit the id to add a new one.',
   activity_exists:
     'An activity already uses that name. Reuse it: activities partition the finances, duplicates defeat that.',
   activity_regime_fixed:
@@ -263,12 +270,8 @@ export const GUIDANCE: Readonly<Record<string, string>> = {
     'The model reads an answer that has not been given. Keep walking browse_regimes (action questions) with the answers so far until it says done, and pass all of them: a rate or a threshold of this model is chosen by that answer.',
   regime_model_excluded:
     'The answers given rule this model out. Call browse_regimes (action questions) with them: it answers with the models they still allow.',
-  not_an_investment_account:
-    'Only an investment account carries operations, so only one can be bought inside or fed by a scheduled placement. Money reaching or leaving that account is a plain movement (declare_movements); what happens inside it is an operation. Check the account name, or declare it with behavior investment.',
   oversold:
     'That would sell more than the account holds. Check the quantity, and check the account: a holding bought on one account cannot be sold from another.',
-  needs_quantity:
-    'A buy or a sell needs the quantity it moved, not just the amount, and confirming a scheduled placement needs it too: it writes the purchase its transfer funded. Ask the user for the units the broker states, and never work them out from a price: the order executed at an intraday price, so a quantity computed from a daily close would set a wrong average cost for as long as the holding is held.',
   unexpected_quantity: 'Only a buy or a sell moves a quantity. A dividend and a fee are amounts alone.',
   needs_asset: 'This operation is about an asset: name the one it concerns.',
   no_operations: 'There is nothing to record: pass at least one operation.',
@@ -317,8 +320,6 @@ export const GUIDANCE: Readonly<Record<string, string>> = {
     'This rule carries parameters the engine cannot read (a bracket table, a due window, a credit list). Fix the rule before asking for the statement.',
   levy_cycle:
     'Two rules read each other in a circle (one assessed on the amount of the other, and back). Break the loop: one of them must be assessed on a measure.',
-  // asset_not_found stays out on purpose, like the other name resolutions: the
-  // resolver's own message lists what is held, which is what unblocks the call.
   invoice_settled:
     'This invoice is already paid in full: nothing is left to receive. Another payment from this client is another invoice, or an income without one.',
   invoice_has_payments:
