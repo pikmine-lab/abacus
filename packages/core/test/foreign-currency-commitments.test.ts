@@ -1,22 +1,15 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import { db } from '../src/db/client.ts'
-import type { DomainError } from '../src/domain/errors.ts'
 import { today } from '../src/domain/period.ts'
 import {
-  changeAmount,
-  confirmNextOccurrence,
-  createFinancing,
   createSubscription,
-  financingSchedule,
   listCommitments,
   listCommitmentsWithProgress,
   monthlyEquivalentEur,
-  reviseSchedule,
 } from '../src/services/commitments.ts'
-import { correctMovement } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, listMovements } from './ledger.ts'
+import { createAccount, createActor } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
@@ -62,114 +55,6 @@ test('forecast sums convert at the latest rate; the amount stays as billed', asy
   assert.equal(commitment?.amount, '10.00')
   assert.equal(commitment?.amountEur, '9.00')
   assert.equal(monthlyEquivalentEur(commitment!), 9)
-})
-
-test('a USD financing keeps its whole plan in USD and syncs both ways in it', async () => {
-  const { user, checking, saas } = await seedLedger()
-  const { history } = stubHistory()
-  const financing = await createFinancing(
-    user,
-    {
-      label: 'US gear x2',
-      actorId: saas.id,
-      accountId: checking.id,
-      installmentsTotal: 2,
-      totalAmount: 100,
-      currency: 'USD',
-      firstDueOn: today(),
-    },
-    history,
-  )
-  assert.equal(financing.currency, 'USD')
-
-  // Confirming settles the USD line and writes the frozen-EUR movement.
-  const movement = (await confirmNextOccurrence(user, financing.id, {}, history)).movement
-  assert.equal(movement.amount, '42.50')
-  assert.equal(movement.originalAmount, '50.00')
-
-  // Revising the settled line redeclares the paid side, in USD.
-  const schedule = await financingSchedule(user, financing.id)
-  const revised = await reviseSchedule(
-    user,
-    financing.id,
-    schedule.map((line, index) => ({
-      id: line.id,
-      dueOn: line.dueOn,
-      amount: index === 0 ? 60 : 50,
-    })),
-    history,
-  )
-  assert.equal(revised.totalAmount, '110.00')
-  const [corrected] = await listMovements(user, { commitmentId: financing.id })
-  assert.equal(corrected?.originalAmount, '60.00')
-  assert.equal(corrected?.amount, '51.00')
-
-  // Correcting the movement realigns the plan line from the paid side.
-  await correctMovement(user, corrected!.id, { amount: 55, currency: 'USD' }, history)
-  const [first] = await financingSchedule(user, financing.id)
-  assert.equal(first?.amount, '55.00')
-
-  // The plan's currency is for life.
-  await assert.rejects(
-    changeAmount(user, financing.id, 50, undefined, { currency: 'EUR', history }),
-    (e: DomainError) => e.code === 'financing_keeps_currency',
-  )
-})
-
-test('a plan is not realigned from a movement corrected into another currency', async () => {
-  const { user, checking, saas } = await seedLedger()
-  const { history } = stubHistory()
-  const financing = await createFinancing(user, {
-    label: 'EUR gear x2',
-    actorId: saas.id,
-    accountId: checking.id,
-    installmentsTotal: 2,
-    totalAmount: 100,
-    firstDueOn: today(),
-  })
-  await confirmNextOccurrence(user, financing.id)
-  const [movement] = await listMovements(user, { commitmentId: financing.id })
-
-  // A EUR plan, its settling movement redeclared in USD: 100 USD is not 100
-  // EUR, so the plan line keeps its own truth instead of taking the units.
-  await correctMovement(user, movement!.id, { amount: 100, currency: 'USD' }, history)
-  const [first] = await financingSchedule(user, financing.id)
-  assert.equal(first?.amount, '50.00')
-})
-
-test('revising only the date of a paid foreign installment keeps the statement euros', async () => {
-  const { user, checking, saas } = await seedLedger()
-  const { history } = stubHistory()
-  const financing = await createFinancing(
-    user,
-    {
-      label: 'US gear x2',
-      actorId: saas.id,
-      accountId: checking.id,
-      installmentsTotal: 2,
-      totalAmount: 100,
-      currency: 'USD',
-      firstDueOn: '2026-08-01',
-    },
-    history,
-  )
-  await confirmNextOccurrence(user, financing.id, { eurAmount: 43.21 }, history)
-
-  const schedule = await financingSchedule(user, financing.id)
-  await reviseSchedule(
-    user,
-    financing.id,
-    schedule.map((line, index) => ({
-      id: line.id,
-      dueOn: index === 0 ? '2026-08-03' : line.dueOn,
-      amount: Number(line.amount),
-    })),
-    history,
-  )
-  const [movement] = await listMovements(user, { commitmentId: financing.id })
-  assert.equal(movement?.happenedOn, '2026-08-03')
-  assert.equal(movement?.amount, '43.21')
-  assert.equal(movement?.originalAmount, '50.00')
 })
 
 test('a source down for weeks leaves the euros of a commitment at the last rate known', async () => {

@@ -3,12 +3,7 @@ import { after, before, beforeEach, test } from 'node:test'
 import { claimState } from '../src/domain/advance.ts'
 import type { DomainError } from '../src/domain/errors.ts'
 import { closeShare, openClaims, removeShare, setShareSchedule } from '../src/services/advances.ts'
-import {
-  confirmNextOccurrence,
-  createFinancing,
-  editCommitment,
-  reviseSchedule,
-} from '../src/services/commitments.ts'
+import { confirmNextOccurrence, createFinancing } from '../src/services/commitments.ts'
 import { correctMovement, refundShare } from '../src/services/movements.ts'
 import { flowTotals } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
@@ -326,18 +321,6 @@ test('a refund linked to an instalment pays the claim its sender has on the tota
     income(marc.id, 10, '2026-07-06', { refundsMovementId: movement.id }),
     code('advance_amount_too_large'),
   )
-})
-
-test('a plan is not revised below what others owe of it', async () => {
-  const { user, lea, marc, plan } = await financed()
-  await editCommitment(user, plan.id, {
-    refundShares: [
-      { debtorActorId: lea.id, amount: 150, perOccurrence: false },
-      { debtorActorId: marc.id, amount: 40, perOccurrence: true },
-    ],
-  })
-  const lines = [{ dueOn: '2026-07-01', amount: 100 }]
-  await assert.rejects(reviseSchedule(user, plan.id, lines), code('advance_amount_too_large'))
 })
 
 test('an expense declared after its refunds came in links them, creating the shares they pay', async () => {

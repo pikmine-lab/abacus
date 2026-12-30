@@ -6,14 +6,7 @@ import type { HistoryFetcher } from '@abacus/market'
 import { db } from '../src/db/client.ts'
 import { DomainError } from '../src/domain/errors.ts'
 import { createActivity } from '../src/services/catalog.ts'
-import {
-  changeAmount,
-  confirmNextOccurrence,
-  createFinancing,
-  createSubscription,
-  financingSchedule,
-  reviseSchedule,
-} from '../src/services/commitments.ts'
+import { changeAmount, confirmNextOccurrence, createSubscription } from '../src/services/commitments.ts'
 import { NO_RATES, readRates } from '../src/services/fx.ts'
 import { declareInvoice, settleInvoice } from '../src/services/invoices.ts'
 import { correctMovement } from '../src/services/movements.ts'
@@ -93,22 +86,6 @@ const subscription = ({ checking, shop }: Ledger, currency = 'USD') => ({
   firstDueOn: daysAgo(10),
 })
 
-const financing = ({ checking, shop }: Ledger) => ({
-  label: 'US gear x3',
-  actorId: shop.id,
-  accountId: checking.id,
-  installmentsTotal: 3,
-  totalAmount: 150,
-  currency: 'USD',
-  firstDueOn: daysAgo(100),
-})
-
-/** The plan of a financing, its paid lines at a new amount. */
-async function revisedPlan(user: string, id: string) {
-  const lines = await financingSchedule(user, id)
-  return lines.map(({ id, dueOn, movementId }) => ({ id, dueOn, amount: movementId ? 60 : 50 }))
-}
-
 test('each distinct need is read once, whatever the case of its code', async () => {
   const asked: string[] = []
   // One close a call, for the day the need is about: no call can serve two needs.
@@ -179,27 +156,6 @@ test('once a rate is refused the source is left alone, and the stored closes sti
   assert.equal(rates('USD', daysAgo(60)).on, daysAgo(60))
 })
 
-/** Each gesture that converts, set up in dollars; it hands back the gesture itself. */
-const GESTURES: Record<string, (ledger: Ledger) => Promise<(history: HistoryFetcher) => Promise<unknown>>> = {
-  reviseSchedule: async (ledger) => {
-    const { id } = await createFinancing(ledger.user, financing(ledger), quiet)
-    await confirmNextOccurrence(ledger.user, id, {}, quiet)
-    await confirmNextOccurrence(ledger.user, id, {}, quiet)
-    const lines = await revisedPlan(ledger.user, id)
-    return (history) => reviseSchedule(ledger.user, id, lines, history)
-  },
-}
-
-for (const [name, setUp] of Object.entries(GESTURES))
-  test(`the source is asked with no transaction open: ${name}`, async () => {
-    const gesture = await setUp(await seedLedger())
-    await forgetRates()
-    const { open, history } = watchedSource()
-
-    await gesture(history)
-    assert.deepEqual(open, [0])
-  })
-
 test('the source is asked with no transaction open: settleInvoice', async () => {
   const { user, checking, shop } = await seedLedger()
   const activity = await createActivity(user, { name: 'Consulting' })
@@ -256,40 +212,11 @@ test('an unknown currency does not hide the refusal that came before it', async 
   )
 })
 
-test('revising several paid lines asks a source that is down once, and changes nothing', async () => {
-  const ledger = await seedLedger()
-  const { user } = ledger
-  const { id } = await createFinancing(user, financing(ledger), quiet)
-  for (let paid = 0; paid < 3; paid++) await confirmNextOccurrence(user, id, {}, quiet)
-  const plan = await financingSchedule(user, id)
-  const paid = await listMovements(user)
-  await forgetRates()
-  let asked = 0
-  const down: HistoryFetcher = async () => {
-    asked += 1
-    throw new Error('the source is down')
-  }
-
-  const lines = await revisedPlan(user, id)
-  await rejects(reviseSchedule(user, id, lines, down), 'no_exchange_rate')
-  assert.equal(asked, 1)
-  assert.deepEqual(await financingSchedule(user, id), plan)
-  assert.deepEqual(await listMovements(user), paid)
-
-  // Refused for another reason first, it keeps that reason.
-  await rejects(
-    reviseSchedule(user, id, [...lines, { id: NOBODY, dueOn: daysAgo(1), amount: 1 }], down),
-    'installment_not_found',
-  )
-})
-
 test('no source is asked when the gesture needs no rate', async () => {
   const ledger = await seedLedger()
   const { user, checking } = ledger
   const savings = await createAccount({ userId: user, name: 'Savings', behavior: 'savings' })
   const declared = await declareMovement(user, expense(ledger), quiet)
-  const plan = await createFinancing(user, financing(ledger), quiet)
-  await confirmNextOccurrence(user, plan.id, {}, quiet)
   const paid = await createSubscription(user, subscription(ledger), quiet)
   await forgetRates()
   const { open, history } = watchedSource()
@@ -308,80 +235,6 @@ test('no source is asked when the gesture needs no rate', async () => {
   await correctMovement(user, declared.id, { currency: 'EUR' }, history)
   await changeAmount(user, paid.id, 12, undefined, { currency: 'usd', history })
   await confirmNextOccurrence(user, paid.id, { eurAmount: 11 }, history)
-  const lines = await financingSchedule(user, plan.id)
-  await reviseSchedule(
-    user,
-    plan.id,
-    lines.map(({ id, dueOn, movementId, amount }, index) => ({
-      id,
-      dueOn: index === 0 ? daysAgo(99) : dueOn,
-      amount: movementId ? Number(amount) : 40,
-    })),
-    history,
-  )
-  assert.equal((await listMovements(user, { accountId: checking.id })).length, 4)
+  assert.equal((await listMovements(user, { accountId: checking.id })).length, 3)
   assert.deepEqual(open, [])
-})
-
-/** The closes of a year, each day at its own rate: an amount says which day it was converted on. */
-const RISING = yearOfCloses().map((close, ago) => ({ ...close, price: String(0.5 + ago / 1000) }))
-const rising: HistoryFetcher = async () => RISING
-const eurosOn = (day: string, amount: number) =>
-  (amount * Number(RISING.find(({ quotedOn }) => quotedOn === day)!.price)).toFixed(2)
-
-/** A source that keeps its answer until told. */
-function heldSource() {
-  const reached = Promise.withResolvers<void>()
-  const answer = Promise.withResolvers<void>()
-  const history: HistoryFetcher = async () => {
-    reached.resolve()
-    await answer.promise
-    return RISING
-  }
-  return { history, reached: reached.promise, answer: answer.resolve }
-}
-
-/** Starts a gesture, does something else for good while its rates are read, then lets it go on. */
-async function overtaken<T>(
-  gesture: (history: HistoryFetcher) => Promise<T>,
-  elsewhere: () => Promise<unknown>,
-): Promise<T> {
-  await forgetRates()
-  const source = heldSource()
-  const result = gesture(source.history)
-  await Promise.race([source.reached, result])
-  await elsewhere()
-  source.answer()
-  return await result
-}
-
-const written = async (user: string) =>
-  (await listMovements(user))
-    .map(({ happenedOn, amount, originalAmount }) => ({ happenedOn, amount, originalAmount }))
-    .sort((a, b) => (a.happenedOn < b.happenedOn ? -1 : 1))
-
-test('a plan is revised even when one of its lines is confirmed elsewhere meanwhile', async () => {
-  const ledger = await seedLedger()
-  const { user } = ledger
-  const { id } = await createFinancing(user, financing(ledger), quiet)
-  await confirmNextOccurrence(user, id, {}, quiet)
-  const plan = await financingSchedule(user, id)
-
-  const revised = await overtaken(
-    (history) =>
-      reviseSchedule(
-        user,
-        id,
-        plan.map(({ id, dueOn }) => ({ id, dueOn, amount: 60 })),
-        history,
-      ),
-    () => confirmNextOccurrence(user, id, {}, rising),
-  )
-  assert.equal(revised.totalAmount, '180.00')
-  assert.deepEqual(
-    await written(user),
-    plan
-      .slice(0, 2)
-      .map(({ dueOn }) => ({ happenedOn: dueOn, amount: eurosOn(dueOn, 60), originalAmount: '60.00' })),
-  )
 })

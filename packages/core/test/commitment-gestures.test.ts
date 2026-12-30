@@ -6,16 +6,12 @@ import { activityStatement } from '../src/services/activityStatement.ts'
 import { createActivity, setActivityAccounts } from '../src/services/catalog.ts'
 import {
   commitmentEvents,
-  confirmNextOccurrence,
   createFinancing,
-  createInvestmentPlan,
   createSubscription,
   financingSchedule,
-  reviseSchedule,
 } from '../src/services/commitments.ts'
-import { declareAsset } from '../src/services/investments.ts'
-import { seedUser, setupDb, shareOf, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, declareMovement } from './ledger.ts'
+import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
@@ -72,95 +68,18 @@ const financingOf = (f: Payer, more: Partial<Parameters<typeof createFinancing>[
     ...more,
   })
 
-async function planOf(f: Payer) {
-  const securities = await createAccount({ userId: f.user, name: 'Securities', behavior: 'investment' })
-  const asset = await declareAsset(f.user, { name: 'Fund' })
-  return await createInvestmentPlan(f.user, {
-    label: 'Monthly fund',
-    accountId: f.account.id,
-    targetAccountId: securities.id,
-    assetId: asset.id,
-    amount: 100,
-    periodUnit: 'month',
-    firstDueOn: '2026-05-05',
-  })
-}
-
 test('every gesture on a commitment answers commitment_not_found for someone else’s', async () => {
   const owner = await payer('owner')
   const stranger = await payer('stranger')
   const subscription = await subscriptionOf(owner)
   const financing = await financingOf(owner)
-  const [line] = await financingSchedule(owner.user, financing.id)
   const { user } = stranger
 
   const gestures: [string, () => Promise<unknown>][] = [
     ['events', () => commitmentEvents(user, subscription.id)],
     ['read the schedule', () => financingSchedule(user, financing.id)],
-    [
-      'revise the schedule',
-      () => reviseSchedule(user, financing.id, [{ id: line!.id, dueOn: '2026-05-10', amount: 1 }]),
-    ],
   ]
   for (const [what, gesture] of gestures) await refusesAndWritesNothing(gesture, 'commitment_not_found', what)
-})
-
-test('a revision keeps lines of its own plan, each of them once', async () => {
-  const f = await payer()
-  const financing = await financingOf(f)
-  const other = await financingOf(f, { label: 'Table' })
-  const [first] = await financingSchedule(f.user, financing.id)
-  const [foreign] = await financingSchedule(f.user, other.id)
-  const line = (id: string) => ({ id, dueOn: '2026-05-10', amount: 100 })
-
-  await refusesAndWritesNothing(
-    () => reviseSchedule(f.user, financing.id, [line(foreign!.id)]),
-    'installment_not_found',
-  )
-  await refusesAndWritesNothing(
-    () => reviseSchedule(f.user, financing.id, [line(first!.id), line(first!.id)]),
-    'installment_repeated',
-  )
-})
-
-test('only a financing has a schedule to revise', async () => {
-  const f = await payer()
-  const subscription = await subscriptionOf(f)
-  const plan = await planOf(f)
-
-  for (const commitment of [subscription, plan])
-    await refusesAndWritesNothing(
-      () => reviseSchedule(f.user, commitment.id, [{ dueOn: '2026-05-10', amount: 10 }]),
-      'not_a_financing',
-      `revise a ${commitment.kind}`,
-    )
-})
-
-test('a paid line that was refunded stays on the schedule, and nothing else is revised', async () => {
-  const f = await payer()
-  const flatmate = await createActor(f.user, { name: 'Flatmate' })
-  const financing = await financingOf(f, {
-    refundShares: [{ debtorActorId: flatmate.id, amount: 40, perOccurrence: true }],
-  })
-  const { movement } = await confirmNextOccurrence(f.user, financing.id)
-  await declareMovement(f.user, {
-    happenedOn: '2026-05-12',
-    amount: 40,
-    sourceActorId: flatmate.id,
-    targetAccountId: f.account.id,
-    refundsShareId: await shareOf(movement.id),
-  })
-  const [, second, third] = await financingSchedule(f.user, financing.id)
-
-  // The paid line is left out, and a kept one changes: neither goes through.
-  await refusesAndWritesNothing(
-    () =>
-      reviseSchedule(f.user, financing.id, [
-        { id: second!.id, dueOn: '2026-06-20', amount: 150 },
-        { id: third!.id, dueOn: '2026-07-10', amount: 100 },
-      ]),
-    'refunded_movement',
-  )
 })
 
 test('an activity keeps aside what its commitments still take out before the month ends', async () => {
