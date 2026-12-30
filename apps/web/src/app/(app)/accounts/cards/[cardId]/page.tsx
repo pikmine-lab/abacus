@@ -4,22 +4,22 @@ import {
   cards as cardsOf,
   categories as categoriesOf,
   listActors,
+  movements as movementsOf,
 } from '@abacus/application'
-import type { Movement } from '@abacus/core/domain'
 import { listActivities } from '@abacus/core/services/catalog'
 import { listCommitmentsWithProgress, monthlyEquivalentEur } from '@abacus/core/services/commitments'
-import { listMovements } from '@abacus/core/services/movements'
 import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { BankCard } from '@/components/bank-card'
 import { CardActions, ValidateStatement } from '@/components/card-forms'
 import { Block, Figure } from '@/components/composition'
-import { MovementOpener } from '@/components/movement-opener'
 import { MovementPanel } from '@/components/movement-panel'
+import { PurchaseList } from '@/components/movement-rows'
 import { EmptyLine, PageBody, PageHeader } from '@/components/page-shell'
 import { StatementFold } from '@/components/statement-fold'
 import { getFormat } from '@/lib/format-server'
 import { movementFormOptions } from '@/lib/movement-form-data'
+import { movementRows } from '@/lib/movement-rows'
 import { requestContext } from '@/lib/request-context'
 
 export const dynamic = 'force-dynamic'
@@ -46,20 +46,34 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
   if (!card) notFound()
   const deferred = card.debitMode === 'deferred'
 
-  const [accounts, { actors }, categories, activities, movements, { statements }, commitments] =
-    await Promise.all([
+  const [accounts, { actors }, categories, activities, paid, { statements }, commitments] = await Promise.all(
+    [
       accountsOf(context, {}),
       listActors(context, {}),
       categoriesOf(context, {}),
       listActivities(userId),
-      // Capped until movements paginate (#31).
-      listMovements(userId, { cardId, limit: 1000 }),
+      deferred ? null : movementsOf(context, { cardId, totals: true }),
       deferred ? cardStatements(context, { cardId }) : Promise.resolve({ statements: [] }),
       listCommitmentsWithProgress(userId),
-    ])
+    ],
+  )
   const account = accounts.find((a) => a.id === card.accountId)
-  const actorName = new Map(actors.map((a) => [a.id, a.name]))
-  const categoryName = new Map(categories.map((c) => [c.id, c.name]))
+  const pageOf = async ({ movements, next }: Awaited<ReturnType<typeof movementsOf>>) => ({
+    rows: await movementRows(userId, movements, { accounts, actors, categories, cards }),
+    next,
+  })
+  const [purchases, purchasesOf] = await Promise.all([
+    paid && pageOf(paid),
+    // A statement that starts folded reads its purchases once unfolded.
+    Promise.all(
+      statements
+        .filter(({ debitedOn }) => !debitedOn)
+        .map(async ({ id }) => {
+          const page = await pageOf(await movementsOf(context, { statementId: id, limit: 500 }))
+          return [id, page] as const
+        }),
+    ).then((pages) => new Map(pages)),
+  ])
   const options = movementFormOptions({ accounts, actors, categories, activities, cards })
   const cardAccounts = accounts
     .filter((a) => a.behavior === 'payment' && !a.closedOn)
@@ -68,46 +82,9 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
   // whose last installment is paid, needs the card no more.
   const billed = commitments.filter((c) => c.cardId === cardId)
 
-  const purchaseDay = (m: Movement) => m.purchasedOn ?? m.happenedOn
   const month = now.slice(0, 7)
   const nextDebit = card.pending[0]
   const { expired, expiring } = card
-
-  const row = (m: Movement) => {
-    const income = m.kind === 'income'
-    const counterparty = actorName.get((income ? m.sourceActorId : m.targetActorId)!) ?? '?'
-    return (
-      // The whole row opens the purchase, as a row of the ledger does.
-      <div
-        key={m.id}
-        data-movement-row
-        className="flex cursor-pointer items-center gap-3 py-2.5 transition-colors hover:bg-muted/50 has-focus-visible:bg-muted/50 has-[[aria-current=true]]:bg-secondary"
-      >
-        <span className="w-20 shrink-0 font-mono text-[11.5px] text-faint">
-          {format.date(purchaseDay(m))}
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col">
-          <MovementOpener
-            id={m.id}
-            label={`${format.date(purchaseDay(m))} · ${counterparty} · ${format.eur(Number(m.amount), 2)}`}
-            className="truncate text-[13px]"
-          >
-            {counterparty}
-          </MovementOpener>
-          {m.note && <span className="truncate text-[11px] text-faint">{m.note}</span>}
-        </div>
-        <span className="hidden w-40 truncate text-[12px] text-muted-foreground md:block">
-          {m.categoryId ? (categoryName.get(m.categoryId) ?? '') : ''}
-        </span>
-        <span
-          className={`w-24 shrink-0 text-right font-mono text-[13px] tabular ${income ? 'text-good' : ''}`}
-        >
-          {income ? '+' : '−'}
-          {format.eur(Number(m.amount), 2)}
-        </span>
-      </div>
-    )
-  }
 
   return (
     // A purchase opens to be read, then corrected, as in the ledger.
@@ -197,9 +174,6 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
               <div className="flex flex-col divide-y divide-border/70 border-b border-border">
                 {statements.map((statement) => {
                   const { closed } = statement
-                  const purchases = movements
-                    .filter((m) => m.cardStatementId === statement.id)
-                    .sort((a, b) => purchaseDay(b).localeCompare(purchaseDay(a)))
                   // A cycle still open is named by the day it runs to, as on Comptes;
                   // a closed one by the day it was cut off, then where its debit stands.
                   const state = statement.debitedOn
@@ -212,8 +186,9 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
                   return (
                     <StatementFold
                       key={statement.id}
-                      id={`statement-${statement.id}`}
+                      statementId={statement.id}
                       open={!statement.debitedOn}
+                      first={purchasesOf.get(statement.id) ?? { rows: [], next: '' }}
                       header={
                         <>
                           <span className="text-[13.5px] font-medium">
@@ -249,9 +224,7 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
                           )}
                         </>
                       }
-                    >
-                      {purchases.map(row)}
-                    </StatementFold>
+                    />
                   )
                 })}
               </div>
@@ -259,12 +232,10 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
           </Block>
         ) : (
           <Block label={t('cardPage.purchases')} rule>
-            {movements.length === 0 ? (
-              <EmptyLine>{t('cardPage.nothingPaid')}</EmptyLine>
+            {purchases && purchases.rows.length > 0 ? (
+              <PurchaseList cardId={card.id} first={purchases} total={paid!.totals!.count} />
             ) : (
-              <div className="flex flex-col divide-y divide-border/70 border-b border-border">
-                {[...movements].sort((a, b) => purchaseDay(b).localeCompare(purchaseDay(a))).map(row)}
-              </div>
+              <EmptyLine>{t('cardPage.nothingPaid')}</EmptyLine>
             )}
           </Block>
         )}

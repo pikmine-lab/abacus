@@ -322,3 +322,70 @@ function Row({ movement: m, owedInList }: { movement: MovementRow; owedInList: b
     </TableRow>
   )
 }
+
+/**
+ * What an immediate card paid, the latest first, on what the page read of it
+ * and what is asked for after.
+ */
+export function PurchaseList({
+  cardId,
+  first,
+  total,
+}: {
+  cardId: string
+  first: Page<MovementRow>
+  total: number
+}) {
+  const pages = usePages(first, movementsOf({ cardId }))
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-col divide-y divide-border/70 border-b border-border">
+        {byPurchaseDay(pages.rows).map((m) => (
+          <PurchaseRow key={m.id} movement={m} />
+        ))}
+      </div>
+      <MoreMovements pages={pages} total={total} />
+    </div>
+  )
+}
+
+/** The day the person knows: with a deferred card, that of the purchase and not of its debit. */
+const purchaseDay = (m: MovementRow) => m.purchasedOn ?? m.happenedOn
+
+/**
+ * The latest purchase first. The ledger lists by the day the money moved, which
+ * is one and the same for a whole statement.
+ */
+export const byPurchaseDay = (rows: MovementRow[]) =>
+  [...rows].sort((a, b) => purchaseDay(b).localeCompare(purchaseDay(a)))
+
+/** A purchase on the page of its card, which its account and its card need not name. */
+export function PurchaseRow({ movement: m }: { movement: MovementRow }) {
+  const format = useFormat()
+  const income = m.kind === 'income'
+  const day = format.date(purchaseDay(m))
+  return (
+    // The whole row opens the purchase, as a row of the ledger does.
+    <div
+      data-movement-row
+      className="flex cursor-pointer items-center gap-3 py-2.5 transition-colors hover:bg-muted/50 has-focus-visible:bg-muted/50 has-[[aria-current=true]]:bg-secondary"
+    >
+      <span className="w-20 shrink-0 font-mono text-[11.5px] text-faint">{day}</span>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <MovementOpener
+          id={m.id}
+          label={`${day} · ${m.counterparty} · ${format.eur(Number(m.amount), 2)}`}
+          className="truncate text-[13px]"
+        >
+          {m.counterparty}
+        </MovementOpener>
+        {m.note && <span className="truncate text-[11px] text-faint">{m.note}</span>}
+      </div>
+      <span className="hidden w-40 truncate text-[12px] text-muted-foreground md:block">{m.category}</span>
+      <span className={`w-24 shrink-0 text-right font-mono text-[13px] tabular ${income ? 'text-good' : ''}`}>
+        {income ? '+' : '−'}
+        {format.eur(Number(m.amount), 2)}
+      </span>
+    </div>
+  )
+}
