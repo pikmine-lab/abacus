@@ -329,6 +329,47 @@ as(
 )
 
 as(
+  'money received is offered the expenses still running, and no income, plan or commitment that is over',
+  async (steps) => {
+    await busy(steps)
+    await steps.createSubscription({
+      label: 'Presse',
+      payee: 'Le Quotidien',
+      ...checking,
+      amount: eur('12.00'),
+      firstDueOn: '2026-07-05',
+    })
+    await steps.endCommitment('Presse', '2026-06-01')
+    await steps.createFinancing({
+      label: 'Lampe',
+      creditor: 'Meubles Martin',
+      ...checking,
+      total: eur('60.00'),
+      instalments: 2,
+      firstDueOn: '2026-04-01',
+    })
+    for (let line = 0; line < 2; line++) await steps.confirmOccurrence('Lampe')
+  },
+  async (read, page) => {
+    await read('/movements')
+    await page.getByRole('button', { name: 'Déclarer', exact: true }).click()
+    const panel = page.getByRole('dialog', { name: 'Déclarer un mouvement' })
+    await panel.getByRole('tab', { name: 'Revenu' }).click()
+    await panel.getByRole('button', { name: 'Relier à ce qu’il rembourse ou couvre' }).click()
+    await panel.getByRole('combobox', { name: 'Rembourse' }).click()
+    const offered = page.getByRole('option', { name: /\((abonnement|financement)\)$/ })
+    await offered.first().waitFor()
+    assert.deepEqual((await offered.allInnerTexts()).toSorted(), [
+      'Casque (financement)',
+      'Cinéma (abonnement)',
+      'Eau (abonnement)',
+      'Loyer (abonnement)',
+      'Nuage (abonnement)',
+    ])
+  },
+)
+
+as(
   'a plan written out of order is read from its oldest line',
   async (steps) => {
     await anAccount(steps)
