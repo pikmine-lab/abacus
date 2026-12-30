@@ -7,7 +7,7 @@ import { AmountInput } from '@/components/amount-input'
 import { ActionForm, DateField, SubmitButton } from '@/components/forms'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { reviseScheduleAction } from '@/lib/actions'
+import { reviseScheduleAction } from '@/lib/actions/commitments'
 import { useFormat } from '@/lib/format'
 import { addMonths } from '@/lib/utils'
 

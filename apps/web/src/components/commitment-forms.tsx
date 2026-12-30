@@ -18,7 +18,7 @@ import {
   createSubscriptionAction,
   editCommitmentAction,
   setJudgmentAction,
-} from '@/lib/actions'
+} from '@/lib/actions/commitments'
 import { cn } from '@/lib/utils'
 
 /** The judgments a subscription can carry, in the order they are offered. */

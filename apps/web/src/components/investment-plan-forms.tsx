@@ -7,7 +7,7 @@ import type { Option } from '@/components/commitment-forms'
 import { ActionForm, DateField, Field, FormSelect, SubmitButton, TextField } from '@/components/forms'
 import { type AssetEntry, AssetPicker } from '@/components/investment-forms'
 import { PeriodField } from '@/components/period-field'
-import { createInvestmentPlanAction, editCommitmentAction } from '@/lib/actions'
+import { createInvestmentPlanAction, editCommitmentAction } from '@/lib/actions/commitments'
 
 /** What a scheduled placement can point at: two accounts and an asset. */
 export interface PlacementOptions {
