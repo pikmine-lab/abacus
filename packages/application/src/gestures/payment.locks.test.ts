@@ -73,16 +73,16 @@ async function paidOnce(name = 'Sofa') {
   return { id: commitment.id, movement: movement.id, checking: checking.id, lines }
 }
 
-/** Waits until a connection to this database waits for a lock. */
-async function waiting(): Promise<void> {
+/** Waits until that many connections to this database wait for a lock. */
+async function waiting(wanted = 1): Promise<void> {
   for (const start = Date.now(); Date.now() - start < 10_000; ) {
     const [row] = await db()<{ waits: number }[]>`
       select count(*)::int as waits from pg_stat_activity
       where datname = current_database() and wait_event_type = 'Lock'
     `
-    if (row?.waits) return
+    if (row!.waits >= wanted) return
   }
-  assert.fail('nobody waited')
+  assert.fail(`fewer than ${wanted} waited`)
 }
 
 test('a correction and a revision of the same financing at once both go through, twenty times in a row', async () => {
@@ -235,16 +235,24 @@ test('a share being removed waits for whoever corrects what paid it back, withou
 test('a movement whose line a revision drops meanwhile is not found by its correction', async () => {
   const { id, movement, lines } = await paidOnce()
   const [, ...due] = await lines()
-  const [revision, correction] = await Promise.allSettled([
-    reviseSchedule(person, { id, installments: due }),
-    correctMovement(person, { id: movement, amount: '80' }),
-  ])
-  assert.equal(revision.status, 'fulfilled')
-  if (correction.status === 'rejected')
-    assert.ok(
-      correction.reason instanceof Refusal && correction.reason.code === 'movement_not_found',
-      String(correction.reason),
-    )
+  let revision: Promise<unknown> | undefined
+  let correction: Promise<unknown> | undefined
+  // Both started, in that order: the revision holds the commitment and waits
+  // for the movement, the correction waits for the commitment.
+  await inTransaction(async (tx) => {
+    await tx`select from ledger.movement where id = ${movement} for update`
+    revision = reviseSchedule(person, { id, installments: due })
+    revision.catch(() => {})
+    await waiting(1)
+    correction = correctMovement(person, { id: movement, amount: '80' })
+    correction.catch(() => {})
+    await waiting(2)
+  })
+  await revision
+  await assert.rejects(
+    correction!,
+    (refused) => refused instanceof Refusal && refused.code === 'movement_not_found',
+  )
   assert.deepEqual((await movements(person, {})).movements, [])
   assert.equal((await lines()).length, 2)
 })
