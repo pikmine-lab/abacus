@@ -37,6 +37,13 @@ test('each scheduled day moves off a weekend its own way', () => {
   // June 20th, 2026 is a Saturday: the cut-off moves to Monday the 22nd, so a
   // purchase on the Sunday still closes with it.
   assert.equal(debitDateOf(schedule(20, 'next', 30, 'previous'), day('2026-06-21')), '2026-06-30')
+  // May 31st, 2026 is a Sunday: the last working day before it is Friday the 29th.
+  assert.equal(debitDateOf(schedule(25, 'none', 31, 'previous'), day('2026-05-10')), '2026-05-29')
+  // June 21st, 2026 is a Sunday: the cycle closes on Friday the 19th, and a
+  // purchase on the Saturday waits for the next one.
+  const beforeSunday = schedule(21, 'previous', 30, 'none')
+  assert.equal(debitDateOf(beforeSunday, day('2026-06-19')), '2026-06-30')
+  assert.equal(debitDateOf(beforeSunday, day('2026-06-20')), '2026-07-30')
   // January 31st, 2026 is a Saturday: its cut-off lands on February 2nd, and
   // closes the cycle of a purchase made on February 1st.
   assert.equal(debitDateOf(schedule(31, 'next', 2, 'none'), day('2026-02-01')), '2026-02-02')
