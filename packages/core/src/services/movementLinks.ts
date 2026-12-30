@@ -1,20 +1,17 @@
+import * as commitments from '@abacus/commitments'
 import { correctMovement, declareMovement, type LedgerMovement, type RateLookup } from '@abacus/ledger'
 import { type CalendarDate, decimalText } from '@abacus/platform'
 import type { Executor } from '../db/client.ts'
 import { getActor } from '../db/datasources/actors.ts'
 import { getShareForUpdate, sharesOfMovement, sharesOfMovements } from '../db/datasources/advances.ts'
 import { getActivity, soleActivityOfAccount } from '../db/datasources/catalog.ts'
-import { getCommitment } from '../db/datasources/commitments.ts'
-import {
-  alignInstallmentOnMovement,
-  installmentByMovement,
-  resyncFinancing,
-} from '../db/datasources/installments.ts'
+import { keepCommitments } from '../db/datasources/commitmentLinks.ts'
 import { getInvoice, paidSoFar } from '../db/datasources/invoices.ts'
 import {
   detachFromMovement,
   getMovement,
   hasRefunds,
+  holdMovement,
   type LinkFilters,
   type ListedLinks,
   linkedIds,
@@ -22,6 +19,9 @@ import {
   type MovementLinks,
   movementLinks,
   roundedToCents,
+  type UnpaidLink,
+  unpaidCommitments,
+  unpaidMovements,
   writeLinks,
 } from '../db/datasources/movements.ts'
 import type { ShareInput } from '../domain/advance.ts'
@@ -217,9 +217,10 @@ async function checkReserve(
       'An income paying an invoice is earned: it does not feed a commitment’s reserve',
     )
   // The account it hits is not read here, so any day gives the same answer.
-  const commitment = await getCommitment(tx, userId, links.reservesCommitmentId, movement.happenedOn)
-  if (!commitment)
-    throw new DomainError('commitment_not_found', `No commitment ${links.reservesCommitmentId} for this user`)
+  const { reservesCommitmentId } = links
+  const commitment = await throughModule(() =>
+    commitments.commitmentOf(tx, userId, reservesCommitmentId, movement.happenedOn),
+  )
   const drawable =
     commitment.kind === 'financing' ||
     (commitment.kind === 'subscription' && commitment.direction === 'outgoing')
@@ -406,35 +407,15 @@ export async function relinkMovement(
     links.refundShares === null ? [] : (links.refundShares ?? undefined),
   )
   await takeRefunds(tx, userId, after.id, links.refundedBy, rates)
-  await alignInstallment(tx, linked)
+  await throughModule(() => commitments.realignInstallment(tx, userId, after))
   return linked
-}
-
-/**
- * A settled financing installment says what its movement says: the amount
- * debited and the day it was debited. Correcting one corrects the other, or
- * the plan drifts away from what actually left the account. On a foreign
- * plan the installment is written in the billing currency, which on the
- * movement is the original side, not its EUR counter-value: the plan is only
- * realigned when the movement still speaks that currency, so a correction to
- * another one cannot write its units into the plan.
- */
-async function alignInstallment(tx: Executor, movement: Movement): Promise<void> {
-  const settled = await installmentByMovement(tx, movement.id)
-  if (!settled || (movement.originalCurrency ?? 'EUR') !== settled.planCurrency) return
-  const amount = Number(movement.originalAmount ?? movement.amount)
-  // Paid with a deferred card, the installment was charged on its purchase day.
-  const on = movement.purchasedOn ?? movement.happenedOn
-  if (Number(settled.amount) === amount && settled.dueOn === on) return
-  await alignInstallmentOnMovement(tx, settled.id, { amount, on })
-  await resyncFinancing(tx, settled.commitmentId)
 }
 
 /**
  * Frees what is tied to a movement about to be deleted, so that nothing is left
  * to the foreign keys: its shares go with it, the investment operation it paid
- * for stands without it, and the financing installment it settled is owed
- * again, the plan's cursor moved back onto it.
+ * for stands without it, and the commitment it paid no longer counts it. The
+ * caller holds that commitment, and deletes several movements by ascending id.
  *
  * Refused while another movement refunds one of its shares: the refund would be
  * left pointing at nothing, and the person has to decide which of the two is
@@ -443,10 +424,28 @@ async function alignInstallment(tx: Executor, movement: Movement): Promise<void>
 export async function releaseMovement(tx: Executor, userId: string, id: string): Promise<void> {
   const movement = await getMovement(tx, userId, id)
   if (!movement) throw new DomainError('movement_not_found', `No movement ${id} for this user`)
+  // The movement before its payment, as the catch-up of the payments takes them.
+  // Only one that paid a commitment: whoever deletes the adjustment of a balance
+  // check holds that check first, and may not hold it yet.
+  if (movement.commitmentId) await holdMovement(tx, id)
   if (await hasRefunds(tx, id))
     throw new DomainError('refunded_movement', 'A refund is linked to this movement: delete the refund first')
   await detachFromMovement(tx, id)
-  if (movement.commitmentId) await resyncFinancing(tx, movement.commitmentId)
+  await throughModule(() => commitments.releaseMovement(tx, userId, id))
+}
+
+/**
+ * The movements tied to a commitment that its module does not know they paid:
+ * an image that ignores the table of the payments wrote them. Both are kept
+ * until the transaction ends, so that none is deleted before its payment is
+ * recorded, the commitments first: a gesture that holds one may be about to
+ * delete a movement that paid it, and each would wait for the other. So a link
+ * written meanwhile to another commitment, which is not kept, is left out.
+ */
+export async function unpaidLinks(tx: Executor): Promise<UnpaidLink[]> {
+  const kept = await unpaidCommitments(tx)
+  await keepCommitments(tx, kept)
+  return await unpaidMovements(tx, kept)
 }
 
 /** The links of these movements, by movement; none for one that is missing or someone else's. */
@@ -488,7 +487,7 @@ export async function writeRefund(
   tx: Executor,
   userId: string,
   shareId: string,
-  today: string,
+  today: CalendarDate,
   { amount, on }: { amount?: number | undefined; on?: string | undefined },
 ): Promise<Movement> {
   const share = await getShareForUpdate(tx, userId, shareId)
@@ -498,10 +497,8 @@ export async function writeRefund(
   if (!(received > 0))
     throw new DomainError('advance_settled', 'This share has already been refunded in full')
   const advance = share.movementId ? await getMovement(tx, userId, share.movementId) : undefined
-  const financing = share.commitmentId
-    ? await getCommitment(tx, userId, share.commitmentId, today)
-    : undefined
-  const targetAccountId = advance?.sourceAccountId ?? financing!.accountId
+  const targetAccountId =
+    advance?.sourceAccountId ?? (await accountOfFinancing(tx, userId, share.commitmentId!, today))
   const income = await throughModule(() =>
     declareMovement(tx, userId, {
       // Paid with a deferred card, the advance is dated on its debit: the
@@ -514,4 +511,15 @@ export async function writeRefund(
     }),
   )
   return await linkMovement(tx, userId, income, { refundsShareId: share.id })
+}
+
+/** The account a financing hits on a day, which is where what is owed on its total comes back. */
+async function accountOfFinancing(
+  tx: Executor,
+  userId: string,
+  id: string,
+  on: CalendarDate,
+): Promise<string> {
+  const { accountId } = await throughModule(() => commitments.commitmentOf(tx, userId, id, on))
+  return accountId
 }

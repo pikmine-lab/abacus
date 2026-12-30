@@ -1,15 +1,17 @@
 import { randomBytes } from 'node:crypto'
 import { authIssuer, PREREGISTERED_CLIENT_IDS } from '@abacus/auth/oauth'
 import { DomainError } from '@abacus/core/domain/errors'
-import { createSubscription, editCommitment, listCommitments } from '@abacus/core/services/commitments'
 import { directsToSignIn, type Steps } from '@abacus/use-case-language'
 import {
   accounts as accountsOf,
+  commitments as commitmentsOf,
   contextFor,
   correctMovement,
   createAccount,
   createActor,
+  createSubscription,
   declareMovement,
+  editCommitment,
   listActors,
   movements,
   Refusal,
@@ -52,11 +54,11 @@ export function identitySteps({ user, mcpUrl, webUrl }: PreparationContext): Par
         sourceAccountId: created.id,
         targetActor: { id: actor.id },
       })
-      const commitment = await createSubscription(other.id, {
+      const { commitment } = await createSubscription(person, {
         label: subscription,
-        actorId: actor.id,
+        actor: { id: actor.id },
         accountId: created.id,
-        amount: 10,
+        amount: '10',
         periodUnit: 'month',
         firstDueOn: '2026-07-01',
       })
@@ -66,8 +68,10 @@ export function identitySteps({ user, mcpUrl, webUrl }: PreparationContext): Par
     async readSomeoneElses({ movementId, commitmentId }) {
       const other = owners.get(movementId)
       if (!other) throw new Error(`no other person declared the movement ${movementId}`)
-      const [movement] = (await movements(await contextFor(other), { ids: [movementId] })).movements
-      const commitment = (await listCommitments(other, false)).find((c) => c.id === commitmentId)
+      const person = await contextFor(other)
+      const [movement] = (await movements(person, { ids: [movementId] })).movements
+      const { commitments } = await commitmentsOf(person, { activeOnly: false })
+      const commitment = commitments.find((c) => c.id === commitmentId)
       if (!movement || !commitment) throw new Error('the other person lost what they declared')
       return { amount: movement.amount, commitment: commitment.label }
     },
@@ -86,7 +90,8 @@ export function identitySteps({ user, mcpUrl, webUrl }: PreparationContext): Par
       return refusedOr(() => correctMovement(person, { id: movementId, amount: amount.amount }))
     },
     async correctSomeoneElsesCommitment(commitmentId, label) {
-      return refusedOr(() => editCommitment(user.id, commitmentId, { label }))
+      const person = await contextFor(user.id)
+      return refusedOr(() => editCommitment(person, { id: commitmentId, label }))
     },
     async readConnectedApps() {
       const { listAuthorizations } = await import('@abacus/auth/authorizations')

@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
 import { openClaims } from '@abacus/core/services/advances'
-import { confirmNextOccurrence, createFinancing, financingSchedule } from '@abacus/core/services/commitments'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
+  commitments,
+  confirmOccurrence,
   contextFor,
   createAccount,
   createActor,
+  createFinancing,
   declareMovement,
   deleteMovement,
+  financingSchedule,
   movements,
   Refusal,
   type RefusalCode,
@@ -85,23 +88,65 @@ test('what the deleted movement was owed goes with it', async () => {
   assert.deepEqual(await openClaims(userId), [])
 })
 
-test('the installment a deleted movement settled is owed again', async () => {
+/** A financing of 300 in three lines from January 5th, 2026. */
+async function laptop() {
   const checking = await createAccount(person, { name: 'Checking', behavior: 'payment' })
-  const shop = await createActor(person, { name: 'Shop' })
-  const { id } = await createFinancing(userId, {
+  const { commitment } = await createFinancing(person, {
     label: 'Laptop',
-    actorId: shop.id,
+    actor: { name: 'Shop', create: true },
     accountId: checking.id,
-    totalAmount: 300,
+    totalAmount: '300',
     installmentsTotal: 3,
     firstDueOn: '2026-01-05',
   })
-  const settledBy = async () => (await financingSchedule(userId, id)).map(({ movementId }) => movementId)
-  const { movement } = await confirmNextOccurrence(userId, id)
-  assert.deepEqual(await settledBy(), [movement.id, null, null])
+  const { id } = commitment
+  const pay = async (happenedOn?: string) =>
+    (await confirmOccurrence(person, { id, ...(happenedOn && { happenedOn }) })).movement.id
+  /** What the financing says of itself, and what paid each of its lines. */
+  const state = async () => {
+    const [financing] = (await commitments(person, { activeOnly: false })).commitments
+    const { installments } = await financingSchedule(person, { id })
+    return {
+      settledBy: installments.map(({ movementId }) => movementId),
+      dueOn: installments.map(({ dueOn }) => dueOn),
+      nextDueOn: financing?.nextDueOn,
+      settledOn: financing?.settledOn,
+      paid: financing?.progress?.paid,
+      remainingDue: financing?.progress?.remainingDue.amount,
+    }
+  }
+  return { pay, state }
+}
 
-  await deleteMovement(person, { id: movement.id })
-  assert.deepEqual(await settledBy(), [null, null, null])
+test('the installment a deleted movement settled is owed again, and is the next one', async () => {
+  const { pay, state } = await laptop()
+  const movement = await pay()
+  assert.deepEqual((await state()).settledBy, [movement, null, null])
+  assert.equal((await state()).nextDueOn, '2026-02-05')
+
+  await deleteMovement(person, { id: movement })
+  assert.deepEqual(await state(), {
+    settledBy: [null, null, null],
+    dueOn: ['2026-01-05', '2026-02-05', '2026-03-05'],
+    nextDueOn: '2026-01-05',
+    settledOn: null,
+    paid: 0,
+    remainingDue: '300.00',
+  })
+  assert.equal((await db()`select from commitments.payment`).length, 0)
+})
+
+test('a paid-off financing runs again once its last payment is deleted', async () => {
+  const { pay, state } = await laptop()
+  await pay()
+  await pay()
+  const last = await pay('2026-03-07')
+  assert.deepEqual([(await state()).settledOn, (await state()).remainingDue], ['2026-03-07', '0.00'])
+
+  await deleteMovement(person, { id: last })
+  const { settledOn, nextDueOn, remainingDue } = await state()
+  // Owed again on the day it was paid: that is what the line last said.
+  assert.deepEqual([settledOn, nextDueOn, remainingDue], [null, '2026-03-07', '100.00'])
 })
 
 test('what is not a movement of the person is not found, and stays', async () => {

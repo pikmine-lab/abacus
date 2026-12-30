@@ -18,6 +18,7 @@ import { reportingSteps } from './reporting.ts'
 import { venuesSteps } from './venues.ts'
 
 export { moneyOf, type WebEnvironment } from './context.ts'
+export { pulseOf } from './pulse.ts'
 export { webSurface } from './surface.ts'
 
 /**

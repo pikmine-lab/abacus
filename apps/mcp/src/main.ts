@@ -1,9 +1,9 @@
-import { catchUpCashEntries } from '@abacus/application'
+import { catchUp } from '@abacus/application'
 import { createApp } from './app.ts'
 
 // Before the first answer, and in the way of it: when this fails the server
 // stops, the deployment with it, and the web in service stays in place.
-await catchUpCashEntries()
+await catchUp()
 
 const port = Number(process.env.PORT ?? 3000)
 createApp().listen(port, () => {

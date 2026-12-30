@@ -1,15 +1,16 @@
-import { accounts as accountsOf, type Context, cards as cardsOf, preferences } from '@abacus/application'
+import {
+  accounts as accountsOf,
+  type Context,
+  cards as cardsOf,
+  commitments as commitmentsOf,
+  preferences,
+} from '@abacus/application'
 import {
   type ActivityAlert,
   activityAlerts,
   isRuleAlert,
   isThresholdAlert,
 } from '@abacus/core/services/activityAlerts'
-import {
-  listCommitmentsWithProgress,
-  monthlyEquivalentEur,
-  pendingOccurrences,
-} from '@abacus/core/services/commitments'
 import { holdingsValue } from '@abacus/core/services/investments'
 import type { BreakdownRow } from '@abacus/core/services/reports'
 import { flowMovements, spendingBreakdown, spendingByCategoryGroup } from '@abacus/core/services/reports'
@@ -62,7 +63,7 @@ export function registerOverviewTools(server: McpServer, context: Context): void
             ? { on: a.lastCheck.checkedOn, openGap: Number(a.lastCheck.openGap.amount) }
             : 'never checked',
         }))
-        const pending = await pendingOccurrences(userId, context.today)
+        const { pending, totals } = await commitmentsOf(context, {})
         const advances = await advancesView(context)
         const statementsDue = (await cardsOf(context, {})).flatMap((card) =>
           card.pending
@@ -75,17 +76,7 @@ export function registerOverviewTools(server: McpServer, context: Context): void
               purchases: s.purchases,
             })),
         )
-        const commitments = (await listCommitmentsWithProgress(userId)).filter((c) => !c.cancelledOn)
-        // In euros at the latest rate: a USD line added as-is would count
-        // dollars as euros. A scheduled placement leaves the account like a
-        // subscription does, but it is saving and not cost: added in here it
-        // would answer "what do I spend" with money that is still the user's.
-        const monthlyOut = commitments
-          .filter((c) => c.direction === 'outgoing' && c.kind !== 'investment_plan')
-          .reduce((sum, c) => sum + monthlyEquivalentEur(c), 0)
-        const monthlyInvested = commitments
-          .filter((c) => c.kind === 'investment_plan')
-          .reduce((sum, c) => sum + monthlyEquivalentEur(c), 0)
+        const monthlyInvested = Number(totals.monthlyInvested.amount)
         // An investment account's balance is its cash, so wealth is only whole
         // once the holdings are counted: what is worth stating is what those
         // add on top, at the last known price.
@@ -105,13 +96,13 @@ export function registerOverviewTools(server: McpServer, context: Context): void
                 }
               : undefined,
           pendingOccurrences: pending.map((p) => ({
-            commitment: p.commitment.label,
+            commitment: p.label,
             dueOn: p.dueOn,
-            amount: p.amount,
+            amount: Number(p.amount.amount),
             // Absent on a euro commitment; the euros are computed at
             // confirmation, at the occurrence day's rate.
-            ...(p.commitment.currency !== 'EUR' ? { currency: p.commitment.currency } : {}),
-            direction: p.commitment.direction,
+            ...(p.amount.currency !== 'EUR' ? { currency: p.amount.currency } : {}),
+            direction: p.direction,
             // The account of its own date, which is not always the one the
             // commitment hits today: a move may have happened in between.
             account: names.get(p.accountId),
@@ -136,11 +127,10 @@ export function registerOverviewTools(server: McpServer, context: Context): void
           // Absent when nothing waits: an empty list would read as a section to comment on.
           cardStatementsToValidate: statementsDue.length > 0 ? statementsDue : undefined,
           outstandingAdvances: advances,
-          monthlyCommittedCost: Math.round(monthlyOut * 100) / 100,
+          monthlyCommittedCost: Number(totals.monthlyCost.amount),
           // Counted apart, never inside the cost above: what a scheduled
           // placement moves stays the user's money, in another form.
-          monthlyScheduledInvestment:
-            monthlyInvested > 0 ? Math.round(monthlyInvested * 100) / 100 : undefined,
+          monthlyScheduledInvestment: monthlyInvested > 0 ? monthlyInvested : undefined,
           // Absent when a regime has nothing to say, which is the ordinary
           // case: an empty list would read as a section to comment on.
           activityAlerts:

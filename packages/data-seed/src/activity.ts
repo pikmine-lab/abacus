@@ -1,6 +1,5 @@
-import { contextFor, createActor, declareMovement } from '@abacus/application'
+import { contextFor, createActor, createSubscription, declareMovement } from '@abacus/application'
 import { activityStatement, confirmLevyPayment } from '@abacus/core/services/activityStatement'
-import { createSubscription } from '@abacus/core/services/commitments'
 import { declareInvoice, settleInvoice } from '@abacus/core/services/invoices'
 import { applyRegime } from '@abacus/core/services/regimes'
 import {
@@ -81,13 +80,13 @@ export async function activity(userId: string, { accounts, categories }: Ledger,
   })
 
   for (const [label, actorId, categoryId, amount, day, cardId] of [
-    ['Suite bureautique', office, categories.software, 14.4, 2, cards.business],
-    ['Tenue de compte pro', bank, categories.bankFees, 4.9, 1, undefined],
+    ['Suite bureautique', office, categories.software, '14.4', 2, cards.business],
+    ['Tenue de compte pro', bank, categories.bankFees, '4.9', 1, undefined],
   ] as const) {
     const first = firstMonthlyDue(day)
-    const { id } = await createSubscription(userId, {
+    const { commitment } = await createSubscription(person, {
       label,
-      actorId,
+      actor: { id: actorId },
       accountId: accounts.business,
       categoryId,
       activityId: activity.id,
@@ -96,7 +95,7 @@ export async function activity(userId: string, { accounts, categories }: Ledger,
       firstDueOn: first,
       cardId,
     })
-    await confirmEach(userId, id, dueDates(first, 'month', 1, daysAgo(1)))
+    await confirmEach(person, commitment.id, dueDates(first, 'month', 1, daysAgo(1)))
   }
 
   await declareMovement(person, {

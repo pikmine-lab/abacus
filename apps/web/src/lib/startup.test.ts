@@ -46,7 +46,7 @@ test('the web is not ready before it has caught up, nor while that keeps failing
 
   assert.equal(work.mock.callCount(), 4)
   // The code of the error alone: its message may quote what a row holds.
-  assert.deepEqual(logged, Array(4).fill({ event: 'cash_entries_not_caught_up', code: '22003' }))
+  assert.deepEqual(logged, Array(4).fill({ event: 'not_caught_up', code: '22003' }))
 })
 
 test('the web is ready as soon as an attempt succeeds, and tries no more', async () => {

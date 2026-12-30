@@ -41,7 +41,10 @@
  *
  * What a correction reads before it writes, it holds first, in one order
  * everywhere: the account or the balance check, then the card, then the
- * movement, then the statement.
+ * movement, then the statement. Whoever attaches something to a movement holds
+ * its own rows before any of these, the commitment a movement paid and its
+ * installments among them: a gesture that took the movement first would wait
+ * for one that waits for it.
  *
  * This module depends on no other. What another one attaches to a movement or
  * to an actor is not read here.

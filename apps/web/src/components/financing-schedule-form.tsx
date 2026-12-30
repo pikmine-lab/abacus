@@ -1,5 +1,6 @@
 'use client'
 
+import { scheduleTotals } from '@abacus/application/vocabulary'
 import { PlusIcon, XIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
@@ -67,9 +68,7 @@ export function FinancingScheduleForm({
   const update = (key: string, patch: Partial<Line>) =>
     setLines(lines.map((line) => (line.key === key ? { ...line, ...patch } : line)))
 
-  const cents = (amount: string) => Math.round((Number(amount) || 0) * 100)
-  const total = lines.reduce((sum, line) => sum + cents(line.amount), 0)
-  const remaining = lines.reduce((sum, line) => (line.paid ? sum : sum + cents(line.amount)), 0)
+  const { total, remaining } = scheduleTotals(lines, currency)
   const kept = new Set(lines.map((line) => line.id))
   const droppedPaid = installments.filter((i) => i.paid && !kept.has(i.id)).length
 
@@ -115,8 +114,8 @@ export function FinancingScheduleForm({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[11.5px] text-faint">
           {t.rich('schedule.totals', {
-            total: fmt(total / 100),
-            remaining: fmt(remaining / 100),
+            total: fmt(Number(total)),
+            remaining: fmt(Number(remaining)),
             amount: (chunks) => <span className="font-mono text-muted-foreground tabular">{chunks}</span>,
           })}
         </p>

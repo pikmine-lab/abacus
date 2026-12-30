@@ -1,7 +1,12 @@
 'use client'
 
-import type { PeriodUnit } from '@abacus/core/domain'
-import { addPeriod } from '@abacus/core/domain/period'
+import type { CalendarDate } from '@abacus/application'
+import {
+  defaultSchedule,
+  MAX_INSTALLMENTS,
+  type PeriodUnit,
+  scheduleTotals,
+} from '@abacus/application/vocabulary'
 import { PencilIcon, RotateCcwIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
@@ -28,21 +33,6 @@ import { useFormat } from '@/lib/format'
 interface Line {
   dueOn: string
   amount: string
-}
-
-/** Same rule as the server's defaultSchedule: the remainder lands on the last. */
-function buildSchedule(total: number, count: number, firstDueOn: string, period: string): Line[] {
-  const [unit, step] = period.split(':')
-  const cents = Math.round(total * 100)
-  const share = Math.floor(cents / count)
-  const lines: Line[] = []
-  let dueOn = firstDueOn
-  for (let index = 0; index < count; index++) {
-    const amount = index === count - 1 ? cents - share * (count - 1) : share
-    lines.push({ dueOn, amount: (amount / 100).toFixed(2) })
-    dueOn = addPeriod(dueOn, unit as PeriodUnit, Number(step))
-  }
-  return lines
 }
 
 export function FinancingAmountFields({
@@ -76,13 +66,27 @@ export function FinancingAmountFields({
     Number.isFinite(totalValue) &&
     totalValue > 0 &&
     Number.isInteger(countValue) &&
-    countValue >= (fixedTotal === undefined ? 2 : 1)
-  const preview = canBuild ? buildSchedule(totalValue, countValue, firstDueOn, period) : null
+    countValue >= (fixedTotal === undefined ? 2 : 1) &&
+    countValue <= MAX_INSTALLMENTS
+  // What the server writes when the lines are left as they are.
+  const [periodUnit, periodCount] = period.split(':') as [PeriodUnit, string]
+  const preview = canBuild
+    ? defaultSchedule({
+        totalAmount: total,
+        installmentsTotal: countValue,
+        firstDueOn: firstDueOn as CalendarDate,
+        periodUnit,
+        periodCount: Number(periodCount),
+      })
+    : null
 
-  const scheduled = lines
-    ? lines.reduce((sum, line) => sum + Math.round((Number(line.amount) || 0) * 100), 0)
-    : 0
-  const gap = lines ? scheduled - Math.round(totalValue * 100) : 0
+  const scheduled = Number(
+    scheduleTotals(
+      (lines ?? []).map(({ amount }) => ({ amount, paid: false })),
+      currency,
+    ).total,
+  )
+  const gap = lines ? Math.round((scheduled - totalValue) * 100) : 0
 
   return (
     <>
@@ -224,7 +228,7 @@ export function FinancingAmountFields({
 
           <p className={`text-[11.5px] ${gap === 0 ? 'text-faint' : 'text-destructive'}`}>
             {t.rich(gap === 0 ? 'totalMatches' : gap > 0 ? 'totalOver' : 'totalUnder', {
-              total: fmt(scheduled / 100),
+              total: fmt(scheduled),
               gap: fmt(Math.abs(gap) / 100),
               amount: (chunks) => <span className="font-mono tabular">{chunks}</span>,
             })}

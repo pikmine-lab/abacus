@@ -13,6 +13,7 @@ RUN npm install -g corepack@0.37.0 && corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/application/package.json packages/application/
 COPY packages/auth/package.json packages/auth/
+COPY packages/commitments/package.json packages/commitments/
 COPY packages/core/package.json packages/core/
 COPY packages/identity/package.json packages/identity/
 COPY packages/kernel/package.json packages/kernel/
@@ -25,6 +26,7 @@ RUN pnpm install --frozen-lockfile --prod
 COPY migrations migrations
 COPY packages/application packages/application
 COPY packages/auth packages/auth
+COPY packages/commitments packages/commitments
 COPY packages/core packages/core
 COPY packages/identity packages/identity
 COPY packages/kernel packages/kernel

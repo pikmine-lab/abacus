@@ -1,5 +1,10 @@
 import type { RefusalCode } from '@abacus/application'
-import { NOTE_MAX_LENGTH } from '@abacus/application/vocabulary'
+import {
+  MAX_INSTALLMENTS,
+  MAX_LABEL_LENGTH,
+  MAX_PERIODS,
+  NOTE_MAX_LENGTH,
+} from '@abacus/application/vocabulary'
 
 /**
  * What the AI reads when abacus refuses, one text per code: the only place the
@@ -27,6 +32,8 @@ export const REFUSALS: Readonly<Record<RefusalCode, string>> = {
   bad_cursor:
     'That is not a place in this list. Pass next back exactly as the last answer gave it, with the same sortBy and direction, or leave after out to start again from the first page.',
   note_too_long: `A note holds ${NOTE_MAX_LENGTH} characters at most`,
+  bad_label: `The name of a commitment holds 1 to ${MAX_LABEL_LENGTH} characters. Shorten it and retry.`,
+  bad_period: `The time between two occurrences is a whole number of weeks, months or years, from 1 to ${MAX_PERIODS}. Check periodUnit and periodCount with the user.`,
   advance_needs_amount:
     'Each share in expectedRefunds says how much that person owes back. Ask the user for it if it was not stated, rather than assuming an even split or the whole expense.',
   advance_amount_invalid: 'The amount expected back must be a positive number of euros.',
@@ -117,16 +124,29 @@ export const REFUSALS: Readonly<Record<RefusalCode, string>> = {
   already_cancelled: 'This commitment is already cancelled.',
   cancelled: 'This commitment is cancelled: there is no occurrence left to confirm.',
   financing_settled: 'Every installment of this financing is already paid: it is settled.',
+  occurrence_settled:
+    'That occurrence is already settled, so nothing was written: it was confirmed or skipped in the meantime. Call list_commitments for the next one due, and ask the user before settling it: it is another payment.',
+  occurrence_not_next:
+    'An older occurrence of this commitment is still waiting, and they are settled in order. Call list_commitments for the one due next, and ask the user whether it was paid (confirm) or, on a subscription or a placement, did not happen (skip).',
+  cannot_skip_financing:
+    'A financing installment cannot be skipped: it is owed. Confirm it when it is paid, or cancel the financing if the plan ended early.',
+  financing_needs_amount: 'A financing needs its total amount (totalAmount) over N installments.',
+  financing_price_is_its_schedule:
+    'The amount of a financing follows its schedule, so it has no price of its own to change. Revise the lines with manage_financing_schedule (action show, then revise).',
   financing_keeps_currency:
     'A financing plan is written in its currency for its whole life. To change it, the honest way is to close this financing and declare the new plan.',
   financing_has_no_lock_in:
     'A financing ends at its last installment, so it has no lock-in date. A lock-in period only makes sense on a subscription.',
   not_a_financing:
     'Only a financing carries a written schedule. A subscription is open-ended: change its amount with manage_subscription.',
+  not_a_subscription: 'Only subscriptions carry a judgment (essential / reducible / to_cancel).',
   schedule_empty:
     'A revision cannot leave a financing without a single installment. To end it early, either revise it down to the installments that remain owed, or cancel it with manage_subscription.',
   schedule_sum_mismatch:
     'The plan does not add up to what is owed: the total of a financing, or the amount of a claim. Fix one or the other: a plan that does not sum to it would make the remaining due, or the lateness of a claim, wrong.',
+  schedule_length_mismatch:
+    'The schedule you passed has a different number of installments than installmentsTotal: make them match.',
+  schedule_too_long: `The schedule of a financing holds ${MAX_INSTALLMENTS} installments at most. Check the number of installments with the user.`,
   installment_not_found:
     'No installment with that id in this financing. Call manage_financing_schedule with action show to get the current ids: they change when a line is dropped.',
   installment_repeated:
@@ -135,6 +155,8 @@ export const REFUSALS: Readonly<Record<RefusalCode, string>> = {
     'Only a scheduled placement feeds an investment account and buys an asset: asset and targetAccount do not apply to this commitment.',
   placement_has_no_actor:
     'A scheduled placement pays nobody: it is an internal transfer, so it carries no actor, no category and no lock-in date. Drop those fields.',
+  plan_stays_eur:
+    'A scheduled placement stays in euros: it is a transfer between two accounts of the user. Drop the currency and pass the euros that leave the account.',
   same_account:
     'A placement moves money between two different accounts of the user: the one it leaves and the investment account it feeds. Those two are the same here.',
   needs_quantity:
@@ -153,6 +175,8 @@ export const REFUSALS: Readonly<Record<RefusalCode, string>> = {
     'A claim on the total of a financing is in euros, and this plan is in another currency: share it per instalment instead (drop onTotal).',
   asset_not_found:
     'No such asset for this user. Get the current names from manage_assets with action list, and declare it there if it was never declared.',
+  asset_exists:
+    'That name is taken, or that instrument is already held under another name. Reuse it: one instrument held twice would split the position in half.',
   reserve_is_income:
     "Only an income is received for a commitment: money from someone into one of the user's accounts. Declare it as an income, or drop forCommitment.",
   reserve_or_refund:
@@ -241,14 +265,8 @@ export const GUIDANCE: Readonly<Record<string, string>> = {
   bad_count: 'A plan has a whole, positive number of payments.',
   actor_has_no_activity:
     'This actor has no activity, so there is nothing to reattach its history to: attach one with update first.',
-  not_a_subscription: 'Only subscriptions carry a judgment (essential / reducible / to_cancel).',
   asset_has_plans:
     'A scheduled placement buys this asset, so forgetting it would leave the plan with nothing to buy. Cancel the placement first (manage_investment_plan), or keep the asset.',
-  financing_needs_amount: 'A financing needs its total amount (totalAmount) over N installments.',
-  schedule_length_mismatch:
-    'The schedule you passed has a different number of installments than installmentsTotal: make them match.',
-  cannot_skip_financing:
-    'A financing installment cannot be skipped: it is owed. Confirm it when it is paid, or cancel the financing if the plan ended early.',
   activity_exists:
     'An activity already uses that name. Reuse it: activities partition the finances, duplicates defeat that.',
   activity_regime_fixed:
@@ -281,8 +299,6 @@ export const GUIDANCE: Readonly<Record<string, string>> = {
     'No such operation for this user. Get a current id from list_investment_operations: an id from an earlier answer may already be gone.',
   amount_or_unit_price:
     'An operation carries either a total amount or a unit price, not both: passing both would state two different totals. Pick the one the user actually gave.',
-  asset_exists:
-    'That name is taken, or that instrument is already held under another name. Reuse it: one instrument held twice would split the position in half.',
   asset_is_quoted:
     'This asset follows a price source, so its price comes from the market: a hand-typed one would be a second answer to the same question. Only an asset declared without a source takes set_price.',
   levy_has_settlements:

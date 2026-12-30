@@ -2,19 +2,20 @@ import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
 import { closeShare } from '@abacus/core/services/advances'
 import { createActivity } from '@abacus/core/services/catalog'
-import { confirmNextOccurrence, createSubscription } from '@abacus/core/services/commitments'
 import { declareInvoice } from '@abacus/core/services/invoices'
 import { refundShare } from '@abacus/core/services/movements'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
+  confirmOccurrence,
   contextFor,
   correctMovement,
   createAccount,
   createActor,
   createCard,
   createCategory,
+  createSubscription,
   declareMovement,
   movements,
   Refusal,
@@ -132,15 +133,15 @@ async function ledger(person = me) {
   // Paid in March, about February.
   const mission = await receive('09', 4, client.id, { activityId: freelance.id, accrualMonth: '2026-02' })
 
-  const gym = await createSubscription(userId, {
+  const { commitment: gym } = await createSubscription(person, {
     label: 'Gym membership',
-    actorId: host.id,
+    actor: { id: host.id },
     accountId: checking.id,
-    amount: 32,
+    amount: '32',
     periodUnit: 'month',
     firstDueOn: '2026-03-10',
   })
-  const occurrence = (await confirmNextOccurrence(userId, gym.id)).movement
+  const occurrence = (await confirmOccurrence(person, { id: gym.id })).movement
   const forGym = await receive('11', 8, parent.id, { reservesCommitmentId: gym.id })
   const invoice = await declareInvoice(userId, {
     activityId: freelance.id,
@@ -406,7 +407,7 @@ test('a movement says what it is tied to, what came back of it, and what it pays
   assert.equal((await read('forGym')).reservesCommitmentId, l.gym.id)
 
   // Received before it is due, the money pays the next occurrence.
-  const { movement: next } = await confirmNextOccurrence(me.userId, l.gym.id)
+  const { movement: next } = await confirmOccurrence(me, { id: l.gym.id })
   const [drawing] = (await movements(me, { ids: [next.id] })).movements
   assert.deepEqual(drawing?.drawn, eur('8.00'))
 })

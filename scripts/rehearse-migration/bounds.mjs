@@ -6,6 +6,11 @@
 // schemas of the entries themselves (packages/application/src/gestures). The
 // test goes through every gesture: a field that is neither here nor in
 // NOT_STORED fails it.
+//
+// A commitment is corrected without its name, its period or its schedule being
+// refused for what they were before they had bounds. What only its declaration
+// refuses, with the code `lifted` names, is therefore told apart. Any other
+// refusal counts, the correction's own included.
 
 const field = (table, column, ...fields) => ({ table, column, fields })
 /** Postgres gives a decimal as a text, and these fields take a number. */
@@ -17,6 +22,9 @@ const onCard = (name) => [`card.create.${name}`, `card.edit.${name}`]
 const onCategory = (name) => [`category.create.${name}`, `category.edit.${name}`]
 const onCheck = (name) => [`balance-check.record.${name}`, `balance-check.correct.${name}`]
 const onMovement = (name) => [`movement.declare.${name}`, `movement.correct.${name}`]
+/** What every commitment is declared with, or only the two that pay someone. */
+const onCommitment = (name) => [...onPayment(name), `investment-plan.create.${name}`]
+const onPayment = (name) => [`subscription.create.${name}`, `financing.create.${name}`]
 
 export const BOUNDS = [
   field('ledger.account', 'name', ...onAccount('name')),
@@ -48,10 +56,17 @@ export const BOUNDS = [
   field('ledger.balance_check', 'declared_balance', ...onCheck('declaredBalance')),
   field('ledger.balance_check', 'note', ...onCheck('note')),
 
-  field('ledger.movement', 'happened_on', ...onMovement('happenedOn')),
+  field('ledger.movement', 'happened_on', ...onMovement('happenedOn'), 'occurrence.confirm.happenedOn'),
   field('ledger.movement', 'purchased_on', ...onMovement('happenedOn')),
   field('ledger.movement', 'accrual_month', ...onMovement('accrualMonth')),
-  field('ledger.movement', 'amount', ...onMovement('amount'), ...onMovement('eurAmount')),
+  field(
+    'ledger.movement',
+    'amount',
+    ...onMovement('amount'),
+    ...onMovement('eurAmount'),
+    'occurrence.confirm.amount',
+    'occurrence.confirm.eurAmount',
+  ),
   field('ledger.movement', 'original_amount', ...onMovement('amount')),
   field('ledger.movement', 'currency', ...onMovement('currency')),
   field('ledger.movement', 'original_currency', ...onMovement('currency')),
@@ -67,6 +82,87 @@ export const BOUNDS = [
                                         'amount', amount::text)) as value
       from advance_share where movement_id is not null group by movement_id`,
   },
+
+  { ...field('commitments.commitment', 'label', ...onCommitment('label')), lifted: 'bad_label' },
+  field('commitments.commitment', 'label', 'commitment.edit.label'),
+  field('commitments.commitment', 'direction', 'subscription.create.direction'),
+  field(
+    'commitments.commitment',
+    'amount',
+    'subscription.create.amount',
+    'investment-plan.create.amount',
+    'commitment.change-price.amount',
+  ),
+  field('commitments.commitment', 'currency', ...onPayment('currency'), 'commitment.change-price.currency'),
+  field('commitments.commitment', 'period_unit', ...onCommitment('periodUnit'), 'commitment.edit.periodUnit'),
+  {
+    ...numeric('commitments.commitment', 'period_count', ...onCommitment('periodCount')),
+    lifted: 'bad_period',
+  },
+  numeric('commitments.commitment', 'period_count', 'commitment.edit.periodCount'),
+  field(
+    'commitments.commitment',
+    'next_due_on',
+    ...onCommitment('firstDueOn'),
+    'occurrence.confirm.dueOn',
+    'occurrence.skip.dueOn',
+  ),
+  field('commitments.commitment', 'judgment', 'subscription.create.judgment', 'subscription.judge.judgment'),
+  field(
+    'commitments.commitment',
+    'judgment_note',
+    'subscription.create.judgmentNote',
+    'subscription.judge.note',
+  ),
+  field(
+    'commitments.commitment',
+    'engaged_until',
+    'subscription.create.engagedUntil',
+    'commitment.edit.engagedUntil',
+  ),
+  {
+    ...numeric('commitments.commitment', 'installments_total', 'financing.create.installmentsTotal'),
+    lifted: 'schedule_too_long',
+  },
+  field('commitments.commitment', 'total_amount', 'financing.create.totalAmount'),
+  field('commitments.commitment', 'cancelled_on', 'commitment.cancel.effectiveOn'),
+  field(
+    'commitments.commitment_event',
+    'occurred_on',
+    'commitment.change-account.effectiveOn',
+    'commitment.change-price.effectiveOn',
+  ),
+  // A schedule is declared whole: one value per financing.
+  {
+    ...field('commitments.financing_installment', 'amount', 'financing.create.installments'),
+    lifted: 'schedule_too_long',
+    query: `
+      select commitment_id::text as id,
+             json_agg(json_build_object('dueOn', due_on::text, 'amount', amount::text)) as value
+      from commitments.financing_installment group by commitment_id`,
+  },
+  // So are the shares of a commitment.
+  {
+    ...field('advance_share', 'amount', ...onPayment('refundShares'), 'commitment.edit.refundShares'),
+    query: `
+      select commitment_id::text as id,
+             json_agg(json_build_object('debtor', json_build_object('id', debtor_actor_id),
+                                        'amount', amount::text, 'perOccurrence', per_occurrence)) as value
+      from advance_share where commitment_id is not null group by commitment_id`,
+  },
+  // The line a person has in front of them is told by its day, and paid what it says.
+  field('commitments.financing_installment', 'due_on', 'occurrence.confirm.dueOn'),
+  field('commitments.financing_installment', 'amount', 'occurrence.confirm.amount'),
+  field('investment_operation', 'quantity', 'occurrence.confirm.quantity'),
+  field('investment_operation', 'amount', 'occurrence.confirm.investedAmount'),
+  // A revision sends the whole schedule back, each line by its id.
+  {
+    ...field('commitments.financing_installment', 'amount', 'financing.revise-schedule.installments'),
+    query: `
+      select commitment_id::text as id,
+             json_agg(json_build_object('id', id, 'dueOn', due_on::text, 'amount', amount::text)) as value
+      from commitments.financing_installment group by commitment_id`,
+  },
 ]
 
 /** The fields that no stored value can be read against, and why. */
@@ -79,6 +175,10 @@ export const NOT_STORED = {
   'check-gap.settle.actor': 'names an actor, whose name is read where it is kept',
   'movement.declare.refundedBy': 'names only the incomes being linked, not those already linked',
   'movement.correct.refundedBy': 'names only the incomes being linked, not those already linked',
+  'subscription.create.actor': 'names an actor, whose name is read where it is kept',
+  'financing.create.actor': 'names an actor, whose name is read where it is kept',
+  'commitment.edit.actor': 'names an actor, whose name is read where it is kept',
+  'investment-plan.create.asset': 'names an asset, which no entry corrects yet',
 }
 
 function schemaOf({ entries }, path) {
@@ -86,20 +186,34 @@ function schemaOf({ entries }, path) {
   return entries.find(({ entryName }) => entryName === path.slice(0, at)).input.shape[path.slice(at + 1)]
 }
 
-/** Whether one of the entries that write this column would refuse the value it holds. */
-export function isRefused(application, { fields, read = (value) => value }, value) {
-  return fields.some((path) => !schemaOf(application, path).safeParse(read(value)).success)
+/** The codes the entries that write this column refuse the value it holds with: none when they all take it. */
+function refusalsOf(application, { fields, read = (value) => value }, value) {
+  return fields.flatMap((path) => {
+    const { error } = schemaOf(application, path).safeParse(read(value))
+    return error ? error.issues.map(({ params }) => params?.refusal ?? 'invalid_input') : []
+  })
 }
 
-/** The rows that hold a value the entries refuse, as `<table>.<column> <id>`. */
+/** Whether one of the entries that write this column would refuse the value it holds. */
+export const isRefused = (application, bound, value) => refusalsOf(application, bound, value).length > 0
+
+/** Whether they refuse it for nothing but the bound a correction lifts. */
+export const isLifted = (application, bound, value) =>
+  refusalsOf(application, bound, value).every((code) => code === bound.lifted)
+
+/**
+ * The rows that hold a value the entries refuse, as `<table>.<column> <id>`:
+ * those that can no longer be saved again, and those only a declaration refuses.
+ */
 export async function refusedValues(sql, application) {
-  const refused = []
+  const found = { refused: [], lifted: [] }
   for (const bound of BOUNDS) {
     const { table, column } = bound
     const query =
       bound.query ?? `select id::text, ${column}::text as value from ${table} where ${column} is not null`
     for (const { id, value } of await sql.unsafe(`${query} order by 1`))
-      if (isRefused(application, bound, value)) refused.push(`${table}.${column} ${id}`)
+      if (isRefused(application, bound, value))
+        found[isLifted(application, bound, value) ? 'lifted' : 'refused'].push(`${table}.${column} ${id}`)
   }
-  return refused
+  return found
 }

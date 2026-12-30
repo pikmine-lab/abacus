@@ -11,6 +11,7 @@ import {
 } from '../src/services/activityStatement.ts'
 import { createActivity, setActivityAccounts } from '../src/services/catalog.ts'
 import { createLevy, deleteLevy } from '../src/services/levies.ts'
+import { createFinancing, createSubscription } from './commitments.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 import { createAccount, createActor, createCategory, declareMovement } from './ledger.ts'
 
@@ -1566,4 +1567,34 @@ test('an account of one activity alone keeps saying who paid themselves', async 
   )
   assert.deepEqual(statement.payableToSelf.shared, [])
   assert.equal(statement.payableToSelf.amount, 3000)
+})
+
+test('an activity keeps aside what its commitments still take out before the month ends', async () => {
+  const user = await seedUser()
+  const activityId = await businessActivity(user, 'Freelance')
+  const accountId = await activityAccount(user, 'Checking', activityId)
+  const { id: actorId } = await createActor(user, { name: 'Provider' })
+  const own = { activityId, actorId, accountId, periodUnit: 'month' as const }
+  // Past its date on the day of the statement, and still not confirmed: it counts. Its September one does not.
+  await createSubscription(user, { ...own, label: 'Software', amount: 30.1, firstDueOn: '2026-08-05' })
+  // The August installment counts, the September one does not.
+  await createFinancing(user, {
+    ...own,
+    label: 'Laptop',
+    totalAmount: 400.4,
+    installmentsTotal: 2,
+    firstDueOn: '2026-08-25',
+  })
+  // What comes in is not a charge.
+  await createSubscription(user, {
+    ...own,
+    label: 'Retainer',
+    direction: 'incoming',
+    amount: 1000,
+    firstDueOn: '2026-08-10',
+  })
+
+  const statement = await activityStatement(user, activityId, 2026, '2026-08-15')
+
+  assert.equal(statement.payableToSelf.commitments, 230.3)
 })

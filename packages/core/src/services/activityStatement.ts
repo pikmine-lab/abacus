@@ -1,3 +1,5 @@
+import { pendingOccurrences } from '@abacus/commitments'
+import type { CalendarDate } from '@abacus/platform'
 import { db, type Executor } from '../db/client.ts'
 import { activitiesSharing, getActivity, getCategory } from '../db/datasources/catalog.ts'
 import { deleteNilReturn, insertNilReturn } from '../db/datasources/levies.ts'
@@ -84,7 +86,7 @@ import type {
   RevenueBasis,
   ThresholdMeasure,
 } from '../domain/types.ts'
-import { pendingOccurrencesOn } from './commitments.ts'
+import { commitmentLinksOf } from './commitmentLinks.ts'
 import { currentDayOf } from './day.ts'
 import { declareMovementIn } from './movements.ts'
 
@@ -1242,14 +1244,19 @@ async function buildStatement(
  * charge.
  */
 async function activityCommitmentsDue(userId: string, activityId: string, today: string): Promise<number> {
+  const sql = db()
   const horizon = endOfMonth(today)
-  const pending = await pendingOccurrencesOn(userId, today, horizon)
+  const window = { today: today as CalendarDate, until: horizon as CalendarDate }
+  const pending = await pendingOccurrences(sql, userId, window)
+  const links = await commitmentLinksOf(sql, userId)
   return pending
     .filter(
-      (o) =>
-        o.commitment.activityId === activityId && o.commitment.direction === 'outgoing' && o.dueOn <= horizon,
+      ({ commitment, dueOn }) =>
+        links.get(commitment.id)?.activityId === activityId &&
+        commitment.direction === 'outgoing' &&
+        dueOn <= horizon,
     )
-    .reduce((sum, o) => sum + o.amount, 0)
+    .reduce((sum, { amount }) => sum + Number(amount), 0)
 }
 
 /**

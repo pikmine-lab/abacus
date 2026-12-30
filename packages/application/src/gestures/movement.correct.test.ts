@@ -7,12 +7,16 @@ import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
+  commitments,
+  confirmOccurrence,
   contextFor,
   correctMovement,
   createAccount,
   createActor,
   createCategory,
+  createFinancing,
   declareMovement,
+  financingSchedule,
   listActors,
   movements,
   Refusal,
@@ -243,4 +247,40 @@ test('a movement is marked and unmarked after the fact, and a date fix keeps the
   const back = await corrected(movement.id, { ghost: false })
   assert.equal(back.ghost, false)
   assert.equal(await income(), '3200.00')
+})
+
+test('correcting what paid a line of a financing corrects the line, amount and day', async () => {
+  const checking = await createAccount(person, { name: 'Checking', behavior: 'payment' })
+  const { commitment } = await createFinancing(person, {
+    label: 'Kitchen',
+    actor: { name: 'Shop', create: true },
+    accountId: checking.id,
+    installmentsTotal: 3,
+    firstDueOn: '2026-02-01',
+    installments: [
+      { dueOn: '2026-02-01', amount: '1500' },
+      { dueOn: '2026-03-05', amount: '900' },
+      { dueOn: '2026-04-05', amount: '600' },
+    ],
+  })
+  const { movement } = await confirmOccurrence(person, { id: commitment.id })
+
+  // Typed 1500 instead of 1450, and debited two days late.
+  const fixed = await corrected(movement.id, { amount: '1450', happenedOn: '2026-02-03' })
+  assert.equal(fixed.commitmentId, commitment.id)
+
+  const { installments } = await financingSchedule(person, { id: commitment.id })
+  assert.deepEqual(
+    installments.map(({ dueOn, amount, movementId }) => [dueOn, amount.amount, movementId]),
+    [
+      ['2026-02-03', '1450.00', movement.id],
+      ['2026-03-05', '900.00', null],
+      ['2026-04-05', '600.00', null],
+    ],
+  )
+  const [financing] = (await commitments(person, {})).commitments
+  assert.deepEqual(
+    [financing?.totalAmount?.amount, financing?.progress?.paidAmount.amount, financing?.nextDueOn],
+    ['2950.00', '1450.00', '2026-03-05'],
+  )
 })

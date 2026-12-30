@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as application from '../../packages/application/src/index.ts'
-import { BOUNDS, isRefused, NOT_STORED } from './bounds.mjs'
+import { BOUNDS, isLifted, isRefused, NOT_STORED } from './bounds.mjs'
 
 const { entries } = application
 
@@ -76,4 +76,54 @@ test('an amount, a rate, a day and shares are read as the database gives them', 
   assert.equal(isRefused(application, shares, [share]), false)
   assert.equal(isRefused(application, shares, [{ ...share, amount: '0.00' }]), true)
   assert.equal(isRefused(application, shares, Array(101).fill(share)), true)
+})
+
+test('a commitment is read as the entries that declare one take it', () => {
+  const label = bound('commitments.commitment.label')
+  assert.equal(isRefused(application, label, 'x'.repeat(200)), false)
+  assert.equal(isRefused(application, label, 'x'.repeat(201)), true)
+  const period = bound('commitments.commitment.period_count')
+  assert.equal(isRefused(application, period, '120'), false)
+  assert.equal(isRefused(application, period, '1000'), true)
+
+  const schedule = bound('commitments.financing_installment.amount')
+  const line = { dueOn: '2026-02-28', amount: '10.00' }
+  assert.equal(isRefused(application, schedule, Array(1600).fill(line)), false)
+  assert.equal(isRefused(application, schedule, Array(1601).fill(line)), true)
+  assert.equal(isRefused(application, schedule, [{ ...line, dueOn: '20260-02-28' }]), true)
+
+  const shares = BOUNDS.findLast(({ table }) => table === 'advance_share')
+  const share = {
+    debtor: { id: 'a0000000-0000-4000-8000-000000000001' },
+    amount: '10.00',
+    perOccurrence: true,
+  }
+  assert.equal(isRefused(application, shares, [share]), false)
+  assert.equal(isRefused(application, shares, [{ ...share, amount: '0.00' }]), true)
+})
+
+test('what a commitment held before the bounds is told apart, as long as a correction takes it back', () => {
+  const line = { dueOn: '2026-02-28', amount: '10.00' }
+  const writtenBy = (path) => BOUNDS.find(({ fields }) => fields.includes(path))
+  const total = writtenBy('financing.create.installmentsTotal')
+  const schedule = writtenBy('financing.create.installments')
+  for (const [declared, corrected, value] of [
+    ['subscription.create.label', 'commitment.edit.label', 'x'.repeat(300)],
+    ['subscription.create.periodCount', 'commitment.edit.periodCount', '1000'],
+    ['financing.create.installments', 'financing.revise-schedule.installments', Array(1601).fill(line)],
+  ]) {
+    assert.equal(isLifted(application, writtenBy(declared), value), true, declared)
+    assert.equal(isRefused(application, writtenBy(corrected), value), false, corrected)
+  }
+  assert.equal(isLifted(application, total, '1601'), true)
+
+  // Refused for something else, on its own or beside the bound.
+  assert.equal(isLifted(application, total, '0'), false)
+  const misdated = { ...line, dueOn: '20260-02-28' }
+  assert.equal(isLifted(application, schedule, [misdated]), false)
+  assert.equal(isLifted(application, schedule, [...Array(1600).fill(line), misdated]), false)
+  assert.equal(isLifted(application, bound('ledger.category.name'), 'x'.repeat(201)), false)
+  const correction = writtenBy('commitment.edit.label')
+  assert.equal(isRefused(application, correction, 'x'.repeat(100_001)), true)
+  assert.equal(isLifted(application, correction, 'x'.repeat(100_001)), false)
 })

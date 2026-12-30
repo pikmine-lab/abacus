@@ -227,9 +227,8 @@ function saying(child, text) {
   })
 }
 
-/** What a rehearsal says of its migration, whether the branch adds one or not. */
-const MIGRATION =
-  "Migration : (aucune, cette branche n'en ajoute pas|\\d{4}_\\w+\\.sql(, \\d{4}_\\w+\\.sql)*, en \\d+ ms)\\."
+/** What a rehearsal says of the migrations since the version it goes over. */
+const MIGRATION = 'Migration : 0039_commitments\\.sql(, \\d{4}_\\w+\\.sql)*, en \\d+ ms\\.'
 
 test('the demo goes through, a second run beside it: everything is identical, nothing else is said', async () => {
   const child = start(backup)
@@ -257,6 +256,7 @@ test('the demo goes through, a second run beside it: everything is identical, no
         'Avancement des financements : identique',
         'Réserves et couvertures : identique',
         'Ce que disent les listes : identique',
+        'Paiements : identique',
         'Liens : identique',
         'Autres valeurs enregistrées : identique',
         'Valeurs que les nouvelles bornes refusent : aucune',
@@ -343,6 +343,95 @@ test('one link lost stops the delivery, though no balance moves', async () => {
   assert.match(last, REFUSED)
   assert.match(output, /^Soldes du jour : identique$/m)
   assert.match(output, /^Liens : 1 écart\n {2}movement\.category_id [0-9a-f-]{36}$/m)
+})
+
+test('a payment lost, one moved to another commitment and one added stop the delivery', async () => {
+  // The column of the movement keeps saying what it said: only the new table is wrong.
+  const from = branchWith(
+    'payments',
+    `with paid as (
+       select p.movement_id, row_number() over (order by p.movement_id) as n from commitments.payment p
+       where not exists (select from commitments.financing_installment i where i.movement_id = p.movement_id))
+     delete from commitments.payment p using paid where p.movement_id = paid.movement_id and paid.n = 1;
+     update commitments.payment p set commitment_id =
+       (select c.id from commitments.commitment c where c.id <> p.commitment_id order by c.id limit 1)
+     where p.movement_id = (select movement_id from commitments.financing_installment
+                            where movement_id is not null order by movement_id limit 1);
+     insert into commitments.payment (movement_id, commitment_id)
+     select (select id from ledger.movement where commitment_id is null order by id limit 1),
+            (select id from commitments.commitment order by id limit 1);`,
+  )
+  const { code, output, last } = await rehearse(backup, { from })
+  assert.equal(code, 1, output)
+  assert.match(last, REFUSED)
+  assert.match(output, /^Liens : identique$/m)
+  assert.match(output, /^Paiements : 4 écarts$/m)
+  for (const gap of [
+    'movement [0-9a-f-]{36}, lien perdu',
+    'movement [0-9a-f-]{36}, lien vers un autre engagement',
+    'movement [0-9a-f-]{36}, lien ajouté',
+    'financing_installment [0-9a-f-]{36}, réglée par un mouvement qui ne paie pas son engagement',
+  ])
+    assert.match(output, new RegExp(`^ {2}${gap}$`, 'm'))
+})
+
+test('a schedule out of order falls next on its oldest line: told apart, and the delivery goes', async () => {
+  // As the version in service leaves it: what falls next is the first line of the contract still due.
+  const due = `select i.*, row_number() over (order by i.position) as n, count(*) over () as lines
+               from financing_installment i join commitment c on c.id = i.commitment_id
+               where c.label = 'Vélo électrique' and i.movement_id is null`
+  const file = await backupWith(
+    'disordered',
+    `update financing_installment i set due_on = other.due_on, amount = i.amount + due.n
+     from (${due}) due join (${due}) other on other.n = due.lines + 1 - due.n where i.id = due.id`,
+    `update commitment c set next_due_on = due.due_on, amount = due.amount
+     from (${due}) due where c.id = due.commitment_id and due.n = 1`,
+  )
+  const { code, output, last } = await rehearse(file)
+  assert.equal(code, 0, output)
+  assert.equal(last, 'Verdict : la livraison peut partir.')
+  for (const title of ['Coût mensuel', 'Avancement des financements', 'Ce que disent les listes'])
+    assert.match(
+      output,
+      new RegExp(
+        `^${title} : identique\\n {2}à part, échéancier en désordre, .+ : 1 engagement\\n {4}engagement [0-9a-f-]{36}, utilisateur \\w+$`,
+        'm',
+      ),
+    )
+})
+
+test('a name, a period and a schedule over the new bounds are told apart: a correction takes them back', async () => {
+  const file = await backupWith(
+    'lifted',
+    `update commitment set label = repeat('x', 300)
+     where id = (select id from commitment where kind = 'subscription' order by id limit 1)`,
+    `update commitment set period_count = 1000
+     where id = (select id from commitment where kind = 'subscription' order by id desc limit 1)`,
+    `with financing as (select id from commitment where label = 'Vélo électrique'),
+     added as (
+       insert into financing_installment (commitment_id, position, due_on, amount)
+       select financing.id, 100 + n, date '2040-01-01' + n, 1 from financing, generate_series(1, 1601) n
+       returning commitment_id)
+     update commitment c set installments_total = c.installments_total + 1601, total_amount = c.total_amount + 1601
+     from financing where c.id = financing.id`,
+  )
+  const { code, output, last } = await rehearse(file)
+  assert.equal(code, 0, output)
+  assert.equal(last, 'Verdict : la livraison peut partir.')
+  assert.match(
+    output,
+    new RegExp(
+      `^Valeurs que les nouvelles bornes refusent : aucune\\n {2}à part, .+ : 4 valeurs\\n${[
+        'commitment\\.label',
+        'commitment\\.period_count',
+        'commitment\\.installments_total',
+        'financing_installment\\.amount',
+      ]
+        .map((column) => ` {4}commitments\\.${column} [0-9a-f-]{36}`)
+        .join('\\n')}$`,
+      'm',
+    ),
+  )
 })
 
 test('a note too long and a blank name, which nothing refused until now, stop the delivery', async () => {
@@ -442,11 +531,11 @@ test('a backup older than the version in service is brought to it first, one alr
 
   const migrated = await backupWith(
     'migrated',
-    `insert into schema_migrations (name) values ('9998_later.sql')`,
+    `insert into schema_migrations (name) values ('0039_commitments.sql')`,
   )
   const refused = await rehearse(migrated)
   assert.equal(refused.code, 2, refused.output)
-  assert.match(refused.output, /^Cette sauvegarde est déjà passée par 9998_later\.sql\.$/m)
+  assert.match(refused.output, /^Cette sauvegarde est déjà passée par 0039_commitments\.sql\.$/m)
 })
 
 test('a server that is not the local container is refused before anything is written', async () => {
@@ -480,7 +569,7 @@ for (const [signal, code] of [
 
 test('nothing is left, and no output said a name or an amount', async () => {
   assert.deepEqual(await leftovers(), [])
-  assert.ok(outputs.length >= 19)
+  assert.ok(outputs.length >= 22)
   for (const output of outputs) assertSaysNothing(output)
   assert.ok(existsSync(backup), 'the backup is the person’s: it stays')
 })

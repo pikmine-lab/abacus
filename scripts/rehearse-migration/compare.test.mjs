@@ -3,7 +3,8 @@ import { test } from 'node:test'
 import { compare, isClean, report } from './compare.mjs'
 
 const [CURRENT, SHARES] = ['a0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000002']
-const MOVEMENT = 'b0000000-0000-4000-8000-000000000001'
+const [MOVEMENT, PAYMENT] = ['b0000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-000000000002']
+const LINE = 'f0000000-0000-4000-8000-000000000001'
 const [RENT, SOFA] = ['c0000000-0000-4000-8000-000000000001', 'c0000000-0000-4000-8000-000000000002']
 
 /** A subscription and a financing under way, as each version reads them. */
@@ -26,7 +27,6 @@ function commitments() {
         cardId: 'd1',
         assetId: null,
         targetAccountId: null,
-        remainingDueEur: null,
       },
     },
     {
@@ -39,7 +39,7 @@ function commitments() {
         paidTotal: '33.33',
         remainingDue: '66.67',
         nextDueOn: '2026-03-05',
-        nextAmount: '33.33',
+        amount: '33.33',
       },
       reserve: { received: '50.00', drawn: '33.33', remaining: '16.67', releasedOn: null },
       coverage: { covered: '33.33', ahead: '16.67', refunds: null },
@@ -52,7 +52,6 @@ function commitments() {
         cardId: null,
         assetId: 'e1',
         targetAccountId: SHARES,
-        remainingDueEur: 66.67,
       },
     },
   ]
@@ -85,6 +84,7 @@ function before() {
     tables: {
       movement: { links: ['category_id'], rows: { [MOVEMENT]: { links: ['c1'], rest: 'digest' } } },
     },
+    payments: { commitments: { [PAYMENT]: SOFA }, astray: [] },
   }
 }
 
@@ -165,7 +165,7 @@ test('anything else that moves on a commitment is a gap, named by the commitment
     ['Avancement des financements', 1, (c) => (c.progress.paidTotal = '33.34')],
     ['Avancement des financements', 1, (c) => (c.progress.remainingDue = '66.66')],
     ['Avancement des financements', 1, (c) => (c.progress.nextDueOn = '2026-03-06')],
-    ['Avancement des financements', 1, (c) => (c.progress.nextAmount = '33.34')],
+    ['Avancement des financements', 1, (c) => (c.progress.amount = '33.34')],
     ['Avancement des financements', 1, (c) => (c.progress = null)],
     ['Réserves et couvertures', 1, (c) => (c.reserve.remaining = '16.68')],
     ['Réserves et couvertures', 1, (c) => (c.reserve = null)],
@@ -181,7 +181,6 @@ test('anything else that moves on a commitment is a gap, named by the commitment
     ['Ce que disent les listes', 1, (c) => (c.listed.settledOn = '2026-02-01')],
     ['Ce que disent les listes', 1, (c) => (c.listed.assetId = null)],
     ['Ce que disent les listes', 1, (c) => (c.listed.targetAccountId = CURRENT)],
-    ['Ce que disent les listes', 1, (c) => (c.listed.remainingDueEur = 66.66)],
   ]
   for (const [title, at, change] of changes) {
     const changed = after()
@@ -191,6 +190,77 @@ test('anything else that moves on a commitment is a gap, named by the commitment
       [title]: [`engagement ${id}, utilisateur user-1`],
     })
   }
+})
+
+/** The sofa, whose second line is due before the one the contract puts first: what falls next changes. */
+function outOfOrder() {
+  const changed = after()
+  const sofa = changed.people[0].commitments[1]
+  sofa.oldestDue = { dueOn: '2026-02-20', amount: '40.00' }
+  Object.assign(sofa.progress, { nextDueOn: '2026-02-20', amount: '40.00' })
+  sofa.listed.nextDueOn = '2026-02-20'
+  sofa.monthly = '40.00'
+  return { changed, sofa }
+}
+
+test('a schedule out of order falls next on its oldest line: told apart, by the commitment', () => {
+  const { changed } = outOfOrder()
+  const checks = compare(before(), changed)
+  assert.deepEqual(gapsOf(checks), {})
+  assert.equal(isClean(checks), true)
+  for (const title of ['Coût mensuel', 'Avancement des financements', 'Ce que disent les listes'])
+    assert.match(
+      report(checks),
+      new RegExp(
+        `^${title} : identique\\n {2}à part, échéancier en désordre, .+ : 1 engagement\\n {4}engagement ${SOFA}, utilisateur user-1$`,
+        'm',
+      ),
+    )
+  assert.doesNotMatch(report(checks), /40\.00|2026/)
+})
+
+test('beside an out of order schedule, any other change is a gap', () => {
+  const changes = [
+    ['Avancement des financements', (c) => (c.progress.paid = 2)],
+    ['Avancement des financements', (c) => (c.progress.remainingDue = '66.66')],
+    ['Ce que disent les listes', (c) => (c.listed.accountId = SHARES)],
+    ['Coût mensuel', (c) => (c.monthly = '40.05')],
+    ['Réserves et couvertures', (c) => (c.coverage.covered = '33.34')],
+  ]
+  for (const [title, change] of changes) {
+    const { changed, sofa } = outOfOrder()
+    change(sofa)
+    assert.deepEqual(gapsOf(compare(before(), changed)), {
+      [title]: [`engagement ${SOFA}, utilisateur user-1`],
+    })
+  }
+  // What falls next is neither what it was, nor the oldest line.
+  const { changed, sofa } = outOfOrder()
+  sofa.oldestDue = { dueOn: '2026-02-19', amount: '40.00' }
+  assert.deepEqual(Object.keys(gapsOf(compare(before(), changed))), [
+    'Coût mensuel',
+    'Avancement des financements',
+    'Ce que disent les listes',
+  ])
+})
+
+test('a payment lost, moved to another commitment or added names its movement, a line paid by another its own', () => {
+  const changes = [
+    [{ commitments: {}, astray: [] }, [`movement ${PAYMENT}, lien perdu`]],
+    [
+      { commitments: { [PAYMENT]: RENT }, astray: [LINE] },
+      [
+        `movement ${PAYMENT}, lien vers un autre engagement`,
+        `financing_installment ${LINE}, réglée par un mouvement qui ne paie pas son engagement`,
+      ],
+    ],
+    [
+      { commitments: { [PAYMENT]: SOFA, [MOVEMENT]: RENT }, astray: [] },
+      [`movement ${MOVEMENT}, lien ajouté`],
+    ],
+  ]
+  for (const [payments, gaps] of changes)
+    assert.deepEqual(gapsOf(compare(before(), { ...after(), payments })), { Paiements: gaps })
 })
 
 test('a commitment that is gone, or that appears, is a gap in every check of commitments', () => {
@@ -274,4 +344,15 @@ test('a long list of gaps is cut, and says how many are left', () => {
   assert.match(text, /^Liens : 23 écarts$/m)
   assert.match(text, /^ {2}et 3 autres$/m)
   assert.equal(text.split('\n').length, 22)
+})
+
+test('what is told apart is named under its check, and stops nothing', () => {
+  const rows = Array.from({ length: 21 }, (_, i) => `commitments.commitment.label ${i}`)
+  const checks = [{ title: 'Bornes', gaps: [], apart: { bounds: rows }, none: 'aucune', some: 'valeur' }]
+  assert.equal(isClean(checks), true)
+  assert.match(
+    report(checks),
+    /^Bornes : aucune\n {2}à part, .+ : 21 valeurs\n {4}commitments\.commitment\.label 0\n(.+\n){19} {4}et 1 autre$/,
+  )
+  assert.equal(report([{ ...checks[0], apart: { bounds: [] } }]), 'Bornes : aucune')
 })

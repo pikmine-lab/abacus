@@ -1,6 +1,6 @@
 import type { Steps } from '@abacus/use-case-language'
 import type { Locator } from 'playwright'
-import { moneyOf, typed, type WebContext } from './context.ts'
+import { gestureRefusal, moneyOf, typed, type WebContext } from './context.ts'
 import { correctionRefusal, escaped, isoDay, shortDate } from './ledger.ts'
 
 type ShareRef = Parameters<Steps['removeShare']>[0]
@@ -37,7 +37,7 @@ export function advancesSteps({ page, visit, pickDate, env }: WebContext): Parti
 
   /**
    * Sends a plain form, whose action answers with the page refreshed, or
-   * comes back to it with its refusal in the address.
+   * comes back to it with its refusal.
    */
   async function sent(submit: Locator): Promise<void> {
     await Promise.all([
@@ -45,8 +45,8 @@ export function advancesSteps({ page, visit, pickDate, env }: WebContext): Parti
       submit.click(),
     ])
     await page.waitForLoadState('networkidle')
-    const refusal = new URL(page.url()).searchParams.get('error')
-    if (refusal) throw new Error(refusal)
+    const refusal = gestureRefusal(page)
+    if (await refusal.count()) throw new Error(await refusal.innerText())
   }
 
   /** Opens a claim's plan, in the panel its menu opens. */

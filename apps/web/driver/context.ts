@@ -40,6 +40,12 @@ export function moneyOf(text: string): Money {
 /** A decimal string as a French keyboard types it. */
 export const typed = (money: Money) => money.amount.replace('.', ',')
 
+/**
+ * Why the last gesture of a plain form was refused, as its page says it. Told
+ * by its markup: an open menu hides the page from whoever looks for a role.
+ */
+export const gestureRefusal = (page: Page) => page.locator('main [role="alert"]')
+
 /** What Next renders in place of a page whose server code threw. */
 const CRASHED = /This page couldn.t load|Application error/
 

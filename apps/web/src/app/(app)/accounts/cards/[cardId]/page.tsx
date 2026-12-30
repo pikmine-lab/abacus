@@ -3,11 +3,11 @@ import {
   cardStatements,
   cards as cardsOf,
   categories as categoriesOf,
+  commitments as commitmentsOf,
   listActors,
   movements as movementsOf,
 } from '@abacus/application'
 import { listActivities } from '@abacus/core/services/catalog'
-import { listCommitmentsWithProgress, monthlyEquivalentEur } from '@abacus/core/services/commitments'
 import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { BankCard } from '@/components/bank-card'
@@ -46,20 +46,21 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
   if (!card) notFound()
   const deferred = card.debitMode === 'deferred'
 
-  const [accounts, { actors }, categories, activities, paid, { statements }, commitments] = await Promise.all(
-    [
+  const [accounts, { actors }, categories, activities, paid, { statements }, { commitments: billed }] =
+    await Promise.all([
       accountsOf(context, {}),
       listActors(context, {}),
       categoriesOf(context, {}),
       listActivities(userId),
       deferred ? null : movementsOf(context, { cardId, totals: true }),
       deferred ? cardStatements(context, { cardId }) : Promise.resolve({ statements: [] }),
-      listCommitmentsWithProgress(userId),
-    ],
-  )
+      // Running ones only: a cancelled one, or a financing whose last
+      // installment is paid, needs the card no more.
+      commitmentsOf(context, { cardId, sort: { field: 'next', direction: 'asc' } }),
+    ])
   const account = accounts.find((a) => a.id === card.accountId)
   const pageOf = async ({ movements, next }: Awaited<ReturnType<typeof movementsOf>>) => ({
-    rows: await movementRows(userId, movements, { accounts, actors, categories, cards }),
+    rows: await movementRows(context, movements, { accounts, actors, categories, cards }),
     next,
   })
   const [purchases, purchasesOf] = await Promise.all([
@@ -78,9 +79,6 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
   const cardAccounts = accounts
     .filter((a) => a.behavior === 'payment' && !a.closedOn)
     .map((a) => ({ id: a.id, name: a.name }))
-  // The list holds running commitments only: a cancelled one, or a financing
-  // whose last installment is paid, needs the card no more.
-  const billed = commitments.filter((c) => c.cardId === cardId)
 
   const month = now.slice(0, 7)
   const nextDebit = card.pending[0]
@@ -256,11 +254,12 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
                     <span className="text-[11.5px] text-faint">
                       {t('cardPage.nextOn', { date: format.date(c.nextDueOn) })}
                       {c.progress &&
-                        ` · ${t('cardPage.installmentsPaid', { paid: c.progress.paidInstallments, total: c.installmentsTotal ?? 0 })}`}
+                        ` · ${t('cardPage.installmentsPaid', { paid: c.progress.paid, total: c.installmentsTotal ?? 0 })}`}
                     </span>
                   </div>
+                  {/* Zero while no rate of its currency was ever stored. */}
                   <span className="ml-auto shrink-0 font-mono text-[13px] tabular">
-                    −{format.eur(monthlyEquivalentEur(c), 2)}
+                    −{format.eur(c.monthlyEur?.amount ?? 0, 2)}
                     <span className="text-[11px] text-faint"> {t('cardPage.perMonth')}</span>
                   </span>
                 </div>

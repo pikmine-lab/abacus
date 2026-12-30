@@ -1,5 +1,7 @@
 {
   "tables": {
+    "commitments.commitment": ["packages/core/src/db/datasources/commitmentLinks.ts"],
+    "commitments.payment": ["packages/core/src/db/datasources/movements.ts"],
     "ledger.account": [
       "packages/core/src/db/datasources/accounts.ts",
       "packages/core/src/db/datasources/investments.ts"
@@ -9,7 +11,6 @@
       "packages/core/src/db/datasources/measures.ts",
       "packages/core/src/db/datasources/reports.ts"
     ],
-    "ledger.card": ["packages/core/src/db/datasources/cards.ts"],
     "ledger.cash_entry": ["packages/core/src/db/datasources/investments.ts"],
     "ledger.category": [
       "packages/core/src/db/datasources/catalog.ts",
@@ -30,8 +31,11 @@
     "market.instrument_price": ["packages/core/src/db/datasources/investments.ts"],
     "market.instrument_quote": ["packages/core/src/db/datasources/investments.ts"]
   },
-  "columns": [],
+  "columns": ["ledger.movement.commitment_id"],
   "schemaLogic": [
+    "commitments.commitment has the CHECK commitment_amount_check",
+    "commitments.commitment has the CHECK commitment_judgment_check",
+    "commitments.financing_installment has the CHECK financing_installment_amount_check",
     "ledger.movement has the generated column counted_in_month",
     "ledger.movement has the generated column kind"
   ],
@@ -42,17 +46,6 @@
     "share.drop-plan",
     "share.refund",
     "share.close",
-    "subscription.create",
-    "subscription.judge",
-    "investment-plan.create",
-    "financing.create",
-    "financing.revise-schedule",
-    "occurrence.confirm",
-    "occurrence.skip",
-    "commitment.edit",
-    "commitment.change-account",
-    "commitment.change-price",
-    "commitment.cancel",
     "invoice.declare",
     "invoice.correct",
     "invoice.remind",
@@ -93,8 +86,6 @@
     "overview",
     "flows",
     "claims.open",
-    "commitments",
-    "financing.schedule",
     "activities",
     "invoices",
     "activity.statement",

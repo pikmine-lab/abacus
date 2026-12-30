@@ -4,12 +4,6 @@ import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
 import { closeShare } from '../src/services/advances.ts'
 import { createActivity } from '../src/services/catalog.ts'
-import {
-  confirmNextOccurrence,
-  createFinancing,
-  createSubscription,
-  financingSchedule,
-} from '../src/services/commitments.ts'
 import { declareInvoice } from '../src/services/invoices.ts'
 import {
   type LinkFilters,
@@ -24,6 +18,7 @@ import {
   type DeclareMovementInput,
   refundShare,
 } from '../src/services/movements.ts'
+import { confirmOccurrence, createFinancing, createSubscription } from './commitments.ts'
 import { seedUser, setupDb, shareOf, teardownDb, truncateAll } from './helpers.ts'
 import { createAccount, createActor, createCard, declareMovement, deleteMovement } from './ledger.ts'
 
@@ -350,44 +345,25 @@ test('an expense takes the incomes that already paid it back, and is refunded on
   assert.deepEqual({ ...refund }, { amount: '45.00', targetAccountId: f.account.id })
 })
 
-test('a deleted movement frees its installment, its operation and its shares', async () => {
+test('a deleted movement frees its operation and its shares', async () => {
   const f = await fixture()
-  const sofa = await createFinancing(f.user, {
-    label: 'Sofa',
-    actorId: f.shop.id,
-    accountId: f.account.id,
-    totalAmount: 900,
-    installmentsTotal: 3,
-    firstDueOn: '2026-01-26',
-  })
-  const { movement } = await confirmNextOccurrence(f.user, sofa.id)
-  await correctMovement(f.user, movement.id, { refundShares: [{ debtorActorId: f.client.id, amount: 50 }] })
+  const movement = await declareMovement(
+    f.user,
+    f.expense({ refundShares: [{ debtorActorId: f.client.id, amount: 30 }] }),
+  )
   const broker = await createAccount({ userId: f.user, name: 'Broker', behavior: 'investment' })
   const [operation] = await db()<[{ id: string }]>`
     insert into investment_operation (user_id, account_id, type, amount, operated_on, movement_id)
     values (${f.user}, ${broker.id}, 'fee', 5, '2026-01-26', ${movement.id}) returning id
   `
 
-  const nextDue = async () => {
-    const [plan] = await db()<
-      [{ nextDueOn: string }]
-    >`select next_due_on from commitment where id = ${sofa.id}`
-    return plan.nextDueOn
-  }
-  assert.equal(await nextDue(), '2026-02-26')
-
   // Before the row goes: the foreign keys would do part of it, and hide that it was not done.
   await db().begin((tx) => releaseMovement(tx, f.user, movement.id))
-  assert.equal((await financingSchedule(f.user, sofa.id))[0]?.movementId, null)
   const [freed] = await db()`select movement_id from investment_operation where id = ${operation.id}`
   assert.deepEqual({ ...freed }, { movementId: null })
   assert.equal((await db()`select from advance_share where movement_id = ${movement.id}`).length, 0)
-  assert.equal(await nextDue(), '2026-01-26')
 
   await deleteMovement(f.user, movement.id)
-  // The plan is back on the installment that is owed again.
-  const again = await confirmNextOccurrence(f.user, sofa.id)
-  assert.equal(again.movement.happenedOn, '2026-01-26')
 })
 
 test('refunded_movement: an advance keeps its refund, its shares and its row', async () => {
@@ -429,7 +405,7 @@ async function linked(as?: string) {
   const backShare = await shareOf(back.id)
   const stopped = await declareMovement(f.user, f.expense(owes(20)))
   await closeShare(f.user, await shareOf(stopped.id))
-  const { movement: occurrence } = await confirmNextOccurrence(f.user, f.gym.id)
+  const occurrence = await confirmOccurrence(f.user, f.gym.id)
   const movements = {
     open: f.advance,
     back,
@@ -543,7 +519,7 @@ test('a listed movement says what came back of it, what it drew, and what it pay
 test('an occurrence draws from what was received for its commitment, a refund of the total names it', async () => {
   const f = await fixture()
   await declareMovement(f.user, f.income({ happenedOn: '2026-01-02', reservesCommitmentId: f.gym.id }))
-  const { movement: occurrence } = await confirmNextOccurrence(f.user, f.gym.id)
+  const occurrence = await confirmOccurrence(f.user, f.gym.id)
   const sofa = await createFinancing(f.user, {
     label: 'Sofa',
     actorId: f.shop.id,

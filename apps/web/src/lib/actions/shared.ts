@@ -1,6 +1,6 @@
-import { contextFor, createActor, listActors, Refusal } from '@abacus/application'
+import { contextFor, createActor, decimalText, listActors, Refusal } from '@abacus/application'
+import type { PeriodUnit } from '@abacus/application/vocabulary'
 import { auth } from '@abacus/auth'
-import type { PeriodUnit } from '@abacus/core/domain'
 import { DomainError } from '@abacus/core/domain/errors'
 import { revalidatePath } from 'next/cache'
 import { headers } from 'next/headers'
@@ -142,18 +142,41 @@ export interface Numbers {
   num(key: string): number
   /** An amount left empty is an absence, not a zero. */
   optNum(key: string): number | undefined
+  /**
+   * The same as the plain decimal text the application layer takes, digit for
+   * digit as typed. What is not a number comes back as it was read, for the
+   * gesture to refuse under its own code.
+   */
+  text(raw: string): string
+  amount(key: string): string
+  optAmount(key: string): string | undefined
 }
+
+const PLAIN_DECIMAL = /^-?(0|[1-9]\d*)(\.\d+)?$/
 
 export async function numbersOf(formData: FormData): Promise<Numbers> {
   const parts = new Intl.NumberFormat(INTL_LOCALE[await getLocale()]).formatToParts(1234.5)
   const group = parts.find((part) => part.type === 'group')?.value ?? ''
   const decimal = parts.find((part) => part.type === 'decimal')?.value ?? '.'
-  const parse = (raw: string) => {
+  const read = (raw: string) => {
     const text = raw.replace(/[\s\u202f\u00a0]/g, '')
-    return Number((group ? text.replaceAll(group, '') : text).replace(decimal, '.'))
+    return (group ? text.replaceAll(group, '') : text).replace(decimal, '.')
+  }
+  const parse = (raw: string) => Number(read(raw))
+  const text = (raw: string) => {
+    const said = read(raw)
+    if (said === '' || PLAIN_DECIMAL.test(said)) return said
+    // Written another way, such as ".5" or "007".
+    const value = Number(said)
+    return Number.isFinite(value) ? decimalText(value) : said
   }
   const num = (key: string) => parse(String(formData.get(key) ?? ''))
-  return { parse, num, optNum: (key) => (opt(formData, key) === undefined ? undefined : num(key)) }
+  const amount = (key: string) => text(str(formData, key))
+  const unlessEmpty =
+    <T>(of: (key: string) => T) =>
+    (key: string) =>
+      opt(formData, key) === undefined ? undefined : of(key)
+  return { parse, num, optNum: unlessEmpty(num), text, amount, optAmount: unlessEmpty(amount) }
 }
 
 export function str(formData: FormData, key: string): string {
@@ -193,37 +216,6 @@ export async function actorIdFromName(userId: string, name: string): Promise<str
 }
 
 /**
- * The shares a panel states, one row each: who by name, the euros its share
- * fields settled on, and on a financing whether it is owed on the total. A
- * row left blank states nothing; one with an amount and no name is refused
- * like any share without its debtor. Undefined when the block was not
- * offered, an empty list when every row was removed: the service then drops
- * the shares there were.
- */
-export async function sharesOf(
-  userId: string,
-  formData: FormData,
-  n: Awaited<ReturnType<typeof numbersOf>>,
-): Promise<{ debtorActorId: string; amount: number; perOccurrence: boolean }[] | undefined> {
-  if (formData.get('sharesField') === null) return undefined
-  const amounts = formData.getAll('shareAmount').map(String)
-  const totals = formData.getAll('shareOnTotal').map(String)
-  const shares = []
-  for (const [index, raw] of formData.getAll('shareDebtor').entries()) {
-    const name = String(raw).trim()
-    const amount = (amounts[index] ?? '').trim()
-    if (!name && !amount) continue
-    if (!name) throw new DomainError('advance_needs_actor', 'A share needs the actor who owes it')
-    shares.push({
-      debtorActorId: await actorIdFromName(userId, name),
-      amount: amount ? n.parse(amount) : Number.NaN,
-      perOccurrence: totals[index] !== '1',
-    })
-  }
-  return shares
-}
-
-/**
  * Every declaration moves a balance, a total or a due date, so every view is
  * stale afterwards. Listing the routes beats revalidating a tag per entity for
  * an app of this size: but it does have to list them all.
@@ -246,7 +238,8 @@ export function refreshAll() {
 /**
  * Where to send an error that cannot be shown in place (actions returning
  * void, submitted from a plain form). The caller passes its own pathname, so
- * the same action serves the pages that share these forms.
+ * the same action serves the pages that share these forms, each showing the
+ * error with `RefusedGesture`.
  */
 export function errorRedirect(formData: FormData, message: string): never {
   const back = returnPath(str(formData, 'back'), '/recurring-expenses')
@@ -256,17 +249,15 @@ export function errorRedirect(formData: FormData, message: string): never {
 /**
  * The schedule as edited line by line, or undefined when the editor was left
  * closed. Dates and amounts arrive as parallel lists in contractual order,
- * which is the order the rows were rendered in.
+ * which is the order the rows were rendered in. `parse` decides what an amount
+ * is given as.
  */
-export function scheduleFrom(
+export function scheduleFrom<T>(
   formData: FormData,
-  n: Numbers,
-): { dueOn: string; amount: number }[] | undefined {
+  { parse }: { parse(raw: string): T },
+): { dueOn: string; amount: T }[] | undefined {
   const dates = formData.getAll('installmentDueOn').map(String)
   const amounts = formData.getAll('installmentAmount').map(String)
   if (dates.length === 0 || dates.length !== amounts.length) return undefined
-  return dates.map((dueOn, index) => ({
-    dueOn,
-    amount: n.parse(amounts[index]!),
-  }))
+  return dates.map((dueOn, index) => ({ dueOn, amount: parse(amounts[index]!) }))
 }

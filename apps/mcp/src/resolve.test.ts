@@ -3,13 +3,18 @@ import { after, before, beforeEach, test } from 'node:test'
 import {
   accounts,
   type Context,
+  cancelCommitment,
   cards,
   categories,
+  commitmentNames,
+  confirmOccurrence,
   contextFor,
   createAccount,
   createActor,
   createCard,
   createCategory,
+  createFinancing,
+  createSubscription,
 } from '@abacus/application'
 import { db } from '@abacus/core/db'
 import { createActivity } from '@abacus/core/services/catalog'
@@ -24,7 +29,7 @@ before(setupDb)
 beforeEach(truncateAll)
 after(teardownDb)
 
-async function call(userId: string, tool: string, args: Record<string, unknown>): Promise<string> {
+async function answered(userId: string, tool: string, args: Record<string, unknown>) {
   const authInfo: AuthInfo = { token: 'test', clientId: userId, scopes: ['mcp'], extra: { userId } }
   const handler = createMcpHandler(async ({ authInfo: info }) =>
     buildServer(await contextFor(userIdOf(info))),
@@ -40,7 +45,12 @@ async function call(userId: string, tool: string, args: Record<string, unknown>)
     content: { text: string }[]
   }
   const text = reply.content[0]?.text ?? ''
-  assert.ok(!reply.isError, text)
+  return { refused: reply.isError ?? false, text }
+}
+
+async function call(userId: string, tool: string, args: Record<string, unknown>): Promise<string> {
+  const { refused, text } = await answered(userId, tool, args)
+  assert.ok(!refused, text)
   return text
 }
 
@@ -160,4 +170,96 @@ test('an account a call creates is found by the next one', async () => {
     await call(userId, 'declare_movements', { movements: [{ ...moved, toAccount: 'Joint' }] }),
   ) as { failed: number }
   assert.equal(failed, 0)
+})
+
+test('a batch of occurrences reads the commitments once, however many lines it carries', async () => {
+  const person = await contextFor(await seedUser())
+  const { id: accountId } = await createAccount(person, {
+    name: 'Courant',
+    behavior: 'payment',
+    openedOn: '2026-01-01',
+  })
+  const labels = ['Streaming', 'Musique', 'Presse']
+  for (const label of labels)
+    await createSubscription(person, {
+      label,
+      actor: { name: label, create: true },
+      accountId,
+      amount: '12',
+      periodUnit: 'month',
+      firstDueOn: '2026-03-05',
+    })
+  const [list] = await sentBy(() => commitmentNames(person, {}))
+  assert.ok(list)
+  const reads = async (names: string[]) => {
+    const items = names.map((commitment) => ({ commitment, action: 'confirm' }))
+    const sent = await sentBy(() => call(person.userId, 'confirm_due_movements', { items }))
+    return sent.filter((query) => query === list).length
+  }
+  assert.equal(await reads(['Streaming']), 1)
+  assert.equal(await reads(labels), 1)
+})
+
+/** A subscription in dollars, one ended, one paid off, and a financing whose name another one bears. */
+async function committed() {
+  const person = await contextFor(await seedUser())
+  const { id: accountId } = await createAccount(person, {
+    name: 'Courant',
+    behavior: 'payment',
+    openedOn: '2026-01-01',
+  })
+  const actor = { name: 'Magasin', create: true }
+  const subscribe = (label: string, firstDueOn: string, currency = 'EUR') =>
+    createSubscription(person, {
+      ...{ label, actor, accountId, firstDueOn, currency },
+      amount: '12',
+      periodUnit: 'month',
+    })
+  const finance = (label: string, firstDueOn: string, installmentsTotal: number) =>
+    createFinancing(person, { label, actor, accountId, firstDueOn, installmentsTotal, totalAmount: '90' })
+  await subscribe('Serveur', '2026-05-01', 'USD')
+  const { commitment: ended } = await subscribe('Presse', '2026-01-05')
+  await cancelCommitment(person, { id: ended.id })
+  const { commitment: paidOff } = await finance('Casque', '2026-01-10', 1)
+  await confirmOccurrence(person, { id: paidOff.id })
+  const { commitment: late } = await finance('Canapé', '2026-04-10', 3)
+  const { commitment: early } = await finance('canapé', '2026-03-10', 3)
+  return { person, twins: [early, late] }
+}
+
+test('a name no commitment bears is answered with those that run, a name two bear with their ids', async () => {
+  const { person, twins } = await committed()
+  const show = (commitment: string) =>
+    answered(person.userId, 'manage_financing_schedule', { action: 'show', commitment })
+
+  assert.deepEqual(await show('Vélo'), {
+    refused: true,
+    text: 'No commitment "Vélo". Active commitments: canapé, Canapé, Serveur.',
+  })
+  assert.deepEqual(await show(' CANAPÉ '), {
+    refused: true,
+    text: `Several commitments are labeled " CANAPÉ ". Use the id: ${twins.map(({ id, label }) => `${label} (${id})`).join(', ')}.`,
+  })
+  const [early] = twins
+  assert.equal(JSON.parse((await show(early!.id)).text).nextDueOn, '2026-03-10')
+  // One that ended is still found, by its name as by its id.
+  assert.equal(JSON.parse((await show('casque')).text).label, 'Casque')
+})
+
+test('a commitment is found by its name without working out what covers it, nor asking for a rate', async () => {
+  const { person } = await committed()
+  await db()`delete from instrument`
+  for (const [tool, args] of [
+    ['manage_financing_schedule', { action: 'show', commitment: 'Casque' }],
+    ['update_commitment', { commitment: 'Serveur', engagedUntil: '2027-01-01' }],
+    ['list_movements', {}],
+  ] as const) {
+    const sent = await sentBy(() => call(person.userId, tool, args))
+    assert.deepEqual(
+      sent.filter((query) => /commitment_reserve|financing_coverage/.test(query)),
+      [],
+      tool,
+    )
+  }
+  assert.equal((await db()`select from instrument`).length, 0)
 })

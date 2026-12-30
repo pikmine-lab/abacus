@@ -1,14 +1,15 @@
 import {
   accounts as accountsOf,
+  type CommitmentRead,
   type Context,
   cards as cardsOf,
   categories as categoriesOf,
+  commitments as commitmentsOf,
   listActors,
   movements as movementsOf,
 } from '@abacus/application'
-import type { ClaimState, Commitment, MovementKind, PeriodUnit } from '@abacus/core/domain'
+import type { ClaimState, MovementKind, PeriodUnit } from '@abacus/core/domain'
 import { listActivities } from '@abacus/core/services/catalog'
-import { listCommitments } from '@abacus/core/services/commitments'
 import { listInvoices } from '@abacus/core/services/invoices'
 import type { MovementDraft } from '@/components/movement-form'
 import { refundLabels } from '@/lib/advance-data'
@@ -154,9 +155,11 @@ export async function movementDetail(
   const [tied, labels, invoice] = await Promise.all([
     // Ended ones included: an old occurrence still belongs to its commitment.
     commitmentId
-      ? listCommitments(userId, false).then((all) => all.find((c) => c.id === commitmentId))
+      ? commitmentsOf(context, { activeOnly: false }).then(({ commitments }) =>
+          commitments.find((c) => c.id === commitmentId),
+        )
       : undefined,
-    refundLabels(userId, [m], actorName),
+    refundLabels(context, [m], actorName),
     m.invoiceId
       ? listInvoices(userId, { actorId: m.sourceActorId ?? undefined }).then((all) =>
           all.find((i) => i.id === m.invoiceId),
@@ -231,7 +234,7 @@ export async function movementDetail(
 }
 
 /** Where a commitment is listed: plans with the investments, the others by direction. */
-function linkedCommitment(c: Commitment, relation: LinkedCommitment['relation']): LinkedCommitment {
+function linkedCommitment(c: CommitmentRead, relation: LinkedCommitment['relation']): LinkedCommitment {
   const kind =
     c.kind === 'investment_plan' ? 'investment_plan' : c.direction === 'incoming' ? 'income' : c.kind
   const page =
@@ -244,8 +247,7 @@ function linkedCommitment(c: Commitment, relation: LinkedCommitment['relation'])
     relation,
     label: c.label,
     kind,
-    amount: c.amount,
-    currency: c.currency,
+    ...c.amount,
     periodUnit: c.periodUnit,
     periodCount: c.periodCount,
     href: `${page}?commitment=${c.id}`,

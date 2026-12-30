@@ -1,15 +1,16 @@
-import { contextFor, createActor, declareMovement } from '@abacus/application'
-import { DomainError } from '@abacus/core/domain/errors'
-import { addPeriod } from '@abacus/core/domain/period'
-import { openClaims, setShareSchedule } from '@abacus/core/services/advances'
 import {
   cancelCommitment,
+  changeCommitmentAccount,
+  contextFor,
+  createActor,
   createFinancing,
   createSubscription,
-  defaultSchedule,
-  moveAccount,
-  setJudgment,
-} from '@abacus/core/services/commitments'
+  declareMovement,
+  judgeSubscription,
+  Refusal,
+} from '@abacus/application'
+import { addPeriod } from '@abacus/core/domain/period'
+import { openClaims, setShareSchedule } from '@abacus/core/services/advances'
 import { refundShare } from '@abacus/core/services/movements'
 import { addDays, dayOfMonthAgo, daysAgo, firstMonthlyDue, TODAY } from './calendar.ts'
 import type { Cards } from './cards.ts'
@@ -27,20 +28,33 @@ export async function commitments(userId: string, { accounts, categories, actors
 
   const actor = async (name: string) => (await createActor(person, { name })).id
 
+  type Subscription = Parameters<typeof createSubscription>[1]
   const subscription = async (
-    input: Omit<Parameters<typeof createSubscription>[1], 'accountId' | 'periodUnit' | 'firstDueOn'> & {
-      accountId?: string
-      periodUnit?: 'week' | 'month' | 'year'
-      firstDueOn: string
+    input: Omit<Subscription, 'actor' | 'accountId' | 'periodUnit'> & {
+      actorId: string
+      periodUnit?: Subscription['periodUnit']
     },
-  ) =>
-    (
-      await createSubscription(userId, {
-        accountId: accounts.checking,
-        periodUnit: 'month',
-        ...input,
-      })
-    ).id
+  ) => {
+    const { actorId, ...terms } = input
+    const { commitment } = await createSubscription(person, {
+      actor: { id: actorId },
+      accountId: accounts.checking,
+      periodUnit: 'month',
+      ...terms,
+    })
+    return commitment.id
+  }
+
+  type Financing = Parameters<typeof createFinancing>[1]
+  const financing = async (input: Omit<Financing, 'actor' | 'accountId'> & { actorId: string }) => {
+    const { actorId, ...terms } = input
+    const { commitment } = await createFinancing(person, {
+      actor: { id: actorId },
+      accountId: accounts.checking,
+      ...terms,
+    })
+    return commitment.id
+  }
 
   // Paid the day before it falls due, so the movement lands in the previous
   // month and the occurrence keeps the month it is about.
@@ -49,11 +63,11 @@ export async function commitments(userId: string, { accounts, categories, actors
     label: 'Loyer',
     actorId: actors.landlord,
     categoryId: categories.rent,
-    amount: 850,
+    amount: '850',
     firstDueOn: rentFirst,
     judgment: 'essential',
   })
-  await confirmEach(userId, rent, dueDates(rentFirst, 'month', 1, TODAY), (dueOn) => ({
+  await confirmEach(person, rent, dueDates(rentFirst, 'month', 1, TODAY), (dueOn) => ({
     happenedOn: addDays(dueOn, -1),
   }))
 
@@ -63,13 +77,13 @@ export async function commitments(userId: string, { accounts, categories, actors
     label: 'Électricité',
     actorId: actors.electricity,
     categoryId: categories.energy,
-    amount: 62,
+    amount: '62',
     firstDueOn: energyFirst,
     judgment: 'essential',
   })
   const energyRise = dayOfMonthAgo(4, 10)
-  await confirmEach(userId, energy, dueDates(energyFirst, 'month', 1, yesterday), (dueOn) =>
-    dueOn === energyRise ? { amount: 68, updateReference: true } : {},
+  await confirmEach(person, energy, dueDates(energyFirst, 'month', 1, yesterday), (dueOn) =>
+    dueOn === energyRise ? { amount: '68', usualFromNowOn: true } : {},
   )
 
   // Due yesterday and not confirmed yet: the occurrence waiting on every screen.
@@ -79,37 +93,37 @@ export async function commitments(userId: string, { accounts, categories, actors
     label: 'Box et forfait mobile',
     actorId: actors.telecom,
     categoryId: categories.telecom,
-    amount: 39.99,
+    amount: '39.99',
     firstDueOn: telecomFirst,
     judgment: 'essential',
     engagedUntil: addPeriod(TODAY, 'month', 8),
   })
-  await confirmEach(userId, telecom, dueDates(telecomFirst, 'month', 1, yesterday).slice(0, -1))
+  await confirmEach(person, telecom, dueDates(telecomFirst, 'month', 1, yesterday).slice(0, -1))
 
   const insuranceFirst = dayOfMonthAgo(10, 15)
   const insurance = await subscription({
     label: 'Assurance habitation',
     actorId: actors.insurer,
     categoryId: categories.homeInsurance,
-    amount: 186,
+    amount: '186',
     periodUnit: 'year',
     firstDueOn: insuranceFirst,
     judgment: 'essential',
   })
-  await confirmEach(userId, insurance, dueDates(insuranceFirst, 'year', 1, yesterday))
+  await confirmEach(person, insurance, dueDates(insuranceFirst, 'year', 1, yesterday))
 
   const transitFirst = firstMonthlyDue(2)
   const transit = await subscription({
     label: 'Abonnement transports',
     actorId: actors.transit,
     categoryId: categories.transit,
-    amount: 75.2,
+    amount: '75.2',
     firstDueOn: transitFirst,
     judgment: 'essential',
     // Half paid back by the employer with the salary, as a transport pass is.
-    refundShares: [{ debtorActorId: actors.employer, amount: 37.6 }],
+    refundShares: [{ debtor: { id: actors.employer }, amount: '37.6' }],
   })
-  await confirmEach(userId, transit, dueDates(transitFirst, 'month', 1, yesterday))
+  await confirmEach(person, transit, dueDates(transitFirst, 'month', 1, yesterday))
   // Each month's half comes back on payday; the current month's is still owed.
   for (const claim of await openClaims(userId)) {
     if (claim.movement?.commitmentId !== transit) continue
@@ -118,8 +132,8 @@ export async function commitments(userId: string, { accounts, categories, actors
   }
 
   for (const [label, actorId, amount, day, judgment] of [
-    ['CinéStream', actors.streaming, 13.49, 12, 'reducible'],
-    ['SonoBox', actors.music, 10.99, 20, 'reducible'],
+    ['CinéStream', actors.streaming, '13.49', 12, 'reducible'],
+    ['SonoBox', actors.music, '10.99', 20, 'reducible'],
   ] as const) {
     const first = firstMonthlyDue(day)
     const id = await subscription({
@@ -131,10 +145,14 @@ export async function commitments(userId: string, { accounts, categories, actors
       judgment,
       cardId: cards.deferred,
     })
-    await confirmEach(userId, id, dueDates(first, 'month', 1, yesterday))
+    await confirmEach(person, id, dueDates(first, 'month', 1, yesterday))
     // Judged again during a review, with the reason written down.
     if (label === 'CinéStream')
-      await setJudgment(userId, id, 'reducible', 'Formule avec publicité deux fois moins chère')
+      await judgeSubscription(person, {
+        id,
+        judgment: 'reducible',
+        note: 'Formule avec publicité deux fois moins chère',
+      })
   }
 
   const gymFirst = firstMonthlyDue(3)
@@ -142,12 +160,12 @@ export async function commitments(userId: string, { accounts, categories, actors
     label: 'Salle de sport',
     actorId: actors.gym,
     categoryId: categories.sport,
-    amount: 34.9,
+    amount: '34.9',
     firstDueOn: gymFirst,
     judgment: 'to_cancel',
     judgmentNote: "Presque pas utilisée depuis l'été",
   })
-  await confirmEach(userId, gym, dueDates(gymFirst, 'month', 1, yesterday))
+  await confirmEach(person, gym, dueDates(gymFirst, 'month', 1, yesterday))
   // A birthday gift given for the membership: the months after it draw on it,
   // and what is left waits for the next one.
   await declareMovement(person, {
@@ -166,11 +184,11 @@ export async function commitments(userId: string, { accounts, categories, actors
     label: 'Journal en ligne',
     actorId: actors.magazine,
     categoryId: categories.streaming,
-    amount: 9.99,
+    amount: '9.99',
     firstDueOn: magazineFirst,
   })
-  await confirmEach(userId, magazine, dueDates(magazineFirst, 'month', 1, cancelledOn))
-  await cancelCommitment(userId, magazine, cancelledOn)
+  await confirmEach(person, magazine, dueDates(magazineFirst, 'month', 1, cancelledOn))
+  await cancelCommitment(person, { id: magazine, effectiveOn: cancelledOn })
 
   // A raise six months ago becomes the usual amount; a bonus three months ago
   // is a one-off, and stays one.
@@ -180,13 +198,13 @@ export async function commitments(userId: string, { accounts, categories, actors
     actorId: actors.employer,
     categoryId: categories.salary,
     direction: 'incoming',
-    amount: 2650,
+    amount: '2650',
     firstDueOn: salaryFirst,
   })
   const raise = dayOfMonthAgo(6, 28)
   const bonus = dayOfMonthAgo(3, 28)
-  await confirmEach(userId, salary, dueDates(salaryFirst, 'month', 1, yesterday), (dueOn) =>
-    dueOn === raise ? { amount: 2720, updateReference: true } : dueOn === bonus ? { amount: 3450 } : {},
+  await confirmEach(person, salary, dueDates(salaryFirst, 'month', 1, yesterday), (dueOn) =>
+    dueOn === raise ? { amount: '2720', usualFromNowOn: true } : dueOn === bonus ? { amount: '3450' } : {},
   )
 
   const parkingFirst = firstMonthlyDue(5)
@@ -195,13 +213,17 @@ export async function commitments(userId: string, { accounts, categories, actors
     actorId: actors.tenant,
     categoryId: categories.rentalIncome,
     direction: 'incoming',
-    amount: 75,
+    amount: '75',
     firstDueOn: parkingFirst,
   })
-  await confirmEach(userId, parking, dueDates(parkingFirst, 'month', 1, yesterday))
+  await confirmEach(person, parking, dueDates(parkingFirst, 'month', 1, yesterday))
   // Announced today: from next month the parking rent is paid into the savings account.
   const nextMonth = addPeriod(`${TODAY.slice(0, 8)}01`, 'month', 1)
-  await moveAccount(userId, parking, accounts.savings, nextMonth)
+  await changeCommitmentAccount(person, {
+    id: parking,
+    accountId: accounts.savings,
+    effectiveOn: nextMonth,
+  })
 
   // Every two weeks, so neither monthly nor yearly.
   const basketFirst = daysAgo(109)
@@ -209,12 +231,12 @@ export async function commitments(userId: string, { accounts, categories, actors
     label: 'Panier de légumes',
     actorId: await actor('Le Panier des Lilas'),
     categoryId: categories.groceries,
-    amount: 18.5,
+    amount: '18.5',
     periodUnit: 'week',
     periodCount: 2,
     firstDueOn: basketFirst,
   })
-  await confirmEach(userId, basket, dueDates(basketFirst, 'week', 2, yesterday))
+  await confirmEach(person, basket, dueDates(basketFirst, 'week', 2, yesterday))
 
   // Billed in dollars, each debit stating the euros the statement shows. Declaring
   // it still needs a rate, which a machine that is offline may not have.
@@ -224,90 +246,78 @@ export async function commitments(userId: string, { accounts, categories, actors
       label: 'Hébergement photo',
       actorId: await actor('Pixel Harbor'),
       categoryId: categories.software,
-      amount: 12,
+      amount: '12',
       currency: 'USD',
       firstDueOn: hostingFirst,
     })
-    await confirmEach(userId, hosting, dueDates(hostingFirst, 'month', 1, yesterday), () => ({
-      eurAmount: 11.08,
+    await confirmEach(person, hosting, dueDates(hostingFirst, 'month', 1, yesterday), () => ({
+      eurAmount: '11.08',
     }))
   } catch (e) {
-    if (!(e instanceof DomainError && e.code === 'no_exchange_rate')) throw e
+    if (!(e instanceof Refusal && e.code === 'no_exchange_rate')) throw e
     console.warn('demo data: no dollar rate (offline?), the subscription billed in dollars is left out')
   }
 
   // A financing under way, and one already paid off.
   const bikeFirst = dayOfMonthAgo(8, 8)
-  const bike = await createFinancing(userId, {
+  const bike = await financing({
     label: 'Vélo électrique',
     actorId: actors.lender,
-    accountId: accounts.checking,
     categoryId: categories.bike,
     installmentsTotal: 12,
-    totalAmount: 1800,
+    totalAmount: '1800',
     firstDueOn: bikeFirst,
   })
-  await confirmEach(userId, bike.id, dueDates(bikeFirst, 'month', 1, yesterday))
+  await confirmEach(person, bike, dueDates(bikeFirst, 'month', 1, yesterday))
 
   // The family gave money towards a washing machine paid in ten instalments:
   // the ones paid so far drew on it, and the rest waits for the next ones.
   const washerFirst = dayOfMonthAgo(2, 12)
-  const washer = await createFinancing(userId, {
+  const washer = await financing({
     label: 'Lave-linge en 10 fois',
     actorId: actors.applianceStore,
-    accountId: accounts.checking,
     categoryId: categories.appliances,
     installmentsTotal: 10,
-    totalAmount: 599,
+    totalAmount: '599',
     firstDueOn: washerFirst,
   })
-  await confirmEach(userId, washer.id, dueDates(washerFirst, 'month', 1, yesterday))
+  await confirmEach(person, washer, dueDates(washerFirst, 'month', 1, yesterday))
   await declareMovement(person, {
     happenedOn: dayOfMonthAgo(2, 3),
     amount: '300',
     sourceActor: { id: actors.family },
     targetAccountId: accounts.checking,
-    reservesCommitmentId: washer.id,
+    reservesCommitmentId: washer,
     note: 'Participation au lave-linge',
   })
 
-  const phoneSchedule = defaultSchedule({
-    totalAmount: 599,
-    installmentsTotal: 4,
-    firstDueOn: dayOfMonthAgo(11, 14),
-  })
-  const phone = await createFinancing(userId, {
+  const phoneFirst = dayOfMonthAgo(11, 14)
+  const phone = await financing({
     label: 'Smartphone en 4 fois',
     actorId: actors.telecom,
-    accountId: accounts.checking,
     categoryId: categories.telecom,
     installmentsTotal: 4,
-    totalAmount: 599,
-    firstDueOn: phoneSchedule[0]!.dueOn,
+    totalAmount: '599',
+    firstDueOn: phoneFirst,
     cardId: cards.deferred,
   })
-  await confirmEach(
-    userId,
-    phone.id,
-    phoneSchedule.map((line) => line.dueOn),
-  )
+  await confirmEach(person, phone, dueDates(phoneFirst, 'month', 1, yesterday).slice(0, 4))
 
   // A laptop bought in three instalments for Nora, who pays it back on a
   // plan of their own, longer than the financing: six monthly payments. Two
   // came in, the third is late.
   const laptopFirst = dayOfMonthAgo(3, 10)
-  const laptop = await createFinancing(userId, {
+  const laptop = await financing({
     label: 'Ordinateur pour Nora',
     actorId: actors.lender,
-    accountId: accounts.checking,
     categoryId: categories.equipment,
     installmentsTotal: 3,
-    totalAmount: 900,
+    totalAmount: '900',
     firstDueOn: laptopFirst,
-    refundShares: [{ debtorActorId: actors.nora, amount: 900, perOccurrence: false }],
+    refundShares: [{ debtor: { id: actors.nora }, amount: '900', perOccurrence: false }],
   })
-  await confirmEach(userId, laptop.id, dueDates(laptopFirst, 'month', 1, yesterday).slice(0, 3))
-  const laptopClaim = (await openClaims(userId)).find((c) => c.commitment?.id === laptop.id)!
+  await confirmEach(person, laptop, dueDates(laptopFirst, 'month', 1, yesterday).slice(0, 3))
+  const laptopClaim = (await openClaims(userId)).find((c) => c.commitment?.id === laptop)!
   await setShareSchedule(userId, laptopClaim.share.id, { count: 6, firstDueOn: dayOfMonthAgo(3, 15) })
   for (const monthsAgo of [3, 2])
     await declareMovement(person, {
@@ -322,34 +332,32 @@ export async function commitments(userId: string, { accounts, categories, actors
   // once, before the first of the four instalments it funds. Part of it is
   // still ahead of the instalments to come.
   const computerFirst = dayOfMonthAgo(1, 5)
-  const computer = await createFinancing(userId, {
+  const computer = await financing({
     label: 'Ordinateur portable',
     actorId: actors.lender,
-    accountId: accounts.checking,
     categoryId: categories.equipment,
     installmentsTotal: 4,
-    totalAmount: 1650,
+    totalAmount: '1650',
     firstDueOn: computerFirst,
-    refundShares: [{ debtorActorId: actors.insurer, amount: 1230, perOccurrence: false }],
+    refundShares: [{ debtor: { id: actors.insurer }, amount: '1230', perOccurrence: false }],
   })
-  const indemnity = (await openClaims(userId)).find((c) => c.commitment?.id === computer.id)!
+  const indemnity = (await openClaims(userId)).find((c) => c.commitment?.id === computer)!
   await refundShare(userId, indemnity.share.id, { on: dayOfMonthAgo(1, 2) })
-  await confirmEach(userId, computer.id, dueDates(computerFirst, 'month', 1, yesterday))
+  await confirmEach(person, computer, dueDates(computerFirst, 'month', 1, yesterday))
 
   // An uneven plan written line by line, its first payment made. Jules owes a
   // fixed share of each payment, and has paid the first one back.
   const kitchenPlan = unevenPlan(TODAY)
-  const kitchen = await createFinancing(userId, {
+  const kitchen = await financing({
     label: 'Cuisine équipée',
     actorId: actors.applianceStore,
-    accountId: accounts.checking,
     categoryId: categories.appliances,
     installmentsTotal: kitchenPlan.length,
     installments: kitchenPlan,
     firstDueOn: kitchenPlan[0]!.dueOn,
-    refundShares: [{ debtorActorId: actors.jules, amount: 90, perOccurrence: true }],
+    refundShares: [{ debtor: { id: actors.jules }, amount: '90', perOccurrence: true }],
   })
-  await confirmEach(userId, kitchen.id, [kitchenPlan[0]!.dueOn])
-  const share = (await openClaims(userId)).find((c) => c.movement?.commitmentId === kitchen.id)!
+  await confirmEach(person, kitchen, [kitchenPlan[0]!.dueOn])
+  const share = (await openClaims(userId)).find((c) => c.movement?.commitmentId === kitchen)!
   await refundShare(userId, share.share.id, { on: daysAgo(20) })
 }

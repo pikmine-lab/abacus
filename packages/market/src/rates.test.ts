@@ -11,7 +11,16 @@ import {
 } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import type { Rate } from './index.ts'
-import { eurRatesFor, inEuros, latestRate, rateOn, toEur, toEurSeries } from './rates.ts'
+import {
+  eurRatesFor,
+  inEuros,
+  latestRate,
+  latestRates,
+  rateOn,
+  refreshRates,
+  toEur,
+  toEurSeries,
+} from './rates.ts'
 import type { HistoricalPrice, HistoryFetcher } from './sources.ts'
 
 assertTestDatabase(process.env.DATABASE_URL ?? 'postgresql://unset/')
@@ -183,4 +192,88 @@ test('the closes of a pair are fetched once they go back a month, and read from 
   assert.deepEqual(calls, ['USDEUR=X'])
 
   assert.deepEqual(await eurRatesFor(db(), 'GBP' as typeof from, pairHistory([]).history), [])
+})
+
+/** What `run` sends to the database, the driver's own type lookup aside. */
+async function queriesOf(run: () => Promise<unknown>): Promise<number> {
+  const { options } = db()
+  const { debug } = options
+  let sent = 0
+  options.debug = (_connection, query) => {
+    if (!query.includes('pg_catalog.pg_type')) sent += 1
+  }
+  try {
+    await run()
+    return sent
+  } finally {
+    options.debug = debug
+  }
+}
+
+/** A history per pair, one close each on the given day, and which pairs were asked for. */
+function historyOn(quotedOn: string) {
+  return pairHistory([{ quotedOn, price: '0.9' }])
+}
+
+test('the last rates of several currencies are read at once, one with none stored is absent', async () => {
+  await rateOn(db(), 'USD', '2026-01-02', historyOn('2026-01-02').history)
+  await rateOn(db(), 'GBP', '2026-01-02', historyOn('2026-01-02').history)
+
+  const rates = await latestRates(db(), ['usd', 'GBP', 'CHF'], '2026-03-01')
+  assert.deepEqual([...rates.keys()].toSorted(), ['GBP', 'USD'])
+  assert.deepEqual(rates.get('USD'), await latestRate(db(), 'USD', '2026-03-01'))
+  assert.deepEqual(await latestRates(db(), ['USD'], '2026-01-01'), new Map())
+  assert.deepEqual(await latestRates(db(), [], '2026-03-01'), new Map())
+})
+
+test('a refresh asks for the currencies without a rate of the last three days, and no other', async () => {
+  await rateOn(db(), 'USD', '2026-01-02', historyOn('2026-01-02').history)
+  await rateOn(db(), 'GBP', '2025-12-30', historyOn('2025-12-30').history)
+  const { history, calls } = historyOn('2026-01-05')
+
+  await refreshRates(db(), ['usd', 'GBP', 'CHF', 'EUR', 'nope'], '2026-01-05', history)
+  assert.deepEqual(calls.toSorted(), ['CHFEUR=X', 'GBPEUR=X'])
+  assert.equal((await latestRate(db(), 'GBP', '2026-01-05'))?.on, '2026-01-05')
+
+  calls.length = 0
+  await refreshRates(db(), ['USD', 'GBP', 'CHF'], '2026-01-05', history)
+  assert.deepEqual(calls, [])
+})
+
+test('a refresh costs one query however many currencies are up to date', async () => {
+  const codes = ['USD', 'GBP', 'CHF', 'CAD', 'JPY', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK']
+  for (const code of codes) await rateOn(db(), code, '2026-01-02', historyOn('2026-01-02').history)
+  const { history } = historyOn('2026-01-02')
+
+  assert.equal(await queriesOf(() => refreshRates(db(), codes.slice(0, 1), '2026-01-03', history)), 1)
+  assert.equal(await queriesOf(() => refreshRates(db(), codes, '2026-01-03', history)), 1)
+})
+
+test('a source that is down is asked once, and a refresh neither refuses nor fails', async () => {
+  await rateOn(db(), 'USD', '2026-01-02', historyOn('2026-01-02').history)
+  let calls = 0
+  const failing: HistoryFetcher = async () => {
+    calls += 1
+    throw new Error('Yahoo answered 429')
+  }
+
+  await refreshRates(db(), ['USD', 'GBP', 'CHF'], '2026-01-20', failing)
+  assert.equal(calls, 1)
+  assert.equal((await latestRate(db(), 'USD', '2026-01-20'))?.on, '2026-01-02')
+  await refreshRates(db(), ['USD'], 'someday', failing)
+  assert.equal(calls, 1)
+})
+
+test('a currency the source stopped quoting does not keep the others from being asked', async () => {
+  await rateOn(db(), 'CHF', '2025-06-02', historyOn('2025-06-02').history)
+  await rateOn(db(), 'USD', '2026-01-02', historyOn('2026-01-02').history)
+  const asked: string[] = []
+  const history: HistoryFetcher = async (_source, reference) => {
+    asked.push(reference)
+    if (reference === 'CHFEUR=X') throw new Error('Yahoo answered 404')
+    return [{ quotedOn: '2026-01-20', price: '0.9' }]
+  }
+
+  await refreshRates(db(), ['CHF', 'USD'], '2026-01-20', history)
+  assert.deepEqual(asked, ['USDEUR=X', 'CHFEUR=X'])
 })

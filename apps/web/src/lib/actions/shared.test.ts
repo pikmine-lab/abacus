@@ -48,7 +48,7 @@ registerHooks({
   },
 })
 
-const { refusal, refused } = await import('./shared.ts')
+const { numbersOf, refusal, refused } = await import('./shared.ts')
 
 /** A refusal of a module and one of `core`: the screen says both the same way. */
 const raised = (code: string, values: Record<string, string>) => [
@@ -86,4 +86,39 @@ test('a sentence that takes no value is not changed by those a refusal carries',
 test('a code of core with no sentence falls back to its message, whatever its values', async () => {
   const error = new DomainError('test_without_sentence', 'for the log', { due: '2026-03-05' })
   assert.deepEqual(await refused(error), { code: 'test_without_sentence', message: 'for the log' })
+})
+
+test('an amount is given as the plain decimal text of what was typed, in each language', async () => {
+  const typed = {
+    fr: [
+      ['12,50', '12.50'],
+      ['1 234,5', '1234.5'],
+      ['1\u202f234\u00a0567,89', '1234567.89'],
+      ['0.1', '0.1'],
+      ['12345678901234567,89', '12345678901234567.89'],
+      ['-3', '-3'],
+      [',5', '0.5'],
+      ['007', '7'],
+      ['1e-7', '0.0000001'],
+    ],
+    en: [
+      ['1,234.50', '1234.50'],
+      ['12.5', '12.5'],
+      ['.5', '0.5'],
+    ],
+  }
+  for (const spoken of ['fr', 'en'] as const) {
+    language = spoken
+    const { text, amount, optAmount } = await numbersOf(new FormData())
+    assert.deepEqual([amount('amount'), optAmount('amount')], ['', undefined])
+    for (const [raw, said] of typed[spoken]) assert.equal(text(raw as string), said, raw)
+  }
+})
+
+test('what is not a number reaches the gesture as it was read', async () => {
+  language = 'fr'
+  const formData = new FormData()
+  formData.set('amount', ' douze ')
+  const { amount, optAmount } = await numbersOf(formData)
+  assert.deepEqual([amount('amount'), optAmount('amount')], ['douze', 'douze'])
 })

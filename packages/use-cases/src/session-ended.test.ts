@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { type CaseUser, eur, type Steps } from '@abacus/use-case-language'
-import { signedInPage } from '@abacus/web/driver'
+import { pulseOf, signedInPage } from '@abacus/web/driver'
 import { preparationDriver } from './drivers.ts'
 import { newUser } from './environment/accounts.ts'
 import { environment } from './environment/index.ts'
@@ -45,14 +45,36 @@ after(async () => {
   await preparationDriver().shutdown?.()
 })
 
+/**
+ * Where a page was left, for a step that timed out on it: Playwright says the
+ * same words for a panel that closed, a page that was left and a script that
+ * no longer answers.
+ */
+async function leftOn(page: Page, thrown: string[]): Promise<string> {
+  const pulse = await pulseOf(page, thrown)
+  const at = new URL(page.url()).pathname
+  if (/could not be read|did not answer/.test(pulse)) return `${at}, ${pulse}`
+  const [shown, all] = await Promise.all(
+    [false, true].map((includeHidden) => page.getByRole('dialog', { includeHidden }).count()),
+  )
+  return `${at}, ${shown} panels shown of ${all}, ${pulse}`
+}
+
 function leadsToSignIn(name: string, ask: (page: Page, endSession: () => Promise<void>) => Promise<void>) {
   test(name, async () => {
     const session = await signedInPage(environment(), user)
     const { page } = session
+    const thrown: string[] = []
+    page.on('pageerror', (error) => thrown.push(error.message))
     try {
       await ask(page, () => page.context().clearCookies())
       await page.waitForURL(`${environment().webUrl}/login`)
       assert.equal(await page.getByText(/Réessaie/).count(), 0)
+    } catch (error) {
+      if (!(error instanceof Error) || error.name !== 'TimeoutError') throw error
+      throw new Error(`${error.message}\nThe page after the timeout: ${await leftOn(page, thrown)}`, {
+        cause: error,
+      })
     } finally {
       await session.close()
     }

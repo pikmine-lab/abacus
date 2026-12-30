@@ -1,5 +1,5 @@
 import { preferences } from '@abacus/identity'
-import { currentDay } from '@abacus/platform'
+import { type CalendarDate, currentDay } from '@abacus/platform'
 import { db, type Executor } from '../db/client.ts'
 
 /**
@@ -12,7 +12,7 @@ import { db, type Executor } from '../db/client.ts'
  * gesture first reads its exchange rates. An interface already has the day in
  * its request context.
  */
-export async function currentDayOf(userId: string, tx: Executor = db()): Promise<string> {
+export async function currentDayOf(userId: string, tx: Executor = db()): Promise<CalendarDate> {
   const { timeZone } = await preferences(tx, userId)
   return currentDay(timeZone)
 }

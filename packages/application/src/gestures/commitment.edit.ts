@@ -1,0 +1,65 @@
+import * as commitments from '@abacus/commitments'
+import { setCommitmentSharesIn } from '@abacus/core/services/advances'
+import { linkCommitment } from '@abacus/core/services/commitmentLinks'
+import { Refusal } from '@abacus/platform'
+import * as z from 'zod'
+import { defineEntry } from '../entry.ts'
+import { day, id } from '../fields.ts'
+import { throughLegacy } from '../legacy.ts'
+import { stated } from '../stated.ts'
+import {
+  commitmentShares,
+  commitmentWithActors,
+  corrected,
+  periodUnit,
+  sharesOf,
+  shownCommitment,
+} from './commitment.shared.ts'
+import { actorRef, actorsNamed } from './movement.shared.ts'
+
+/**
+ * Corrects what a commitment says of itself, from its next occurrence on: what
+ * is absent keeps its value, null clears it. What it already produced stays as
+ * it happened. Its amount and its account change on a day, by gestures of their
+ * own. Refused for any reason, it stays as it was and no actor is created.
+ */
+export const editCommitment = defineEntry({
+  name: 'commitment.edit',
+  kind: 'gesture',
+  access: 'owner',
+  input: z.object({
+    id,
+    label: corrected.label.optional(),
+    actor: actorRef.optional(),
+    /** Subscription only: null once nothing locks it in. */
+    engagedUntil: day.nullable().optional(),
+    /** Investment plan only: the account it feeds, and what it buys there. */
+    targetAccountId: id.optional(),
+    assetId: id.optional(),
+    /** Null for a direct debit. */
+    cardId: id.nullable().optional(),
+    categoryId: id.nullable().optional(),
+    activityId: id.nullable().optional(),
+    periodUnit: periodUnit.optional(),
+    periodCount: corrected.periodCount.optional(),
+    /** Restated whole: who is left out owes nothing from now on, null drops them all. */
+    refundShares: commitmentShares.nullable().optional(),
+  }),
+  output: commitmentWithActors,
+  async run({ sql, context }, { id, actor, activityId, assetId, refundShares, ...edit }) {
+    const { userId, today } = context
+    const { kind } = await commitments.holdCommitment(sql, userId, id, today)
+    const actors = actorsNamed(sql, userId)
+    const said = stated({ ...edit, actorId: actor && (await actors.idOf(actor)) })
+    // The module knows nothing of assets.
+    if (assetId !== undefined && kind !== 'investment_plan')
+      throw new Refusal('not_a_placement', 'Only a scheduled placement buys an asset')
+    const commitment = await commitments.editCommitment(sql, userId, id, said, today)
+    await throughLegacy(async () => {
+      await linkCommitment(sql, userId, id, { activityId, assetId })
+      if (refundShares !== undefined)
+        await setCommitmentSharesIn(sql, userId, commitment, await sharesOf(actors, refundShares ?? []))
+    })
+    return { commitment: shownCommitment(commitment), createdActors: actors.created }
+  },
+})

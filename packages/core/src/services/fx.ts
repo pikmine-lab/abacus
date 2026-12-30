@@ -1,8 +1,7 @@
-import { type HistoryFetcher, latestRate, type Rate, rateOn } from '@abacus/market'
+import { type HistoryFetcher, type Rate, rateOn } from '@abacus/market'
 import { inTransaction, Refusal } from '@abacus/platform'
 import { db, type Executor } from '../db/client.ts'
 import { DomainError } from '../domain/errors.ts'
-import { today } from '../domain/period.ts'
 
 export { toEur } from '@abacus/market'
 
@@ -140,26 +139,5 @@ export async function writeAtRates<T>(
       if (unread.length === 0 || replays === REPLAYS) throw e
       missing = unread
     }
-  }
-}
-
-/**
- * The latest known rate, for forecast sums (committed monthly cost, what a
- * recurring line is worth per month). A forecast re-evaluates with the market,
- * unlike a movement which freezes; and it feeds a read, so a stale rate shown
- * beats a broken page: this falls back to whatever close is stored, and only
- * answers null when nothing was ever fetched for the pair.
- */
-export async function eurRateLatest(
-  tx: Executor,
-  currency: string,
-  history?: HistoryFetcher,
-): Promise<Rate | null> {
-  const now = today()
-  try {
-    return await rateOn(tx, currency, now, history)
-  } catch (e) {
-    if (!(e instanceof Refusal)) throw e
-    return await latestRate(tx, currency, now)
   }
 }

@@ -1,6 +1,5 @@
 import { resolveSort } from '@abacus/core/domain/sort'
 import { listActivities } from '@abacus/core/services/catalog'
-import { listCommitments } from '@abacus/core/services/commitments'
 import { listInvoices } from '@abacus/core/services/invoices'
 import { correctMovement as unlinkRefund } from '@abacus/core/services/movements'
 import { spendingBreakdown } from '@abacus/core/services/reports'
@@ -8,6 +7,7 @@ import { eur, type Steps } from '@abacus/use-case-language'
 import {
   accounts as accountsOf,
   categories as categoriesOf,
+  commitments as commitmentsOf,
   contextFor,
   correctMovement,
   declareMovement,
@@ -218,9 +218,9 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
       const [expense] = (await movementsOf(await contextFor(user.id), { ids })).movements
       const commitmentId =
         m.commitmentId ?? m.reservesCommitmentId ?? m.refundsCommitmentId ?? expense?.commitmentId ?? null
-      const [activities, commitments, invoices] = await Promise.all([
+      const [activities, { commitments }, invoices] = await Promise.all([
         listActivities(user.id),
-        listCommitments(user.id, false),
+        commitmentsOf(await contextFor(user.id), { activeOnly: false }),
         m.invoiceId ? listInvoices(user.id) : [],
       ])
       const activity = activities.find((a) => a.id === m.activityId)?.name

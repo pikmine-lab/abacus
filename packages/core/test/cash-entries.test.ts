@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import { db } from '../src/db/client.ts'
 import { DomainError } from '../src/domain/errors.ts'
-import { confirmNextOccurrence, createInvestmentPlan } from '../src/services/commitments.ts'
 import {
   correctOperation,
   declareAsset,
@@ -95,30 +94,6 @@ test('the entry holds the amount the operation was kept with, whatever was typed
     (await entries()).map(({ amount }) => amount),
     [`-${operation.amount}`, `-${typed.amount}`],
   )
-})
-
-test('the purchase a confirmed placement writes has its entry too', async () => {
-  const { user, broker, asset } = await setup()
-  const cash = await createAccount({ userId: user, name: 'Everyday', behavior: 'payment' })
-  const plan = await createInvestmentPlan(user, {
-    label: 'Monthly placement',
-    accountId: cash.id,
-    targetAccountId: broker.id,
-    assetId: asset.id,
-    amount: 100,
-    periodUnit: 'month',
-    firstDueOn: '2026-02-02',
-  })
-  const { operation } = await confirmNextOccurrence(user, plan.id, { quantity: 1.5 })
-  assert.deepEqual(await entries(), [
-    {
-      operation: operation!.id,
-      userId: user,
-      accountId: broker.id,
-      happenedOn: '2026-02-02',
-      amount: '-100.00',
-    },
-  ])
 })
 
 test('a corrected operation takes its entry along, account, day and amount', async () => {

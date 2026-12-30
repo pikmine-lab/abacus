@@ -1,3 +1,4 @@
+import * as commitments from '@abacus/commitments'
 import { actorOf } from '@abacus/ledger'
 import { compact, type Executor } from '../db/client.ts'
 import {
@@ -111,5 +112,6 @@ export async function reassignActor(
       'merge_shares_overlap',
       `"${absorbed.name}" and "${keep.name}" both owe a share of the same advance: restate it as one share before merging`,
     )
+  await commitments.reassignActor(tx, userId, absorbed.id, keep.id)
   await reassignActorReferences(tx, absorbed.id, keep.id)
 }

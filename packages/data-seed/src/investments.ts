@@ -1,5 +1,4 @@
-import { contextFor, declareMovement } from '@abacus/application'
-import { createInvestmentPlan } from '@abacus/core/services/commitments'
+import { contextFor, createInvestmentPlan, declareMovement } from '@abacus/application'
 import { declareAsset, recordOperations, setManualPrice } from '@abacus/core/services/investments'
 import { addDays, dayOfMonthAgo, daysAgo, firstMonthlyDue, HISTORY_START, random } from './calendar.ts'
 import type { Ledger } from './ledger.ts'
@@ -86,21 +85,22 @@ export async function investments(userId: string, { accounts }: Ledger) {
     { accountId: accounts.pea, type: 'fee', amount: 1.99, operatedOn: opening, note: "Frais d'ordre" },
   ])
   const planFirst = firstMonthlyDue(6)
-  const plan = await createInvestmentPlan(userId, {
+  const { commitment: plan } = await createInvestmentPlan(person, {
     label: 'Versement mensuel PEA',
     accountId: accounts.checking,
     targetAccountId: accounts.pea,
-    assetId: world.id,
-    amount: 200,
+    asset: { id: world.id },
+    amount: '200',
     periodUnit: 'month',
     firstDueOn: planFirst,
   })
   // The broker buys whole shares: what is left of each instalment stays in cash.
   // The last one fell and waits for its quantity: the screen has work to show.
-  await confirmEach(userId, plan.id, dueDates(planFirst, 'month', 1, daysAgo(1)).slice(0, -1), () => {
+  await confirmEach(person, plan.id, dueDates(planFirst, 'month', 1, daysAgo(1)).slice(0, -1), () => {
     const price = near(WORLD_PRICE, 0.12)
     const quantity = Math.floor(200 / price)
-    return { quantity, investedAmount: Math.round(quantity * price * 100) / 100 }
+    const invested = Math.round(quantity * price * 100) / 100
+    return { quantity: String(quantity), investedAmount: String(invested) }
   })
 
   // A second fund on the PEA, bought once in the spring.
@@ -174,12 +174,12 @@ export async function investments(userId: string, { accounts }: Ledger) {
     },
   ])
   // A second plan, started this month, whose first instalment waits too.
-  await createInvestmentPlan(userId, {
+  await createInvestmentPlan(person, {
     label: 'Versement assurance vie',
     accountId: accounts.checking,
     targetAccountId: accounts.lifeInsurance,
-    assetId: world.id,
-    amount: 100,
+    asset: { id: world.id },
+    amount: '100',
     periodUnit: 'month',
     firstDueOn: daysAgo(4),
   })

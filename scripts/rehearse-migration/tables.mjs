@@ -43,3 +43,28 @@ export async function readTables(sql, like) {
   }
   return tables
 }
+
+/**
+ * The commitment each movement pays, by the id of the movement, wherever this
+ * version of the schema keeps it, and the lines of a schedule settled by a
+ * movement that does not pay their commitment.
+ */
+export async function readPayments(sql) {
+  const [{ link, line }] = await sql`
+    select case when to_regclass('commitments.payment') is null
+                then 'select id as movement_id, commitment_id from ledger.movement where commitment_id is not null'
+                else 'select movement_id, commitment_id from commitments.payment' end as link,
+           coalesce(to_regclass('commitments.financing_installment'),
+                    to_regclass('public.financing_installment'))::text as line`
+  const paid = await sql.unsafe(
+    `select movement_id::text as id, commitment_id::text as pays from (${link}) p`,
+  )
+  const astray = await sql.unsafe(`
+    select i.id::text from ${line} i left join (${link}) p on p.movement_id = i.movement_id
+    where i.movement_id is not null and p.commitment_id is distinct from i.commitment_id
+    order by 1`)
+  return {
+    commitments: Object.fromEntries(paid.map(({ id, pays }) => [id, pays])),
+    astray: astray.map(({ id }) => id),
+  }
+}

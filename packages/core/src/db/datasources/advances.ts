@@ -1,4 +1,10 @@
-import type { AdvanceShare, ShareInstallment, ShareState } from '../../domain/types.ts'
+import type {
+  AdvanceShare,
+  CommitmentReserve,
+  FinancingCoverage,
+  ShareInstallment,
+  ShareState,
+} from '../../domain/types.ts'
 import { compact, type Executor } from '../client.ts'
 
 export interface NewShare {
@@ -105,6 +111,14 @@ export async function refundedOnShare(tx: Executor, shareId: string, except?: st
   return Number(row!.total)
 }
 
+/** Holds the incomes that pay a share back until the transaction ends, by ascending id. */
+export async function holdRefunds(tx: Executor, userId: string, shareId: string): Promise<void> {
+  await tx`
+    select from movement where user_id = ${userId} and refunds_share_id = ${shareId}
+    order by id for no key update
+  `
+}
+
 /** Turns the refunds of a share back into plain incomes. */
 export async function detachRefunds(tx: Executor, shareId: string): Promise<string[]> {
   const rows = await tx<{ id: string }[]>`
@@ -172,4 +186,22 @@ export async function sharedObjects(tx: Executor, fromActorId: string, toActorId
     where a.debtor_actor_id = ${fromActorId}
   `
   return row!.count
+}
+
+/** The reserves of some commitments: only those an income was received for have one. */
+export async function reservesOf(tx: Executor, commitmentIds: string[]): Promise<CommitmentReserve[]> {
+  if (commitmentIds.length === 0) return []
+  return await tx<CommitmentReserve[]>`
+    select commitment_id, received, drawn, remaining, released_on
+    from commitment_reserve where commitment_id in ${tx(commitmentIds)}
+  `
+}
+
+/** What covers some financings: only those claimed on their total or with a reserve have a row. */
+export async function coveragesOf(tx: Executor, commitmentIds: string[]): Promise<FinancingCoverage[]> {
+  if (commitmentIds.length === 0) return []
+  return await tx<FinancingCoverage[]>`
+    select commitment_id, refunds_covered, refunds_ahead, covered, ahead
+    from financing_coverage where commitment_id in ${tx(commitmentIds)}
+  `
 }

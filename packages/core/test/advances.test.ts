@@ -2,21 +2,10 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import { claimState } from '../src/domain/advance.ts'
 import type { DomainError } from '../src/domain/errors.ts'
-import {
-  closeShare,
-  commitmentShares,
-  openClaims,
-  removeShare,
-  setShareSchedule,
-} from '../src/services/advances.ts'
-import {
-  confirmNextOccurrence,
-  createFinancing,
-  editCommitment,
-  reviseSchedule,
-} from '../src/services/commitments.ts'
+import { closeShare, openClaims, removeShare, setShareSchedule } from '../src/services/advances.ts'
 import { correctMovement, refundShare } from '../src/services/movements.ts'
 import { flowTotals } from '../src/services/reports.ts'
+import { confirmOccurrence, createFinancing } from './commitments.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 import { createAccount, createActor, declareMovement, deleteMovement, listMovements } from './ledger.ts'
 
@@ -295,7 +284,7 @@ test('a claim on the total of a financing is paid back on its own rhythm, and sp
   assert.equal(claim!.commitment!.id, plan.id)
   assert.equal(claim!.remaining, 300)
 
-  await confirmNextOccurrence(user, plan.id)
+  await confirmOccurrence(user, plan.id)
   await income(lea.id, 50, '2026-07-10', { refundsShareId: claim!.share.id })
   await income(lea.id, 50, '2026-08-10', { refundsShareId: claim!.share.id })
   // July's instalment is back in full, in July: its net is zero.
@@ -304,7 +293,7 @@ test('a claim on the total of a financing is paid back on its own rhythm, and sp
   // A refund beyond what the paid instalments claim waits for the next one.
   await income(lea.id, 50, '2026-08-20', { refundsShareId: claim!.share.id })
   assert.equal((await flowTotals(user, '2026-07-01', '2026-07-31')).expenseNet, '0.00')
-  await confirmNextOccurrence(user, plan.id)
+  await confirmOccurrence(user, plan.id)
   assert.equal((await flowTotals(user, '2026-08-01', '2026-08-31')).expenseNet, '50.00')
 
   // The refund is never an income: it is money coming back.
@@ -318,7 +307,7 @@ test('a claim on the total of a financing is paid back on its own rhythm, and sp
 
 test('a refund linked to an instalment pays the claim its sender has on the total', async () => {
   const { user, lea, marc, plan, income } = await financed()
-  const { movement } = await confirmNextOccurrence(user, plan.id)
+  const movement = await confirmOccurrence(user, plan.id)
   const [claim] = await openClaims(user)
 
   // Lea owes on the total: linked to the instalment, the money goes to that claim.
@@ -332,54 +321,6 @@ test('a refund linked to an instalment pays the claim its sender has on the tota
     income(marc.id, 10, '2026-07-06', { refundsMovementId: movement.id }),
     code('advance_amount_too_large'),
   )
-})
-
-test('a financing is shared per instalment, on its total, or both, within every instalment', async () => {
-  const { user, lea, marc, plan } = await financed()
-  await assert.rejects(
-    editCommitment(user, plan.id, {
-      refundShares: [
-        { debtorActorId: lea.id, amount: 200, perOccurrence: false },
-        { debtorActorId: marc.id, amount: 101, perOccurrence: false },
-      ],
-    }),
-    code('advance_amount_too_large'),
-  )
-  // Half the total claims 50 of each instalment of 100: 60 more per instalment is too much.
-  await assert.rejects(
-    editCommitment(user, plan.id, {
-      refundShares: [
-        { debtorActorId: lea.id, amount: 150, perOccurrence: false },
-        { debtorActorId: marc.id, amount: 60, perOccurrence: true },
-      ],
-    }),
-    code('advance_amount_too_large'),
-  )
-  await editCommitment(user, plan.id, {
-    refundShares: [
-      { debtorActorId: lea.id, amount: 150, perOccurrence: false },
-      { debtorActorId: marc.id, amount: 40, perOccurrence: true },
-    ],
-  })
-  assert.deepEqual(
-    (await commitmentShares(user, [plan.id])).map((s) => [s.debtorActorId, s.amount, s.perOccurrence]),
-    [
-      [lea.id, '150.00', false],
-      [marc.id, '40.00', true],
-    ],
-  )
-  // A plan revised below what others owe of it is refused.
-  const lines = [{ dueOn: '2026-07-01', amount: 100 }]
-  await assert.rejects(reviseSchedule(user, plan.id, lines), code('advance_amount_too_large'))
-
-  // Every confirmed instalment carries the share per instalment; the claim on
-  // the total stays one claim.
-  const { movement } = await confirmNextOccurrence(user, plan.id)
-  const claims = await openClaims(user)
-  const of = (debtor: string) => claims.find((c) => c.share.debtorActorId === debtor)!
-  assert.equal(claims.length, 2)
-  assert.deepEqual([of(lea.id).commitment!.id, of(lea.id).share.amount], [plan.id, '150.00'])
-  assert.deepEqual([of(marc.id).movement!.id, of(marc.id).share.amount], [movement.id, '40.00'])
 })
 
 test('an expense declared after its refunds came in links them, creating the shares they pay', async () => {
