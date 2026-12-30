@@ -9,4 +9,5 @@ export const accountTrials: Trials = {
   'category.edit': ({ category }) => ({ id: category, name: 'Groceries' }),
   categories: () => ({}),
   accounts: () => ({}),
+  'account.daily-balance': ({ account }) => ({ accountId: account }),
 }

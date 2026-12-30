@@ -222,17 +222,6 @@ function daysSpan(from: string, to: string): number {
 }
 
 /**
- * Start day to ask a day-by-day or month-by-month series for. The open-ended
- * preset reaches back to the epoch, which would generate thousands of empty
- * rows; clamping it to the first declared day asks for the same data without
- * the void in front of it.
- */
-export function seriesFrom(period: Period, firstDeclaredDay: string | null): string {
-  if (!firstDeclaredDay) return period.to
-  return period.from > firstDeclaredDay ? period.from : firstDeclaredDay
-}
-
-/**
  * What a flow figure says about its reading, when it has to say anything.
  * Under cash, nothing: the period in the title is what was read. Under accrual
  * the reading is named, because the same month has two legitimate totals; and

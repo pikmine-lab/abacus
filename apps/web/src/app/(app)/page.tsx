@@ -1,4 +1,4 @@
-import { accounts as accountsOf } from '@abacus/application'
+import { accounts as accountsOf, dailyBalance } from '@abacus/application'
 import type { ThresholdMeasure } from '@abacus/core/domain'
 import {
   type ActivityAlert,
@@ -15,13 +15,7 @@ import {
 } from '@abacus/core/services/commitments'
 import { holdingsValue } from '@abacus/core/services/investments'
 import type { BreakdownRow } from '@abacus/core/services/reports'
-import {
-  balanceSeries,
-  firstDeclaredDay,
-  flowTotals,
-  monthlyFlows,
-  spendingBreakdown,
-} from '@abacus/core/services/reports'
+import { firstDeclaredDay, flowTotals, monthlyFlows, spendingBreakdown } from '@abacus/core/services/reports'
 import { CircleAlertIcon } from 'lucide-react'
 import Link from 'next/link'
 import type { useTranslations } from 'next-intl'
@@ -37,7 +31,7 @@ import { SpendingDonut } from '@/components/spending-donut'
 import { Badge } from '@/components/ui/badge'
 import type { Format } from '@/lib/format'
 import { getFormat } from '@/lib/format-server'
-import { previousWindow, resolvePeriod, seriesFrom } from '@/lib/period'
+import { previousWindow, resolvePeriod } from '@/lib/period'
 import { currentReading } from '@/lib/reading'
 import { requestContext } from '@/lib/request-context'
 
@@ -159,10 +153,10 @@ export default async function OverviewPage({
     .filter((a) => a.behavior === 'investment' && Number(a.balance.amount) < 0)
     .reduce((sum, a) => sum - Number(a.balance.amount), 0)
 
-  const series = await balanceSeries(userId, seriesFrom(period, firstDay), period.to)
+  const series = await dailyBalance(context, { from: period.from, to: period.to, declaredOnly: true })
   const dayTotals = new Map<string, number>()
   for (const point of series)
-    dayTotals.set(point.day, (dayTotals.get(point.day) ?? 0) + Number(point.balance))
+    dayTotals.set(point.day, (dayTotals.get(point.day) ?? 0) + Number(point.balance.amount))
   const days = [...dayTotals.keys()].sort()
   const wealthStart = dayTotals.get(days[0]!) ?? 0
   const wealthEnd = dayTotals.get(days[days.length - 1]!) ?? wealth
@@ -237,7 +231,11 @@ export default async function OverviewPage({
           >
             <BalanceChart
               lines={accounts.filter((a) => !a.closedOn).map((a) => ({ id: a.id, name: a.name }))}
-              rows={series.map((r) => ({ day: r.day, lineId: r.accountId, balance: Number(r.balance) }))}
+              rows={series.map((r) => ({
+                day: r.day,
+                lineId: r.accountId,
+                balance: Number(r.balance.amount),
+              }))}
               today={now}
             />
           </Block>

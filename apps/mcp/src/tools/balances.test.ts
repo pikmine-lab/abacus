@@ -4,12 +4,14 @@ import { contextFor } from '@abacus/application'
 import { today } from '@abacus/core/domain/period'
 import { createAccount } from '@abacus/core/services/accounts'
 import { createActor } from '@abacus/core/services/actors'
+import { recordOperations } from '@abacus/core/services/investments'
 import { declareMovement } from '@abacus/core/services/movements'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { AuthInfo } from '@modelcontextprotocol/server'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { seedUser, setupDb, teardownDb, truncateAll } from '../../../../packages/core/test/helpers.ts'
 import { userIdOf } from '../auth.ts'
+import { REFUSALS } from '../refusals.ts'
 import { buildServer } from '../server.ts'
 
 before(setupDb)
@@ -169,4 +171,30 @@ test('an account named past 200 characters is not looked up', async () => {
   const name = 'x'.repeat(201)
   await createAccount({ userId, name, behavior: 'payment', openedOn: '2026-03-01' })
   assert.equal((await call(userId, { account: name, from: '2026-03-01', to: '2026-03-02' })).isError, true)
+})
+
+test('the curve of an investment account counts what its operations moved, and ends on its balance', async () => {
+  const userId = await seedUser()
+  const broker = await createAccount({
+    userId,
+    name: 'PEA',
+    behavior: 'investment',
+    openingBalance: 100,
+    openedOn: '2026-03-01',
+  })
+  await recordOperations(userId, [
+    { accountId: broker.id, type: 'fee', amount: 30.5, operatedOn: '2026-03-03' },
+  ])
+  const reply = await call(userId, { account: 'PEA', from: '2026-03-02', to: '2026-03-03' })
+  assert.deepEqual(reply.json().days, [
+    { day: '2026-03-02', balance: '100.00' },
+    { day: '2026-03-03', balance: '69.50' },
+  ])
+})
+
+test('a day that does not exist is refused with a text', async () => {
+  const userId = await seedUser()
+  await accountWithOneExpense(userId)
+  const reply = await call(userId, { account: 'Courant', from: '2026-02-01', to: '2026-02-31' })
+  assert.deepEqual([reply.isError, reply.text], [true, REFUSALS.invalid_input])
 })

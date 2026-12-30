@@ -113,7 +113,6 @@
     "operation.delete",
     "overview",
     "flows",
-    "account.daily-balance",
     "movements",
     "claims.open",
     "balance-checks",
@@ -137,6 +136,6 @@
   "withoutTsconfig": ["apps/mcp", "packages/data-seed"],
   "interfaceAmounts": {
     "apps/web/src/app/(app)/accounts/page.tsx": 2,
-    "apps/web/src/app/(app)/page.tsx": 2
+    "apps/web/src/app/(app)/page.tsx": 3
   }
 }

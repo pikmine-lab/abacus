@@ -5,6 +5,7 @@ import { editAccount } from '../gestures/account.edit.ts'
 import { reopenAccount } from '../gestures/account.reopen.ts'
 import { createCategory } from '../gestures/category.create.ts'
 import { editCategory } from '../gestures/category.edit.ts'
+import { dailyBalance } from '../queries/account.daily-balance.ts'
 import { accounts } from '../queries/accounts.ts'
 import { categories } from '../queries/categories.ts'
 
@@ -14,6 +15,7 @@ export {
   closeAccount,
   createAccount,
   createCategory,
+  dailyBalance,
   editAccount,
   editCategory,
   reopenAccount,
@@ -33,4 +35,5 @@ export const accountEntries: readonly Entry[] = [
   editCategory,
   categories,
   accounts,
+  dailyBalance,
 ]
