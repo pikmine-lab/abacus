@@ -163,9 +163,9 @@ export async function declareMovementIn(
   input: DeclareMovementInput,
   rates: Rates = NO_RATES,
 ): Promise<Movement> {
-  const movement = await throughModule(() =>
-    declareLedgerMovement(tx, userId, movementSide<MovementInput>(input), rates),
-  )
+  // A null month clears one, which only a correction does: here there is none to say.
+  const said = movementSide<MovementInput>({ ...input, accrualMonth: input.accrualMonth || undefined })
+  const movement = await throughModule(() => declareLedgerMovement(tx, userId, said, rates))
   if (input.balanceCheckId) await settleCheck(tx, movement.id, input.balanceCheckId)
   return await linkMovement(tx, userId, movement, input, rates)
 }

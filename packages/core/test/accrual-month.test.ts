@@ -50,6 +50,23 @@ test('an attached movement counts in its month for analysis and in its day for b
   assert.equal(check.gap, 0)
 })
 
+test('a movement declared without a month, however that is said, counts in the month of its day', async () => {
+  const user = await seedUser()
+  const { account, employer } = await fixture(user)
+  const salary = {
+    happenedOn: '2026-09-02',
+    amount: 2400,
+    sourceActorId: employer.id,
+    targetAccountId: account.id,
+  }
+  // A form sends an empty month, an assistant a null one.
+  for (const accrualMonth of [undefined, null, '']) {
+    const movement = await declareMovement(user, { ...salary, accrualMonth })
+    assert.equal(movement.accrualMonth, null, `${accrualMonth}`)
+    assert.equal(movement.countedInMonth, '2026-09-01', `${accrualMonth}`)
+  }
+})
+
 test('confirming an occurrence attaches it to the month it was due', async () => {
   const user = await seedUser()
   const { account, landlord } = await fixture(user)
