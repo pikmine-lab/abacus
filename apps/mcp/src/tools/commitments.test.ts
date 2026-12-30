@@ -365,6 +365,48 @@ test('an installment id the financing does not have is answered with how to read
   }
 })
 
+test('update_commitment restates who pays a commitment back, then drops them all', async () => {
+  const { userId, person, subscribe, finance } = await buyer()
+  await subscribe('Presse')
+  await finance('100', '150', '150')
+  for (const name of ['Paul', 'Nora']) await createActor(person, { name })
+  const owed = async (label: string) => {
+    const { commitments } = (await call(userId, 'list_commitments', {})).json() as {
+      commitments: { label: string; expectedRefunds?: { from: string; amount: number; onTotal?: true }[] }[]
+    }
+    return commitments.find((commitment) => commitment.label === label)?.expectedRefunds
+  }
+  const restate = async (commitment: string, expectedRefunds: unknown) => {
+    const { isError, text } = await call(userId, 'update_commitment', { commitment, expectedRefunds })
+    assert.equal(isError, false, text)
+    return await owed(commitment)
+  }
+
+  const [paul, nora] = [
+    { from: 'Paul', amount: 4 },
+    { from: 'Nora', amount: 3.5 },
+  ]
+  assert.deepEqual(await restate('Presse', [paul, nora]), [paul, nora])
+  // Restated whole: who is left out owes nothing any more.
+  assert.deepEqual(await restate('Presse', [{ ...nora, amount: 6 }]), [{ ...nora, amount: 6 }])
+
+  // Of a financing, each on its own footing: a part of every installment, or of the whole.
+  const onBoth = [paul, { from: 'Nora', amount: 120, onTotal: true }]
+  assert.deepEqual(await restate('Canapé', onBoth), onBoth)
+
+  // Nobody is created by a correction, and what was stated stays.
+  const unknown = await call(userId, 'update_commitment', {
+    commitment: 'Canapé',
+    expectedRefunds: [{ from: 'Pauline', amount: 5 }],
+  })
+  assert.equal(unknown.isError, true)
+  assert.match(unknown.text, /^Unknown actor "Pauline"/)
+  assert.deepEqual(await owed('Canapé'), onBoth)
+
+  assert.equal(await restate('Canapé', 'none'), undefined)
+  assert.equal(await restate('Presse', 'none'), undefined)
+})
+
 test('a scheduled placement stays in euros', async () => {
   const { userId, person } = await buyer()
   await createAccount(person, { name: 'Titres', behavior: 'investment', openedOn: '2026-01-01' })

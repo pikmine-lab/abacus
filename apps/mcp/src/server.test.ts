@@ -300,12 +300,12 @@ test('a subscription partly refunded by someone through the MCP surface', async 
   assert.equal(below.isError, true)
   assert.match(below.text, /update_commitment/)
 
-  await call(client, 'update_commitment', { commitment: 'Navigo', expectedRefundFrom: 'none' })
-  const [dropped] = rows<{ expectedRefundFrom?: string; monthlyEquivalent: number }>(
+  await call(client, 'update_commitment', { commitment: 'Navigo', expectedRefunds: 'none' })
+  const [dropped] = rows<{ expectedRefunds?: unknown; monthlyEquivalent: number }>(
     await call(client, 'list_commitments'),
     'commitments',
   )
-  assert.equal(dropped!.expectedRefundFrom, undefined)
+  assert.equal(dropped!.expectedRefunds, undefined)
   assert.equal(dropped!.monthlyEquivalent, 86.4)
 })
 
