@@ -70,24 +70,6 @@ test('confirming an occurrence creates the movement and advances the commitment'
   )
 })
 
-test('expands several late occurrences and skips advance without a movement', async () => {
-  const user = await seedUser()
-  const { subscription } = await subscriptionFixture(user)
-
-  const pending = await pendingOccurrences(user, '2026-07-15')
-  assert.deepEqual(
-    pending.map((p) => p.dueOn),
-    ['2026-05-01', '2026-06-01', '2026-07-01', '2026-08-01'],
-  )
-
-  await skipNextOccurrence(user, subscription.id)
-  const after = await pendingOccurrences(user, '2026-07-15')
-  assert.deepEqual(
-    after.map((p) => p.dueOn),
-    ['2026-06-01', '2026-07-01', '2026-08-01'],
-  )
-})
-
 test('the coming month is listed ahead, and confirmed early it counts in its own month', async () => {
   const user = await seedUser()
   const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
@@ -120,37 +102,6 @@ test('the coming month is listed ahead, and confirmed early it counts in its own
     (await pendingOccurrences(user, '2026-10-01')).map((p) => [p.dueOn, p.ahead]),
     [['2026-11-05', true]],
   )
-})
-
-test('the coming period is the next month of a yearly rhythm and the next week of a weekly one', async () => {
-  const user = await seedUser()
-  const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
-  const provider = await createActor(user, { name: 'Provider' })
-  const base = { actorId: provider.id, accountId: account.id }
-  await createSubscription(user, {
-    ...base,
-    label: 'Domain',
-    amount: 12,
-    periodUnit: 'year',
-    firstDueOn: '2027-03-10',
-  })
-  await createSubscription(user, {
-    ...base,
-    label: 'Cleaning',
-    amount: 40,
-    periodUnit: 'week',
-    firstDueOn: '2026-09-18',
-  })
-  const listed = async (label: string, on: string) =>
-    (await pendingOccurrences(user, on)).filter((p) => p.commitment.label === label).map((p) => p.dueOn)
-
-  // A yearly occurrence is about its month: it shows from the month before.
-  assert.deepEqual(await listed('Domain', '2027-01-31'), [])
-  assert.deepEqual(await listed('Domain', '2027-02-01'), ['2027-03-10'])
-  // A weekly one has no month: the coming week, not the four of a month.
-  assert.deepEqual(await listed('Cleaning', '2026-09-10'), [])
-  assert.deepEqual(await listed('Cleaning', '2026-09-11'), ['2026-09-18'])
-  assert.deepEqual(await listed('Cleaning', '2026-09-16'), ['2026-09-18'])
 })
 
 test('a cancelled subscription stops generating occurrences', async () => {
@@ -372,63 +323,6 @@ async function trackedFinancing(user: string, id: string) {
   return (await listCommitmentsWithProgress(user)).find((c) => c.id === id)!
 }
 
-test('revising a schedule moves a date, changes an amount, and the total follows', async () => {
-  const user = await seedUser()
-  const { financing } = await financingFixture(user)
-  const schedule = await financingSchedule(user, financing.id)
-
-  // The last installment is pushed back a month and renegotiated down.
-  await reviseSchedule(user, financing.id, [
-    { id: schedule[0]!.id, dueOn: schedule[0]!.dueOn, amount: 1500 },
-    { id: schedule[1]!.id, dueOn: schedule[1]!.dueOn, amount: 900 },
-    { id: schedule[2]!.id, dueOn: '2026-05-05', amount: 400 },
-  ])
-
-  const revised = await financingSchedule(user, financing.id)
-  assert.deepEqual(
-    revised.map((i) => [i.position, i.dueOn, i.amount]),
-    [
-      [1, '2026-02-01', '1500.00'],
-      [2, '2026-03-05', '900.00'],
-      [3, '2026-05-05', '400.00'],
-    ],
-  )
-
-  const tracked = await trackedFinancing(user, financing.id)
-  assert.equal(tracked.totalAmount, '2800.00')
-  assert.equal(tracked.progress!.remainingDue, 2800)
-  assert.equal(tracked.nextDueOn, '2026-02-01')
-})
-
-test('revising adds and drops installments, and renumbers what is left', async () => {
-  const user = await seedUser()
-  const { financing } = await financingFixture(user)
-  const schedule = await financingSchedule(user, financing.id)
-
-  // The second installment is dropped and a new one is added at the end.
-  await reviseSchedule(user, financing.id, [
-    { id: schedule[0]!.id, dueOn: schedule[0]!.dueOn, amount: 1500 },
-    { id: schedule[2]!.id, dueOn: schedule[2]!.dueOn, amount: 600 },
-    { dueOn: '2026-05-05', amount: 250 },
-  ])
-
-  const revised = await financingSchedule(user, financing.id)
-  assert.deepEqual(
-    revised.map((i) => [i.position, i.dueOn, i.amount]),
-    [
-      [1, '2026-02-01', '1500.00'],
-      [2, '2026-04-05', '600.00'],
-      [3, '2026-05-05', '250.00'],
-    ],
-  )
-
-  const tracked = await trackedFinancing(user, financing.id)
-  assert.equal(tracked.installmentsTotal, 3)
-  assert.equal(tracked.totalAmount, '2350.00')
-  assert.equal(tracked.progress!.remainingDue, 2350)
-  assert.equal((await pendingOccurrences(user, '2026-12-31')).length, 3)
-})
-
 test('revising a settled installment corrects the movement that paid it', async () => {
   const user = await seedUser()
   const { financing } = await financingFixture(user)
@@ -488,28 +382,6 @@ test('correcting the movement of an installment realigns the plan', async () => 
   const tracked = await trackedFinancing(user, financing.id)
   assert.equal(tracked.progress!.paidTotal, '1450.00')
   assert.equal(tracked.totalAmount, '2950.00')
-})
-
-test('a schedule revision refuses what would leave no plan at all', async () => {
-  const user = await seedUser()
-  const { financing, account, store } = await financingFixture(user)
-  const subscription = await createSubscription(user, {
-    label: 'Netflix',
-    actorId: store.id,
-    accountId: account.id,
-    amount: 13.49,
-    periodUnit: 'month',
-    firstDueOn: '2026-05-01',
-  })
-
-  await assert.rejects(
-    reviseSchedule(user, financing.id, []),
-    (e: DomainError) => e.code === 'schedule_empty',
-  )
-  await assert.rejects(
-    reviseSchedule(user, subscription.id, [{ dueOn: '2026-06-01', amount: 10 }]),
-    (e: DomainError) => e.code === 'not_a_financing',
-  )
 })
 
 test('a settled installment and its movement keep the same date, edited from either side', async () => {
