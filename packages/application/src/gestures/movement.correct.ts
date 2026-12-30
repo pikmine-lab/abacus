@@ -63,7 +63,8 @@ export const correctMovement = defineGestureAtRates({
   },
   async run({ sql, context: { userId, today }, rates }, input) {
     // The commitments first: a revised schedule holds one, then the movements that paid it.
-    await holdPaidBy(sql, userId, [input.id, ...(input.refundedBy ?? [])], today)
+    const paidWith = [input.id, input.refundsMovementId, ...(input.refundedBy ?? [])]
+    await holdPaidBy(sql, userId, paidWith, today)
     const before = await movementBefore(sql, userId, input.id)
     const actors = actorsNamed(sql, userId)
     const after = await ledger.correctMovement(

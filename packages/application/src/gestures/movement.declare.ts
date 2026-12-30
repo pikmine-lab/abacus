@@ -1,3 +1,4 @@
+import { holdPaidBy } from '@abacus/commitments'
 import { linkMovement } from '@abacus/core/services/movementLinks'
 import * as ledger from '@abacus/ledger'
 import * as z from 'zod'
@@ -58,7 +59,9 @@ export const declareMovement = defineGestureAtRates({
   output: z.object({ movement: movementOutput, createdActors: z.array(createdActor) }),
   needs: async (_, { happenedOn, currency, eurAmount, sourceAccountId, targetAccountId }) =>
     ledger.rateNeedsOf(stated({ happenedOn, currency, eurAmount, sourceAccountId, targetAccountId })),
-  async run({ sql, context: { userId }, rates }, input) {
+  async run({ sql, context: { userId, today }, rates }, input) {
+    // The commitments first: whoever deletes a movement that paid one holds it, then the movement.
+    await holdPaidBy(sql, userId, [input.refundsMovementId, ...(input.refundedBy ?? [])], today)
     const actors = actorsNamed(sql, userId)
     const movement = await ledger.declareMovement(
       sql,

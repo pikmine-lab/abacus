@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
+import { correctMovement as correctMovementOfCore } from '@abacus/core/services/movements'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
@@ -51,10 +52,10 @@ after(async () => {
 })
 
 /** A financing of three lines of 100, the first one paid. */
-async function paidOnce() {
-  const checking = await createAccount(person, { name: 'Checking', behavior: 'payment' })
+async function paidOnce(name = 'Sofa') {
+  const checking = await createAccount(person, { name: `Account of ${name}`, behavior: 'payment' })
   const { commitment } = await createFinancing(person, {
-    label: 'Sofa',
+    label: name,
     actor: { name: 'Shop', create: true },
     accountId: checking.id,
     totalAmount: '300',
@@ -100,28 +101,46 @@ test('a correction and a revision of the same financing at once both go through,
   }
 })
 
-/** Turns what paid the line into money the shop gave back, and says it pays back a new expense. */
-async function takeAsRefund(id: string, checking: string) {
-  const { movement: paid } = await correctMovement(person, {
+/** Turns what paid the line into money the shop gave back. */
+async function asIncome(id: string, checking: string, from = 'Shop'): Promise<string> {
+  await correctMovement(person, {
     id,
     sourceAccountId: null,
-    sourceActor: { name: 'Shop', create: false },
+    sourceActor: { name: from, create: true },
     targetAccountId: checking,
     targetActor: null,
   })
-  const { movement: expense } = await declareMovement(person, {
+  return id
+}
+
+const anExpense = async (checking: string) => {
+  const { movement } = await declareMovement(person, {
     happenedOn: '2026-01-20',
     amount: '100',
     sourceAccountId: checking,
     targetActor: { name: 'Store', create: true },
   })
-  return () => correctMovement(person, { id: expense.id, refundedBy: [paid.id] })
+  return movement.id
+}
+
+/** Says that what paid the line, turned into an income, pays back a new expense. */
+async function takeAsRefund(id: string, checking: string) {
+  const paid = await asIncome(id, checking)
+  const expense = await anExpense(checking)
+  return () => correctMovement(person, { id: expense, refundedBy: [paid] })
+}
+
+/** Says that it pays that expense back no more. */
+async function letGoAsRefund(id: string, checking: string) {
+  await (await takeAsRefund(id, checking))()
+  return () => correctMovementOfCore('first', id, { refundsMovementId: null })
 }
 
 for (const [what, prepare] of [
   ['corrected', async (id: string) => () => correctMovement(person, { id, amount: '80' })],
   ['deleted', async (id: string) => () => deleteMovement(person, { id })],
   ['taken as the refund of an expense', takeAsRefund],
+  ['let go as the refund of an expense', letGoAsRefund],
 ] as const)
   test(`a movement ${what} waits for whoever holds the commitment it paid, holding nothing itself`, async () => {
     const { id, movement, checking } = await paidOnce()
@@ -138,6 +157,63 @@ for (const [what, prepare] of [
     })
     await late
   })
+
+/** What a friend gives back of a movement: said when it is declared, or on an income declared before. */
+const refundOf = {
+  declared: async (id: string, checking: string) => () => declareMovement(person, refund(checking, id)),
+  corrected: async (id: string, checking: string) => {
+    const { movement } = await declareMovement(person, refund(checking))
+    return () => correctMovement(person, { id: movement.id, refundsMovementId: id })
+  },
+}
+const refund = (checking: string, refundsMovementId?: string) => ({
+  happenedOn: '2026-02-03',
+  amount: '40',
+  sourceActor: { name: 'Friend', create: true },
+  targetAccountId: checking,
+  refundsMovementId,
+})
+
+for (const [how, prepare] of Object.entries(refundOf))
+  test(`a refund ${how} for a movement that paid a line waits for whoever deletes it, holding nothing itself`, async () => {
+    const { id, movement, checking } = await paidOnce()
+    const gesture = await prepare(movement, checking)
+    let late: Promise<unknown> | undefined
+    // As its deletion does: the commitment, then the movement, then its line.
+    await inTransaction(async (tx) => {
+      await tx`select from commitments.commitment where id = ${id} for update`
+      await tx`select from ledger.movement where id = ${movement} for update`
+      late = gesture()
+      late.catch(() => {})
+      await waiting()
+      await tx`select from commitments.financing_installment where commitment_id = ${id} for update nowait`
+    })
+    await late
+  })
+
+test('an expense declared with what paid it back holds the commitments of those incomes by ascending id', async () => {
+  const [low, high] = [await paidOnce(), await paidOnce('Bike')].toSorted((a, b) => (a.id < b.id ? -1 : 1))
+  // From two people: each owes one share of the expense. Named in the other order than the commitments.
+  const incomes = [
+    await asIncome(high!.movement, high!.checking, 'Friend'),
+    await asIncome(low!.movement, low!.checking, 'Brother'),
+  ]
+  let late: Promise<unknown> | undefined
+  await inTransaction(async (tx) => {
+    await tx`select from commitments.commitment where id = ${low!.id} for update`
+    late = declareMovement(person, {
+      happenedOn: '2026-01-20',
+      amount: '200',
+      sourceAccountId: low!.checking,
+      targetActor: { name: 'Store', create: true },
+      refundedBy: incomes,
+    })
+    late.catch(() => {})
+    await waiting()
+    await tx`select from commitments.commitment where id = ${high!.id} for update nowait`
+  })
+  await late
+})
 
 test('a movement whose line a revision drops meanwhile is not found by its correction', async () => {
   const { id, movement, lines } = await paidOnce()

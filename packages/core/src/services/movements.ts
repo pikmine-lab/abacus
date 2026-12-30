@@ -1,3 +1,4 @@
+import { holdPaidBy } from '@abacus/commitments'
 import {
   correctionRateNeeds,
   correctMovement as correctLedgerMovement,
@@ -241,6 +242,9 @@ export async function correctMovement(
     (sql) => correctionRateNeeds(sql, userId, id, edit),
     history,
     async (tx, rates) => {
+      // The commitments first, as every gesture on a movement that paid one.
+      const paidWith = [id, input.refundsMovementId, ...(input.refundedBy ?? [])]
+      await holdPaidBy(tx, userId, paidWith, await currentDayOf(userId, tx))
       const before = await getMovement(tx, userId, id)
       if (!before) throw new DomainError('movement_not_found', `No movement ${id} for this user`)
       const after = await throughModule(() => correctLedgerMovement(tx, userId, id, edit, rates))
