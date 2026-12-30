@@ -33,6 +33,9 @@ export type DayShift = (typeof DAY_SHIFTS)[number]
 /** The longest note a person writes on a balance check, in characters: a few sentences, enough to say why. */
 export const NOTE_MAX_LENGTH = 500
 
+/** Past this many days a balance check no longer vouches for its account. */
+export const STALE_AFTER_DAYS = 45
+
 /**
  * What a list of accounts offers to be ordered on. The name is the default: an
  * account is looked up before it is compared.

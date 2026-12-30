@@ -1,7 +1,6 @@
-import { categories as categoriesOf, contextFor } from '@abacus/application'
-import type { Account, Activity, Actor, Asset, Card, Commitment } from '@abacus/core/domain'
+import { accounts as accountsOf, categories as categoriesOf, contextFor } from '@abacus/application'
+import type { Activity, Actor, Asset, Card, Commitment } from '@abacus/core/domain'
 import { DomainError } from '@abacus/core/domain/errors'
-import { listAccounts } from '@abacus/core/services/accounts'
 import { createActor, resolveActor } from '@abacus/core/services/actors'
 import { listCards } from '@abacus/core/services/cards'
 import { listActivities } from '@abacus/core/services/catalog'
@@ -21,8 +20,8 @@ function byName<T extends { name: string }>(items: T[], name: string): T | undef
   return items.find((i) => i.name.toLowerCase() === wanted)
 }
 
-export async function requireAccountByName(userId: string, name: string): Promise<Account> {
-  const accounts = await listAccounts(userId)
+export async function requireAccountByName(userId: string, name: string) {
+  const accounts = await accountsOf(await contextFor(userId), {})
   const account = byName(accounts, name)
   if (!account)
     throw new DomainError(

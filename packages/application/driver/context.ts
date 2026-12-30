@@ -1,6 +1,6 @@
-import { listAccounts } from '@abacus/core/services/accounts'
 import { createActor, listActors } from '@abacus/core/services/actors'
 import type { CaseUser, Money } from '@abacus/use-case-language'
+import { accounts, contextFor } from '../src/index.ts'
 
 /** What every preparation step module gets: the case user, and lookups by the names a case uses. */
 export interface PreparationContext {
@@ -22,7 +22,7 @@ export function preparationContext(user: CaseUser, mcpUrl: string, webUrl: strin
     mcpUrl,
     webUrl,
     async accountId(name) {
-      const account = (await listAccounts(user.id)).find((a) => a.name === name)
+      const account = (await accounts(await contextFor(user.id), {})).find((a) => a.name === name)
       if (!account) throw new Error(`no account named "${name}"`)
       return account.id
     },

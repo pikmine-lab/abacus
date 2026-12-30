@@ -1,5 +1,4 @@
-import type { Account, Activity, Actor, Card, Category, Movement } from '@abacus/core/domain'
-import type { CardWithStatements } from '@abacus/core/services/cards'
+import type { Activity, Movement } from '@abacus/core/domain'
 import type { CardChoice } from '@/components/card-forms'
 import type { MovementDraft } from '@/components/movement-form'
 
@@ -15,11 +14,11 @@ export function movementFormOptions({
   activities,
   cards,
 }: {
-  accounts: Account[]
-  actors: Actor[]
-  categories: Category[]
+  accounts: { id: string; name: string; closedOn: string | null }[]
+  actors: { id: string; name: string }[]
+  categories: { id: string; name: string }[]
   activities: Activity[]
-  cards: CardWithStatements[]
+  cards: CardChoice[]
 }) {
   return {
     accounts: accounts.filter((a) => !a.closedOn).map((a) => ({ id: a.id, name: a.name })),
@@ -38,7 +37,7 @@ export function movementFormOptions({
 }
 
 /** The cards as a form paying with one needs them: whose account, and when it debits. */
-export function cardChoices(cards: Card[]): CardChoice[] {
+export function cardChoices(cards: CardChoice[]): CardChoice[] {
   return cards.map((c) => ({
     id: c.id,
     name: c.name,

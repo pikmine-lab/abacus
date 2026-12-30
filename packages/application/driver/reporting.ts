@@ -1,4 +1,3 @@
-import { listAccounts } from '@abacus/core/services/accounts'
 import { activityAlerts } from '@abacus/core/services/activityAlerts'
 import {
   listCommitmentsWithProgress,
@@ -9,6 +8,7 @@ import { holdingsValue } from '@abacus/core/services/investments'
 import { spendingBreakdown, spendingByCategoryGroup } from '@abacus/core/services/reports'
 import { eur, type Steps } from '@abacus/use-case-language'
 import {
+  accounts,
   contextFor,
   preferences,
   Refusal,
@@ -34,7 +34,10 @@ export function reportingSteps({ user }: PreparationContext): Partial<Steps> {
       return rows.map((r) => ({ label: r.label, amount: money(kind === 'expense' ? r.net : r.gross) }))
     },
     async readWealth() {
-      const balances = (await listAccounts(user.id)).reduce((sum, a) => sum + Number(a.balance), 0)
+      const balances = (await accounts(await contextFor(user.id), {})).reduce(
+        (sum, a) => sum + Number(a.balance.amount),
+        0,
+      )
       return money(balances + (await holdingsValue(user.id)).value)
     },
     async readCommittedMonthlyCost() {

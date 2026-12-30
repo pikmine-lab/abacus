@@ -15,7 +15,7 @@ import { type Executor, Refusal } from '@abacus/platform'
 import { balanceOf } from './balance.ts'
 import { correctMovement, deleteMovement, getMovements, recordMovement } from './movements.ts'
 import type { LedgerMovement } from './rows.ts'
-import { NOTE_MAX_LENGTH } from './vocabulary.ts'
+import { NOTE_MAX_LENGTH, STALE_AFTER_DAYS } from './vocabulary.ts'
 
 /**
  * The safety net of a ledger filled by hand: the balance read at the bank, held
@@ -74,8 +74,6 @@ const EUR = currency('EUR')
 const ZERO = money('0', EUR)
 /** The first balance too long for the column: it keeps ten digits before the point. */
 const TOO_LARGE = money('10000000000', EUR)
-/** Past this many days a check no longer vouches for the account. */
-const STALE_AFTER_DAYS = 45
 
 const gapOf = (check: Pick<Check, 'declaredBalance' | 'computedBalance'>): Money =>
   subtract(money(check.declaredBalance, EUR), money(check.computedBalance, EUR))

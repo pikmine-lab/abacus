@@ -5,9 +5,19 @@ import { editAccount } from '../gestures/account.edit.ts'
 import { reopenAccount } from '../gestures/account.reopen.ts'
 import { createCategory } from '../gestures/category.create.ts'
 import { editCategory } from '../gestures/category.edit.ts'
+import { accounts } from '../queries/accounts.ts'
 import { categories } from '../queries/categories.ts'
 
-export { categories, closeAccount, createAccount, createCategory, editAccount, editCategory, reopenAccount }
+export {
+  accounts,
+  categories,
+  closeAccount,
+  createAccount,
+  createCategory,
+  editAccount,
+  editCategory,
+  reopenAccount,
+}
 
 /**
  * The entries on accounts, cards, statements and categories. Each is exported
@@ -22,4 +32,5 @@ export const accountEntries: readonly Entry[] = [
   createCategory,
   editCategory,
   categories,
+  accounts,
 ]

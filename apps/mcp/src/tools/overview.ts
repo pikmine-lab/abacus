@@ -1,12 +1,10 @@
-import { type Context, preferences } from '@abacus/application'
-import { listAccounts } from '@abacus/core/services/accounts'
+import { accounts as accountsOf, type Context, preferences } from '@abacus/application'
 import {
   type ActivityAlert,
   activityAlerts,
   isRuleAlert,
   isThresholdAlert,
 } from '@abacus/core/services/activityAlerts'
-import { latestCheck } from '@abacus/core/services/balanceChecks'
 import { listCards } from '@abacus/core/services/cards'
 import {
   listCommitmentsWithProgress,
@@ -54,20 +52,17 @@ export function registerOverviewTools(server: McpServer, context: Context): void
     },
     async () =>
       run(async () => {
-        const accounts = await listAccounts(userId)
+        const accounts = await accountsOf(context, {})
         const names = new Map(accounts.map((a) => [a.id, a.name]))
-        const accountsView = await Promise.all(
-          accounts.map(async (a) => {
-            const check = await latestCheck(userId, a.id)
-            return {
-              name: a.name,
-              behavior: a.behavior,
-              closed: a.closedOn !== null,
-              balance: Number(a.balance),
-              lastCheck: check ? { on: check.check.checkedOn, openGap: check.openGap } : 'never checked',
-            }
-          }),
-        )
+        const accountsView = accounts.map((a) => ({
+          name: a.name,
+          behavior: a.behavior,
+          closed: a.closedOn !== null,
+          balance: Number(a.balance.amount),
+          lastCheck: a.lastCheck
+            ? { on: a.lastCheck.checkedOn, openGap: Number(a.lastCheck.openGap.amount) }
+            : 'never checked',
+        }))
         const pending = await pendingOccurrences(userId, context.today)
         const advances = await advancesView(context)
         const statementsDue = (await listCards(userId)).flatMap((card) =>

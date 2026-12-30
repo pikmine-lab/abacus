@@ -1,7 +1,7 @@
-import { listAccounts } from '@abacus/core/services/accounts'
+import { accounts as accountsOf, categories as categoriesOf } from '@abacus/application'
 import { listActors } from '@abacus/core/services/actors'
 import { listCards } from '@abacus/core/services/cards'
-import { listActivities, listCategories } from '@abacus/core/services/catalog'
+import { listActivities } from '@abacus/core/services/catalog'
 import {
   COMMITMENT_SORTS,
   type CommitmentSortField,
@@ -46,7 +46,8 @@ export default async function RecurringExpensesPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const { userId, today: now } = await requestContext()
+  const context = await requestContext()
+  const { userId, today: now } = context
   const params = await searchParams
   const { error } = params
   const t = await getTranslations('recurring')
@@ -75,9 +76,9 @@ export default async function RecurringExpensesPage({
     // the point of the event log, and "what did I cut this year" is a real question.
     listCommitmentsWithProgress(userId, false),
     pendingOccurrences(userId),
-    listAccounts(userId),
+    accountsOf(context, {}),
     listActors(userId),
-    listCategories(userId),
+    categoriesOf(context, {}),
     listActivities(userId),
     listCards(userId),
   ])

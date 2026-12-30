@@ -1,6 +1,6 @@
-import { listAccounts } from '@abacus/core/services/accounts'
+import { accounts as accountsOf, categories as categoriesOf } from '@abacus/application'
 import { listActors } from '@abacus/core/services/actors'
-import { listActivities, listCategories } from '@abacus/core/services/catalog'
+import { listActivities } from '@abacus/core/services/catalog'
 import {
   COMMITMENT_SORTS,
   DEFAULT_COMMITMENT_SORT,
@@ -39,7 +39,8 @@ export default async function RecurringIncomePage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const { userId, today: now } = await requestContext()
+  const context = await requestContext()
+  const { userId, today: now } = context
   const params = await searchParams
   const { error } = params
   const t = await getTranslations('recurring')
@@ -50,9 +51,9 @@ export default async function RecurringIncomePage({
   const [commitments, pending, accounts, actors, categories, activities] = await Promise.all([
     listCommitmentsWithProgress(userId, false),
     pendingOccurrences(userId),
-    listAccounts(userId),
+    accountsOf(context, {}),
     listActors(userId),
-    listCategories(userId),
+    categoriesOf(context, {}),
     listActivities(userId),
   ])
 

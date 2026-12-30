@@ -8,4 +8,5 @@ export const accountTrials: Trials = {
   'category.create': () => ({ name: 'Travel' }),
   'category.edit': ({ category }) => ({ id: category, name: 'Groceries' }),
   categories: () => ({}),
+  accounts: () => ({}),
 }

@@ -1,4 +1,5 @@
 import {
+  accounts as accountsOf,
   type Context,
   closeAccount,
   createAccount,
@@ -6,14 +7,8 @@ import {
   editAccount,
   reopenAccount,
 } from '@abacus/application'
+import { ACCOUNT_SORTS, DEFAULT_ACCOUNT_SORT, sortAccounts } from '@abacus/application/vocabulary'
 import { resolveSort } from '@abacus/core/domain/sort'
-import {
-  ACCOUNT_SORTS,
-  DEFAULT_ACCOUNT_SORT,
-  listAccounts,
-  sortAccounts,
-} from '@abacus/core/services/accounts'
-import { latestCheck } from '@abacus/core/services/balanceChecks'
 import { listActivities, listActivityAccounts } from '@abacus/core/services/catalog'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
@@ -65,7 +60,7 @@ export function registerAccountTools(server: McpServer, context: Context): void 
         if (a.action === 'list') {
           const sort = resolveSort(ACCOUNT_SORTS, DEFAULT_ACCOUNT_SORT, a.sortBy, a.direction)
           const [accounts, activities, links] = await Promise.all([
-            listAccounts(userId),
+            accountsOf(context, {}),
             listActivities(userId),
             listActivityAccounts(userId),
           ])
@@ -81,12 +76,10 @@ export function registerAccountTools(server: McpServer, context: Context): void 
           // The day each one was last pointed comes along: it is what "checked"
           // ranks on, and an order whose criterion the answer does not show
           // could not be checked by whoever reads it.
-          const checked = await Promise.all(
-            accounts.map(async (account) => ({
-              account,
-              lastCheckedOn: (await latestCheck(userId, account.id))?.check.checkedOn ?? null,
-            })),
-          )
+          const checked = accounts.map((account) => ({
+            account: { ...account, balance: account.balance.amount },
+            lastCheckedOn: account.lastCheck?.checkedOn ?? null,
+          }))
           return ok({
             order: orderedBy(sort),
             accounts: sortAccounts(checked, sort).map(({ account: acc, lastCheckedOn }) => {
@@ -97,7 +90,7 @@ export function registerAccountTools(server: McpServer, context: Context): void 
                 institution: acc.institution ?? undefined,
                 activities: living.length > 0 ? living : undefined,
                 balance: Number(acc.balance),
-                openingBalance: Number(acc.openingBalance) || undefined,
+                openingBalance: Number(acc.openingBalance.amount) || undefined,
                 openedOn: acc.openedOn ?? undefined,
                 closedOn: acc.closedOn ?? undefined,
                 lastCheckedOn: lastCheckedOn ?? 'never checked',

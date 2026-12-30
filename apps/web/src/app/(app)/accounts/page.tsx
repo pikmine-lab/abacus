@@ -1,17 +1,17 @@
-import type { AccountBehavior } from '@abacus/core/domain'
-import { isValidOn } from '@abacus/core/domain/card'
-import { addPeriod, endOfMonth } from '@abacus/core/domain/period'
-import type { AccountSortField } from '@abacus/core/services/accounts'
+import { accounts as accountsOf, categories as categoriesOf } from '@abacus/application'
 import {
   ACCOUNT_SORTS,
+  type AccountBehavior,
+  type AccountSortField,
   DEFAULT_ACCOUNT_SORT,
-  listAccounts,
+  STALE_AFTER_DAYS,
   sortAccounts,
-} from '@abacus/core/services/accounts'
+} from '@abacus/application/vocabulary'
+import { isValidOn } from '@abacus/core/domain/card'
+import { addPeriod, endOfMonth } from '@abacus/core/domain/period'
 import { listActors } from '@abacus/core/services/actors'
 import { type BalanceCheckEntry, listChecks } from '@abacus/core/services/balanceChecks'
 import { type CardWithStatements, listCards } from '@abacus/core/services/cards'
-import { listCategories } from '@abacus/core/services/catalog'
 import { holdingsValue } from '@abacus/core/services/investments'
 import { ArrowUpRightIcon, ChevronRightIcon, CreditCardIcon } from 'lucide-react'
 import Link from 'next/link'
@@ -34,7 +34,7 @@ import { useFormat } from '@/lib/format'
 import { getFormat } from '@/lib/format-server'
 import { requestContext } from '@/lib/request-context'
 import { sorter } from '@/lib/sort'
-import { cn, daysBetween } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 
 export const dynamic = 'force-dynamic'
 
@@ -42,8 +42,6 @@ export async function generateMetadata() {
   const t = await getTranslations('shell.screens')
   return { title: t('accounts') }
 }
-
-const STALE_CHECK_DAYS = 45
 
 const ORDER: AccountBehavior[] = ['payment', 'savings', 'investment']
 
@@ -84,7 +82,8 @@ export default async function AccountsPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const { userId, today: now } = await requestContext()
+  const context = await requestContext()
+  const { userId, today: now } = context
   const [t, screens, format] = await Promise.all([
     getTranslations('accounts'),
     getTranslations('shell.screens'),
@@ -116,9 +115,9 @@ export default async function AccountsPage({
   const sort = sorter('accounts', ACCOUNT_SORTS, DEFAULT_ACCOUNT_SORT, params)
 
   const [accounts, actors, categories, cards] = await Promise.all([
-    listAccounts(userId),
+    accountsOf(context, {}),
     listActors(userId),
-    listCategories(userId),
+    categoriesOf(context, {}),
     listCards(userId),
   ])
   // A gap is settled against an actor, and filed like any other movement.
@@ -131,10 +130,11 @@ export default async function AccountsPage({
   const histories = await Promise.all(accounts.map((a) => listChecks(userId, a.id, 100)))
   const state = sortAccounts(
     accounts.map((account, i) => ({
-      account,
+      account: { ...account, balance: account.balance.amount },
       checks: histories[i]!,
-      check: histories[i]![0] ?? null,
-      lastCheckedOn: histories[i]![0]?.check.checkedOn ?? null,
+      check: account.lastCheck,
+      openGap: Number(account.lastCheck?.openGap.amount ?? 0),
+      lastCheckedOn: account.lastCheck?.checkedOn ?? null,
     })),
     sort.current,
   )
@@ -158,12 +158,12 @@ export default async function AccountsPage({
     .map((s) => ({ id: s.account.id, name: s.account.name }))
   // What waits on a check: an open gap first, since it says an entry is
   // missing; then the accounts never pointed, then the oldest checks.
-  const age = (s: (typeof open)[number]) =>
-    s.check ? daysBetween(s.check.check.checkedOn, now) : Number.MAX_SAFE_INTEGER
-  const hasGap = (s: (typeof open)[number]) => (s.check && s.check.openGap !== 0 ? 0 : 1)
+  const checkedOn = (s: (typeof open)[number]) => s.lastCheckedOn ?? ''
   const toCheck = open
-    .filter((s) => hasGap(s) === 0 || age(s) > STALE_CHECK_DAYS)
-    .sort((a, b) => hasGap(a) - hasGap(b) || age(b) - age(a))
+    .filter((s) => s.openGap !== 0 || s.account.stale)
+    .sort(
+      (a, b) => Number(b.openGap !== 0) - Number(a.openGap !== 0) || checkedOn(a).localeCompare(checkedOn(b)),
+    )
 
   const newAccountForm = (
     <EntrySheet
@@ -206,7 +206,7 @@ export default async function AccountsPage({
       name={account.name}
       institution={account.institution ?? ''}
       behavior={account.behavior}
-      openingBalance={account.openingBalance}
+      openingBalance={account.openingBalance.amount}
       openedOn={account.openedOn}
       computedBalance={Number(account.balance)}
       closed={isClosed}
@@ -245,7 +245,7 @@ export default async function AccountsPage({
               />
               {toCheck.length > 0 && (
                 <ActionCard label={t('toCheck.label')}>
-                  {toCheck.map(({ account, check, checks }) => (
+                  {toCheck.map(({ account, check, openGap, checks }) => (
                     <PendingCheck
                       key={account.id}
                       accountId={account.id}
@@ -253,17 +253,17 @@ export default async function AccountsPage({
                       computedBalance={Number(account.balance)}
                       checks={checkEntries(checks)}
                       settleOptions={settleOptions}
-                      gap={!!check && check.openGap !== 0}
+                      gap={openGap !== 0}
                       today={now}
                       detail={
                         !check
                           ? t('toCheck.neverChecked')
-                          : check.openGap !== 0
+                          : openGap !== 0
                             ? t('toCheck.gapOn', {
-                                amount: format.eur(Math.abs(check.openGap), 2),
-                                date: format.date(check.check.checkedOn),
+                                amount: format.eur(Math.abs(openGap), 2),
+                                date: format.date(check.checkedOn),
                               })
-                            : t('toCheck.checkedOn', { date: format.date(check.check.checkedOn) })
+                            : t('toCheck.checkedOn', { date: format.date(check.checkedOn) })
                       }
                     />
                   ))}
@@ -316,7 +316,7 @@ export default async function AccountsPage({
                                 name={account.name}
                                 checks={checkEntries(checks)}
                                 today={now}
-                                staleDays={STALE_CHECK_DAYS}
+                                staleDays={STALE_AFTER_DAYS}
                               />
                             </div>
                             <span className={cn(BALANCE_CELL, 'font-mono text-[14px] font-semibold tabular')}>
@@ -416,7 +416,7 @@ function AccountList({
         </div>
         {axis && (
           <div className={RAIL_CELL}>
-            <CheckRailAxis staleDays={STALE_CHECK_DAYS} />
+            <CheckRailAxis staleDays={STALE_AFTER_DAYS} />
           </div>
         )}
         {sort && (

@@ -1,10 +1,10 @@
+import { accounts as accountsOf, categories as categoriesOf } from '@abacus/application'
 import type { Movement } from '@abacus/core/domain'
 import { isValidOn } from '@abacus/core/domain/card'
 import { addPeriod, endOfMonth } from '@abacus/core/domain/period'
-import { listAccounts } from '@abacus/core/services/accounts'
 import { listActors } from '@abacus/core/services/actors'
 import { cardStatements, listCards } from '@abacus/core/services/cards'
-import { listActivities, listCategories } from '@abacus/core/services/catalog'
+import { listActivities } from '@abacus/core/services/catalog'
 import { listCommitmentsWithProgress, monthlyEquivalentEur } from '@abacus/core/services/commitments'
 import { listMovements } from '@abacus/core/services/movements'
 import { notFound } from 'next/navigation'
@@ -30,7 +30,8 @@ export const dynamic = 'force-dynamic'
  * the page, since they are what a renewed card has to be given again.
  */
 export default async function CardPage({ params }: { params: Promise<{ cardId: string }> }) {
-  const { userId, today: now } = await requestContext()
+  const context = await requestContext()
+  const { userId, today: now } = context
   const { cardId } = await params
   const [t, format] = await Promise.all([getTranslations('accounts'), getFormat()])
   // "le 25", or "en fin de mois" for the 31st, which is how a bank says it.
@@ -44,9 +45,9 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
   const deferred = card.debitMode === 'deferred'
 
   const [accounts, actors, categories, activities, movements, statements, commitments] = await Promise.all([
-    listAccounts(userId),
+    accountsOf(context, {}),
     listActors(userId),
-    listCategories(userId),
+    categoriesOf(context, {}),
     listActivities(userId),
     // Capped until movements paginate (#31).
     listMovements(userId, { cardId, limit: 1000 }),

@@ -1,4 +1,3 @@
-import { listAccounts } from '@abacus/core/services/accounts'
 import {
   correctBalanceCheck,
   createAdjustment,
@@ -16,7 +15,14 @@ import {
 } from '@abacus/core/services/cards'
 import { declareMovement } from '@abacus/core/services/movements'
 import { eur, type Steps } from '@abacus/use-case-language'
-import { closeAccount, contextFor, createAccount, editAccount, reopenAccount } from '../src/index.ts'
+import {
+  accounts,
+  closeAccount,
+  contextFor,
+  createAccount,
+  editAccount,
+  reopenAccount,
+} from '../src/index.ts'
 import { amountOf, type PreparationContext } from './context.ts'
 
 const money = (value: string | number) => eur(Number(value).toFixed(2))
@@ -50,9 +56,9 @@ export function accountsSteps({ user, accountId, actorId }: PreparationContext):
       })
     },
     async readAccountBalance(account) {
-      const found = (await listAccounts(user.id)).find((a) => a.name === account)
+      const found = (await accounts(await contextFor(user.id), {})).find((a) => a.name === account)
       if (!found) throw new Error(`no account named "${account}"`)
-      return eur(Number(found.balance).toFixed(2))
+      return eur(Number(found.balance.amount).toFixed(2))
     },
     async editAccount({ account, name, institution, opening, openedOn }) {
       await editAccount(await contextFor(user.id), {
@@ -70,11 +76,11 @@ export function accountsSteps({ user, accountId, actorId }: PreparationContext):
       await reopenAccount(await contextFor(user.id), { id: await accountId(account) })
     },
     async readAccount(account) {
-      const found = (await listAccounts(user.id)).find((a) => a.name === account)
+      const found = (await accounts(await contextFor(user.id), {})).find((a) => a.name === account)
       if (!found) throw new Error(`no account named "${account}"`)
       return {
         ...(found.institution ? { institution: found.institution } : {}),
-        balance: money(found.balance),
+        balance: money(found.balance.amount),
         closed: found.closedOn !== null,
         ...(found.closedOn ? { closedOn: found.closedOn } : {}),
       }

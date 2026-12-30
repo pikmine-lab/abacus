@@ -1,4 +1,3 @@
-import { listAccounts } from '@abacus/core/services/accounts'
 import {
   activityStatement,
   confirmLevyPayment,
@@ -12,7 +11,6 @@ import {
   editActivity,
   listActivities,
   listActivityAccounts,
-  listCategories,
   listCategoryExceptions,
   reopenActivity,
   setActivityAccounts,
@@ -45,6 +43,7 @@ import {
 } from '@abacus/core/services/levies'
 import { applyRegime, listJurisdictions, previewRegime, questionnaire } from '@abacus/core/services/regimes'
 import { eur, type Steps } from '@abacus/use-case-language'
+import { accounts as accountsOf, categories as categoriesOf, contextFor } from '../src/index.ts'
 import { amountOf, type PreparationContext } from './context.ts'
 
 const money = (value: string | number) => eur(Number(value).toFixed(2))
@@ -59,7 +58,7 @@ export function businessSteps({ user, accountId, actorId }: PreparationContext):
     return found
   }
   async function categoryId(name: string) {
-    const found = (await listCategories(userId)).find((c) => c.name === name)
+    const found = (await categoriesOf(await contextFor(userId), {})).find((c) => c.name === name)
     if (!found) throw new Error(`no category named "${name}"`)
     return found.id
   }
@@ -145,9 +144,9 @@ export function businessSteps({ user, accountId, actorId }: PreparationContext):
       const activity = await activityNamed(name)
       const [links, accounts, exceptions, categories] = await Promise.all([
         listActivityAccounts(userId),
-        listAccounts(userId),
+        accountsOf(await contextFor(userId), {}),
         listCategoryExceptions(userId),
-        listCategories(userId),
+        categoriesOf(await contextFor(userId), {}),
       ])
       const accountName = new Map(accounts.map((a) => [a.id, a.name]))
       const categoryName = new Map(categories.map((c) => [c.id, c.name]))

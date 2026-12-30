@@ -1,4 +1,4 @@
-import { listAccounts } from '@abacus/core/services/accounts'
+import { accounts as accountsOf } from '@abacus/application'
 import { listActivities } from '@abacus/core/services/catalog'
 import {
   COMMITMENT_SORTS,
@@ -69,7 +69,8 @@ export default async function InvestmentsPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const { userId, today: now } = await requestContext()
+  const context = await requestContext()
+  const { userId, today: now } = context
   const t = await getTranslations('investments')
   const format = await getFormat()
 
@@ -93,7 +94,7 @@ export default async function InvestmentsPage({
   const from = firstOperation ? resolveChartWindow(params, now, firstOperation).from : now
   const [accounts, held, assets, quotes, series, operations, commitments, pending, activities] =
     await Promise.all([
-      listAccounts(userId),
+      accountsOf(context, {}),
       portfolio(userId, positionSort.current),
       listAssets(userId),
       assetPrices(userId),

@@ -144,6 +144,7 @@ export {
   matchesSearch,
   NOTE_MAX_LENGTH,
   type SearchTerm,
+  STALE_AFTER_DAYS,
   searchTerms,
   sortAccounts,
   sortCategories,
