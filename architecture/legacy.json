@@ -37,10 +37,6 @@
   },
   "columns": [],
   "schemaLogic": [
-    "ledger.account has the CHECK account_behavior_check",
-    "ledger.card has the CHECK card_debit_mode_check",
-    "ledger.movement has the CHECK movement_amount_check",
-    "ledger.movement has the CHECK movement_original_amount_check",
     "ledger.movement has the generated column counted_in_month",
     "ledger.movement has the generated column kind"
   ],
