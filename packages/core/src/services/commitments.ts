@@ -1,3 +1,4 @@
+import { recordPayment } from '@abacus/commitments'
 import type { HistoryFetcher, Rate } from '@abacus/market'
 import { db, type Executor } from '../db/client.ts'
 import { getAccount } from '../db/datasources/accounts.ts'
@@ -33,7 +34,7 @@ import {
 } from '../db/datasources/installments.ts'
 import { getAsset } from '../db/datasources/investments.ts'
 import type { ShareInput } from '../domain/advance.ts'
-import { DomainError } from '../domain/errors.ts'
+import { DomainError, throughModule } from '../domain/errors.ts'
 import { boundedNote } from '../domain/note.ts'
 import { addPeriod, endOfMonth } from '../domain/period.ts'
 import { type SortChoice, type SortFields, sortBy } from '../domain/sort.ts'
@@ -1269,6 +1270,7 @@ export async function confirmNextOccurrence(
       },
       rates,
     )
+    await throughModule(() => recordPayment(tx, userId, commitment.id, movement.id))
     // Partly paid back per occurrence: every occurrence is an ordinary advance
     // on those shares, refunded and closed like any other.
     await setMovementSharesIn(tx, userId, movement, await occurrenceShares(tx, commitment.id, movement))

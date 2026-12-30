@@ -160,11 +160,41 @@ export async function hasRefunds(tx: Executor, movementId: string): Promise<bool
   return row.refunded
 }
 
-/** Takes away everything that points at a movement: its shares go, the rest stands without it. */
+/** Takes away what points at a movement: its shares go, the operation it paid for stands without it. */
 export async function detachFromMovement(tx: Executor, movementId: string): Promise<void> {
   await tx`delete from advance_share where movement_id = ${movementId}`
-  await tx`update financing_installment set movement_id = null, updated_at = now() where movement_id = ${movementId}`
   await tx`update investment_operation set movement_id = null, updated_at = now() where movement_id = ${movementId}`
+}
+
+/** A movement tied to a commitment on its own row, and missing from the payments. */
+export interface UnpaidLink {
+  userId: string
+  movementId: string
+  commitmentId: string
+}
+
+const unpaid = (tx: Executor) => tx`
+  m.commitment_id is not null
+  and not exists (select from commitments.payment p where p.movement_id = m.id)
+`
+
+export async function unpaidCommitments(tx: Executor): Promise<string[]> {
+  const rows = await tx<{ id: string }[]>`
+    select distinct m.commitment_id as id from ledger.movement m where ${unpaid(tx)}
+  `
+  return rows.map(({ id }) => id)
+}
+
+/** Those of some commitments, each kept until the transaction ends: it can still be corrected, and no longer deleted. */
+export async function unpaidMovements(tx: Executor, commitmentIds: readonly string[]): Promise<UnpaidLink[]> {
+  if (commitmentIds.length === 0) return []
+  return [
+    ...(await tx<UnpaidLink[]>`
+      select m.user_id, m.id as movement_id, m.commitment_id from ledger.movement m
+      where m.commitment_id in ${tx(commitmentIds)} and ${unpaid(tx)}
+      order by m.id for key share of m
+    `),
+  ]
 }
 
 export async function setLevyDue(tx: Executor, movementId: string, due: LevyDue): Promise<Movement> {

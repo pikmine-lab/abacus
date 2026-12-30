@@ -1,0 +1,43 @@
+import { compact, type Executor } from '../client.ts'
+
+/** The columns of a commitment that belong to the modules still to come: its activity, and the asset a plan buys. */
+export interface CommitmentLinks {
+  activityId: string | null
+  assetId: string | null
+}
+
+export async function commitmentLinks(
+  sql: Executor,
+  userId: string,
+  ids: readonly string[] | undefined,
+): Promise<(CommitmentLinks & { id: string })[]> {
+  if (ids?.length === 0) return []
+  return await sql<(CommitmentLinks & { id: string })[]>`
+    select id, activity_id, asset_id from commitments.commitment
+    where user_id = ${userId} ${ids ? sql`and id in ${sql(ids)}` : sql``}
+  `
+}
+
+/** Writes the links given, once checked. False when the commitment is missing or someone else's. */
+export async function writeCommitmentLinks(
+  tx: Executor,
+  userId: string,
+  id: string,
+  links: { activityId?: string | null | undefined; assetId?: string | undefined },
+): Promise<boolean> {
+  const written = await tx`
+    update commitments.commitment set ${tx({ ...compact(links), updatedAt: new Date() })}
+    where user_id = ${userId} and id = ${id}
+  `
+  return written.count > 0
+}
+
+/**
+ * Keeps these commitments until the transaction ends, from whoever wants to
+ * change them whole: gestures hold them first, so none is then halfway through
+ * the movements of one of these. They are still read, and pointed at.
+ */
+export async function keepCommitments(tx: Executor, ids: readonly string[]): Promise<void> {
+  if (ids.length === 0) return
+  await tx`select from commitments.commitment where id in ${tx(ids)} order by id for key share`
+}
