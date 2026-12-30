@@ -131,6 +131,7 @@ before(async () => {
     ...process.env,
     DATABASE_URL: `postgresql://abacus:abacus@127.0.0.1:5544/${seeded}`,
     PUBLIC_URL: 'http://127.0.0.1:43180',
+    MCP_URL: 'http://127.0.0.1:43180/mcp',
     BETTER_AUTH_SECRET: randomBytes(24).toString('hex'),
   }
   for (const file of ['packages/platform/src/migrate.ts', 'packages/data-seed/src/main.ts'])
