@@ -1,4 +1,5 @@
 import {
+  addPeriod,
   amountOf,
   type CalendarDate,
   compare,
@@ -11,7 +12,7 @@ import {
 import { accountOf, cardOf, NOTE_MAX_LENGTH, type RateLookup } from '@abacus/ledger'
 import { type Executor, Refusal } from '@abacus/platform'
 import type { Commitment } from './rows.ts'
-import { PERIOD_UNITS } from './vocabulary.ts'
+import { MAX_INSTALLMENTS, MAX_LABEL_LENGTH, MAX_PERIODS, PERIOD_UNITS } from './vocabulary.ts'
 
 /*
  * What a commitment may hold, for the gestures that declare one and those that
@@ -51,14 +52,44 @@ export function billingCurrency(code: string | undefined, today: CalendarDate, r
   return billed
 }
 
+/** A name in the characters a person counts: an emoji is one. Refuses with `bad_label`. */
+export function requireLabel(label: string): void {
+  if (label.trim() === '' || [...label].length > MAX_LABEL_LENGTH)
+    throw new Refusal('bad_label', `A name holds 1 to ${MAX_LABEL_LENGTH} characters`)
+}
+
+/** Refuses with `schedule_too_long`. */
+export function requireScheduleLength(lines: number): void {
+  if (lines > MAX_INSTALLMENTS)
+    throw new Refusal('schedule_too_long', `A schedule holds ${MAX_INSTALLMENTS} installments at most`)
+}
+
 export function requirePeriodUnit(unit: PeriodUnit): void {
   if (!PERIOD_UNITS.includes(unit))
     throw new Refusal('bad_period', `"${unit}" is not a week, a month or a year`)
 }
 
 export function requirePeriodCount(count: number): void {
-  if (!Number.isInteger(count) || count < 1)
-    throw new Refusal('bad_period', `${count} is not a whole number of periods, one or more`)
+  if (!Number.isInteger(count) || count < 1 || count > MAX_PERIODS)
+    throw new Refusal('bad_period', `${count} is not a whole number of periods, from 1 to ${MAX_PERIODS}`)
+}
+
+/**
+ * Runs what counts days ahead. Refuses with `bad_day` when one of them would fall
+ * after the year 9999, where the calendar ends.
+ */
+export function withinCalendar<T>(count: () => T): T {
+  try {
+    return count()
+  } catch (e) {
+    if (!(e instanceof RangeError)) throw e
+    throw new Refusal('bad_day', 'An occurrence would fall after the year 9999')
+  }
+}
+
+/** Refuses with `bad_day` a day no other occurrence can follow: the commitment could never move past it. */
+export function requireNextDay(dueOn: CalendarDate, unit: PeriodUnit, count: number): void {
+  withinCalendar(() => addPeriod(dueOn, unit, count))
 }
 
 /** A note in the characters a person counts: an emoji is one. Refuses with `note_too_long`. */

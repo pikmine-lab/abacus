@@ -9,11 +9,15 @@ import {
   kept,
   requireCardFor,
   requireInvestmentAccount,
+  requireLabel,
+  requireNextDay,
   requireNote,
   requirePeriodCount,
   requirePeriodUnit,
+  requireScheduleLength,
   sameAccount,
   toCents,
+  withinCalendar,
 } from './rules.ts'
 import type { Direction, Judgment } from './vocabulary.ts'
 
@@ -144,8 +148,9 @@ async function record(
 /**
  * Declares a payment that comes back until it is cancelled, or an income that
  * does. Refuses with `actor_not_found`, `account_not_found`, what a card or a
- * currency cannot be, `note_too_long`, `category_not_found`, `bad_period` and
- * `bad_amount`. `rates` gives what `currencyNeeds` asked for.
+ * currency cannot be, `note_too_long`, `category_not_found`, `bad_label`,
+ * `bad_period`, `bad_day` and `bad_amount`. `rates` gives what `currencyNeeds`
+ * asked for.
  */
 export async function createSubscription(
   tx: Executor,
@@ -162,8 +167,10 @@ export async function createSubscription(
   const currency = billingCurrency(input.currency, today, rates)
   if (judgmentNote !== undefined) requireNote(judgmentNote)
   if (categoryId) await categoryOf(tx, userId, categoryId)
+  requireLabel(label)
   requirePeriodUnit(periodUnit)
   requirePeriodCount(periodCount)
+  requireNextDay(firstDueOn, periodUnit, periodCount)
   const row: Row = {
     kind: 'subscription',
     direction,
@@ -190,7 +197,8 @@ export async function createSubscription(
  * from then on they are what says how much is owed and when.
  *
  * Refuses what a subscription refuses, `financing_needs_amount` without a total
- * nor a line, `schedule_length_mismatch` and `schedule_sum_mismatch`.
+ * nor a line, `schedule_length_mismatch`, `schedule_sum_mismatch` and
+ * `schedule_too_long`.
  */
 export async function createFinancing(
   tx: Executor,
@@ -207,6 +215,7 @@ export async function createFinancing(
   const currency = billingCurrency(input.currency, today, rates)
   const schedule = scheduleOf(input, periodUnit, periodCount)
   if (categoryId) await categoryOf(tx, userId, categoryId)
+  requireLabel(label)
   requirePeriodUnit(periodUnit)
   requirePeriodCount(periodCount)
   const first = schedule[0]!
@@ -245,6 +254,7 @@ function scheduleOf(input: FinancingInput, unit: PeriodUnit, count: number): Lin
       'schedule_sum_mismatch',
       `The installments add up to ${amountOf(scheduled)} but the total is ${amountOf(total)}`,
     )
+  requireScheduleLength(lines.length)
   // Refuses a schedule without a line too, which adds up to nothing.
   kept(total)
   return cents.map((amount, index) => ({ dueOn: lines[index]!.dueOn, amount: kept(amount) }))
@@ -258,10 +268,13 @@ function equalLines(
   periodCount: number,
 ): Line[] {
   if (!Number.isInteger(installmentsTotal) || installmentsTotal < 1) return []
+  requireScheduleLength(installmentsTotal)
   requirePeriodUnit(periodUnit)
   requirePeriodCount(periodCount)
   const total = amountOf(toCents(totalAmount))
-  return defaultSchedule({ totalAmount: total, installmentsTotal, firstDueOn, periodUnit, periodCount })
+  return withinCalendar(() =>
+    defaultSchedule({ totalAmount: total, installmentsTotal, firstDueOn, periodUnit, periodCount }),
+  )
 }
 
 /**
@@ -270,7 +283,8 @@ function equalLines(
  * transfer between two accounts of the person, and the purchase it funds.
  *
  * Refuses with `account_not_found`, `not_an_investment_account`,
- * `account_closed`, `same_account`, `bad_period` and `bad_amount`.
+ * `account_closed`, `same_account`, `bad_label`, `bad_period`, `bad_day` and
+ * `bad_amount`.
  */
 export async function createPlan(
   tx: Executor,
@@ -282,8 +296,10 @@ export async function createPlan(
   await accountOf(tx, userId, accountId)
   await requireInvestmentAccount(tx, userId, targetAccountId)
   if (accountId === targetAccountId) throw sameAccount()
+  requireLabel(label)
   requirePeriodUnit(periodUnit)
   requirePeriodCount(periodCount)
+  requireNextDay(firstDueOn, periodUnit, periodCount)
   const row: Row = {
     kind: 'investment_plan',
     label,

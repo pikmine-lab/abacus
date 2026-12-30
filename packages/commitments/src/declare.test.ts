@@ -476,3 +476,51 @@ test('a financing opens on its oldest installment, the first of the contract whe
     ],
   )
 })
+
+test('a name has 1 to 200 characters', async () => {
+  const wrong = ['x'.repeat(201), '', '  ']
+  for (const label of wrong) {
+    await refuses('bad_label', () => subscription({ label }), `a subscription named "${label}"`)
+    await refuses('bad_label', () => financing({ label }), `a financing named "${label}"`)
+    await refuses('bad_label', () => plan({ label }), `a plan named "${label}"`)
+  }
+  assert.equal((await subscription({ label: '🎧'.repeat(200) })).label, '🎧'.repeat(200))
+})
+
+test('two occurrences are 120 periods apart at most', async () => {
+  assert.equal((await subscription({ periodCount: 120 })).periodCount, 120)
+  await refuses('bad_period', () => subscription({ periodCount: 121 }))
+  await refuses('bad_period', () => plan({ periodCount: 121 }))
+  await refuses('bad_period', () => financing({ periodCount: 121 }))
+})
+
+test('a schedule holds 1600 installments at most, written or worked out', async () => {
+  const weekly = { totalAmount: '16000', periodUnit: 'week' as const }
+  assert.equal((await financing({ ...weekly, installmentsTotal: 1600 })).installmentsTotal, 1600)
+  await refuses('schedule_too_long', () => financing({ ...weekly, installmentsTotal: 1601 }))
+  // Refused before a single line of it is worked out.
+  await refuses('schedule_too_long', () => financing({ installmentsTotal: Number.MAX_SAFE_INTEGER }))
+
+  const installments = lines(...Array.from({ length: 1601 }, (): [string, string] => ['2026-05-10', '1']))
+  await refuses('schedule_too_long', () => financing({ installments, installmentsTotal: 1601 }))
+  // What was refused before the bound existed is still said first.
+  await refuses('schedule_length_mismatch', () => financing({ installments, installmentsTotal: 1600 }))
+  await refuses('schedule_sum_mismatch', () =>
+    financing({ installments, installmentsTotal: 1601, totalAmount: '1600' }),
+  )
+})
+
+test('an occurrence never falls after the year 9999', async () => {
+  const late = { firstDueOn: day('9999-12-01') }
+  await refuses('bad_day', () => subscription(late))
+  await refuses('bad_day', () => plan(late))
+  await refuses('bad_day', () => financing({ ...late, installmentsTotal: 2 }))
+
+  assert.equal((await subscription({ firstDueOn: day('9999-11-30') })).nextDueOn, '9999-11-30')
+  // Nothing follows the last installment.
+  const last = await financing({ firstDueOn: day('9999-11-01'), installmentsTotal: 2 })
+  assert.deepEqual(
+    (await schedule(last)).map(([, dueOn]) => dueOn),
+    ['9999-11-01', '9999-12-01'],
+  )
+})
