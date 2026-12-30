@@ -1,7 +1,7 @@
 import { eur, type Steps } from '@abacus/use-case-language'
 import type { McpContext } from './context.ts'
 
-const money = (value: number) => eur(value.toFixed(2))
+const money = (value: number, currency = 'EUR') => ({ ...eur(value.toFixed(2)), currency })
 
 type Judgment = Parameters<Steps['judgeSubscription']>[0]['judgment']
 
@@ -15,6 +15,8 @@ interface ListedCommitment {
   judgmentNote?: string
   remainingDue?: number
   reserve?: { remaining: number }
+  card?: string
+  currency?: string
   cancelledOn?: string
   settledOn?: string
   nextDueOn?: string
@@ -35,14 +37,18 @@ export function commitmentsSteps({ call, batch }: McpContext): Partial<Steps> {
   }
 
   return {
-    async createSubscription({ label, payee, account, amount, firstDueOn }) {
+    async createSubscription({ label, payee, account, amount, firstDueOn, every, card }) {
       await call('manage_subscription', {
         action: 'create',
         label,
         actor: payee,
         account,
         amount: Number(amount.amount),
+        currency: amount.currency,
+        periodUnit: every?.unit,
+        periodCount: every?.count,
         firstDueOn,
+        card,
       })
     },
     async createRecurringIncome({ label, payer, account, amount, firstDueOn }) {
@@ -67,43 +73,60 @@ export function commitmentsSteps({ call, batch }: McpContext): Partial<Steps> {
         firstDueOn,
       })
     },
-    async createFinancing({ label, creditor, account, total, instalments, firstDueOn }) {
+    async createFinancing({ label, creditor, account, total, instalments, firstDueOn, plan, card }) {
       await call('declare_financing', {
         label,
         actor: creditor,
         account,
         totalAmount: Number(total.amount),
+        currency: total.currency,
         installmentsTotal: instalments,
+        installments: plan?.map((line) => ({ dueOn: line.dueOn, amount: Number(line.amount.amount) })),
         firstDueOn,
+        card,
       })
     },
     async reviseSchedule({ financing, plan }) {
-      const { installments } = await call<{ installments: { id: string }[] }>('manage_financing_schedule', {
-        action: 'show',
-        commitment: financing,
-      })
+      const { installments } = await call<{ installments: { id: string; dueOn: string }[] }>(
+        'manage_financing_schedule',
+        { action: 'show', commitment: financing },
+      )
+      const onDay = new Map(installments.map((line) => [line.dueOn, line.id]))
+      const sameDays = plan.every((line) => onDay.has(line.dueOn))
       await call('manage_financing_schedule', {
         action: 'revise',
         commitment: financing,
         installments: plan.map((line, index) => ({
-          id: installments[index]?.id,
+          id: sameDays ? onDay.get(line.dueOn) : installments[index]?.id,
           dueOn: line.dueOn,
           amount: Number(line.amount.amount),
         })),
       })
     },
     async readSchedule(financing) {
-      const { installments } = await call<{ installments: { dueOn: string; amount: number }[] }>(
-        'manage_financing_schedule',
-        { action: 'show', commitment: financing },
-      )
-      return installments.map((i) => ({ dueOn: i.dueOn, amount: money(i.amount) }))
+      const { installments, currency } = await call<{
+        currency?: string
+        installments: { dueOn: string; amount: number }[]
+      }>('manage_financing_schedule', { action: 'show', commitment: financing })
+      return installments.map((i) => ({ dueOn: i.dueOn, amount: money(i.amount, currency) }))
     },
-    async confirmOccurrence(commitment) {
-      await occurrence({ commitment, action: 'confirm' })
+    async confirmOccurrence(commitment, { amount, on, usualFromNowOn, euros } = {}) {
+      await occurrence({
+        commitment,
+        action: 'confirm',
+        amount: amount && Number(amount.amount),
+        date: on,
+        amountIsTheNewNorm: usualFromNowOn,
+        eurAmount: euros && Number(euros.amount),
+      })
     },
-    async confirmPlacement({ plan, quantity }) {
-      await occurrence({ commitment: plan, action: 'confirm', quantity: Number(quantity) })
+    async confirmPlacement({ plan, quantity, invested }) {
+      await occurrence({
+        commitment: plan,
+        action: 'confirm',
+        quantity: Number(quantity),
+        investedAmount: invested && Number(invested.amount),
+      })
     },
     async skipOccurrence(commitment) {
       await occurrence({ commitment, action: 'skip' })
@@ -119,8 +142,8 @@ export function commitmentsSteps({ call, batch }: McpContext): Partial<Steps> {
     async renameCommitment({ commitment, label }) {
       await call('update_commitment', { commitment, label })
     },
-    async changeCommitmentAccount({ commitment, account }) {
-      await call('change_commitment_account', { commitment, account })
+    async changeCommitmentAccount({ commitment, account, on }) {
+      await call('change_commitment_account', { commitment, account, effectiveOn: on })
     },
     async changeCommitmentAmount({ commitment, amount }) {
       const { type } = await listed(commitment)
@@ -172,11 +195,12 @@ export function commitmentsSteps({ call, batch }: McpContext): Partial<Steps> {
       const ended = c.cancelledOn !== undefined || c.settledOn !== undefined
       return {
         account: c.account,
-        amount: money(c.type === 'financing' ? c.installment! : c.amount!),
+        amount: money(c.type === 'financing' ? c.installment! : c.amount!, c.currency),
+        ...(c.card ? { card: c.card } : {}),
         ...(ended || !c.nextDueOn ? {} : { nextDueOn: c.nextDueOn }),
         ...(c.judgment && c.judgment !== 'not judged' ? { judgment: c.judgment } : {}),
         ...(c.judgmentNote ? { judgmentNote: c.judgmentNote } : {}),
-        ...(c.remainingDue !== undefined ? { remainingDue: money(c.remainingDue) } : {}),
+        ...(c.remainingDue !== undefined ? { remainingDue: money(c.remainingDue, c.currency) } : {}),
         ...(c.reserve ? { reserveLeft: money(c.reserve.remaining) } : {}),
       }
     },

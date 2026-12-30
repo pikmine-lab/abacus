@@ -19,6 +19,7 @@ import { listAssets } from '@abacus/core/services/investments'
 import { eur, type Steps } from '@abacus/use-case-language'
 import {
   accounts,
+  cards,
   categories as categoriesOf,
   contextFor,
   declareMovement,
@@ -26,7 +27,7 @@ import {
 } from '../src/index.ts'
 import { amountOf, type PreparationContext } from './context.ts'
 
-const money = (value: string | number) => eur(Number(value).toFixed(2))
+const money = (value: string | number, currency = 'EUR') => ({ ...eur(Number(value).toFixed(2)), currency })
 
 export function commitmentsSteps({ user, accountId, actorId }: PreparationContext): Partial<Steps> {
   async function commitment(label: string) {
@@ -35,16 +36,27 @@ export function commitmentsSteps({ user, accountId, actorId }: PreparationContex
     return found
   }
   const idOf = async (label: string) => (await commitment(label)).id
+  const cardsByName = async () =>
+    new Map((await cards(await contextFor(user.id), {})).map((c) => [c.name, c.id]))
+  async function cardId(name: string | undefined) {
+    if (name === undefined) return undefined
+    const id = (await cardsByName()).get(name)
+    if (!id) throw new Error(`no card named "${name}"`)
+    return id
+  }
 
   return {
-    async createSubscription({ label, payee, account, amount, firstDueOn }) {
+    async createSubscription({ label, payee, account, amount, firstDueOn, every, card }) {
       await createSubscription(user.id, {
         label,
         actorId: await actorId(payee),
         accountId: await accountId(account),
         amount: amountOf(amount),
-        periodUnit: 'month',
+        currency: amount.currency,
+        periodUnit: every?.unit ?? 'month',
+        periodCount: every?.count,
         firstDueOn,
+        cardId: await cardId(card),
       })
     },
     async createRecurringIncome({ label, payer, account, amount, firstDueOn }) {
@@ -71,41 +83,55 @@ export function commitmentsSteps({ user, accountId, actorId }: PreparationContex
         firstDueOn,
       })
     },
-    async createFinancing({ label, creditor, account, total, instalments, firstDueOn }) {
+    async createFinancing({ label, creditor, account, total, instalments, firstDueOn, plan, card }) {
       await createFinancing(user.id, {
         label,
         actorId: await actorId(creditor),
         accountId: await accountId(account),
         totalAmount: amountOf(total),
+        currency: total.currency,
         installmentsTotal: instalments,
+        installments: plan?.map((line) => ({ dueOn: line.dueOn, amount: amountOf(line.amount) })),
         periodUnit: 'month',
         firstDueOn,
+        cardId: await cardId(card),
       })
     },
     async reviseSchedule({ financing, plan }) {
       const id = await idOf(financing)
       const current = await financingSchedule(user.id, id)
+      const onDay = new Map(current.map((line) => [line.dueOn, line.id]))
+      const sameDays = plan.every((line) => onDay.has(line.dueOn))
       await reviseSchedule(
         user.id,
         id,
         plan.map((line, index) => ({
-          id: current[index]?.id,
+          id: sameDays ? onDay.get(line.dueOn) : current[index]?.id,
           dueOn: line.dueOn,
           amount: amountOf(line.amount),
         })),
       )
     },
     async readSchedule(financing) {
-      return (await financingSchedule(user.id, await idOf(financing))).map((i) => ({
+      const { id, currency } = await commitment(financing)
+      return (await financingSchedule(user.id, id)).map((i) => ({
         dueOn: i.dueOn,
-        amount: money(i.amount),
+        amount: money(i.amount, currency),
       }))
     },
-    async confirmOccurrence(label) {
-      await confirmNextOccurrence(user.id, await idOf(label), {})
+    async confirmOccurrence(label, { amount, on, usualFromNowOn, euros } = {}) {
+      await confirmNextOccurrence(user.id, await idOf(label), {
+        amount: amount && amountOf(amount),
+        happenedOn: on,
+        updateReference: usualFromNowOn,
+        eurAmount: euros && amountOf(euros),
+      })
     },
-    async confirmPlacement({ plan, quantity }) {
-      await confirmNextOccurrence(user.id, await idOf(plan), { quantity: Number(quantity) })
+    async confirmPlacement({ plan, quantity, invested }) {
+      await confirmNextOccurrence(user.id, await idOf(plan), {
+        quantity: Number(quantity),
+        investedAmount: invested && amountOf(invested),
+      })
     },
     async skipOccurrence(label) {
       await skipNextOccurrence(user.id, await idOf(label))
@@ -116,8 +142,8 @@ export function commitmentsSteps({ user, accountId, actorId }: PreparationContex
     async renameCommitment({ commitment: label, label: renamed }) {
       await editCommitment(user.id, await idOf(label), { label: renamed })
     },
-    async changeCommitmentAccount({ commitment: label, account }) {
-      await moveAccount(user.id, await idOf(label), await accountId(account))
+    async changeCommitmentAccount({ commitment: label, account, on }) {
+      await moveAccount(user.id, await idOf(label), await accountId(account), on)
     },
     async changeCommitmentAmount({ commitment: label, amount }) {
       await changeAmount(user.id, await idOf(label), amountOf(amount))
@@ -144,13 +170,15 @@ export function commitmentsSteps({ user, accountId, actorId }: PreparationContex
       const c = await commitment(label)
       const names = new Map((await accounts(await contextFor(user.id), {})).map((a) => [a.id, a.name]))
       const ended = c.cancelledOn !== null || (c.settledOn ?? null) !== null
+      const card = [...(await cardsByName())].find(([, id]) => id === c.cardId)?.[0]
       return {
         account: names.get(c.accountId) ?? '',
-        amount: money(c.amount),
+        amount: money(c.amount, c.currency),
+        ...(card ? { card } : {}),
         ...(ended ? {} : { nextDueOn: c.nextDueOn }),
         ...(c.judgment ? { judgment: c.judgment } : {}),
         ...(c.judgmentNote ? { judgmentNote: c.judgmentNote } : {}),
-        ...(c.progress ? { remainingDue: money(c.progress.remainingDue) } : {}),
+        ...(c.progress ? { remainingDue: money(c.progress.remainingDue, c.currency) } : {}),
         ...(c.reserve ? { reserveLeft: money(c.reserve.remaining) } : {}),
       }
     },

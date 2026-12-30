@@ -1,4 +1,4 @@
-import type { Money, Steps } from '@abacus/use-case-language'
+import type { Installment, Money, Rhythm, Steps } from '@abacus/use-case-language'
 import type { Locator } from 'playwright'
 import { amountsIn, dayShown } from './accounts.ts'
 import { moneyOf, typed, type WebContext } from './context.ts'
@@ -29,10 +29,23 @@ function longDay(text: string): string {
   return `${y}-${String(MONTHS.indexOf(month) + 1).padStart(2, '0')}-${d.padStart(2, '0')}`
 }
 
-const positive = (money: { amount: string; currency: string }) => ({
-  ...money,
-  amount: money.amount.replace('-', ''),
+const positive = (money: Money) => ({ ...money, amount: money.amount.replace('-', '') })
+
+/** The foreign currencies the cases bill in, by the symbol the screens write them with. */
+const SYMBOLS: Record<string, string> = { $US: 'USD', '£GB': 'GBP' }
+const FOREIGN = /(\d[\d\u202f\u00a0 ]*(?:,\d{2})?)\s*(\$US|£GB)/g
+const inSymbol = (digits: string, symbol: string): Money => ({
+  ...moneyOf(digits),
+  currency: SYMBOLS[symbol] ?? 'EUR',
 })
+
+/** How the rhythm field names a rhythm. */
+function rhythmShown({ unit, count }: Rhythm): string {
+  const units = { week: 'semaines', month: 'mois', year: 'ans' }
+  const one = { week: 'chaque semaine', month: 'chaque mois', year: 'chaque année' }
+  if (count === 1) return one[unit]
+  return `${unit === 'week' ? 'toutes' : 'tous'} les ${count} ${units[unit]}`
+}
 
 /** The screens a commitment lives on: subscriptions and financings, incomes, placements. */
 const EXPENSES = '/recurring-expenses'
@@ -51,6 +64,54 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
     const field = scope.getByRole('combobox', { name: label, exact: true })
     await field.fill(name)
     await field.press('Tab')
+  }
+
+  /** Picks a currency by its code, searched as a person types it. */
+  async function currency(scope: Locator, code: string) {
+    await scope.getByRole('combobox', { name: 'Devise', exact: true }).click()
+    await page.getByPlaceholder('Code ou nom (USD, dollar…)').fill(code)
+    await page.getByRole('option', { name: new RegExp(`^${code}\\b`) }).click()
+  }
+
+  /** A card is offered by its name, with how it debits after it. */
+  async function paidWith(scope: Locator, card: string) {
+    await scope.getByRole('combobox', { name: 'Payé avec', exact: true }).click()
+    await page.getByRole('option', { name: new RegExp(`^${card} · `) }).click()
+  }
+
+  /**
+   * `settle` for a revised plan: the warning that a paid line is dropped wears
+   * the colour of a refusal, and is there before the plan is sent.
+   */
+  async function revised(panel: Locator) {
+    const refusal = panel
+      .locator('form .text-destructive')
+      .filter({ hasText: /\S/, hasNotText: /déjà payée/ })
+    await Promise.race([refusal.first().waitFor(), panel.waitFor({ state: 'detached' })])
+    if (await refusal.count()) throw new Error((await refusal.allInnerTexts()).join(' ').trim())
+  }
+
+  /** The days of the lines of a plan, as the form that writes it shows them. */
+  async function daysOf(amounts: Locator) {
+    const days = []
+    for (const amount of await amounts.all())
+      days.push(longDay(await amount.locator('xpath=preceding::button[1]').innerText()))
+    return days
+  }
+
+  /** Writes a plan line by line, in a form that already has as many lines. */
+  async function writeLines(panel: Locator, plan: Installment[]) {
+    for (const [index, line] of plan.entries()) {
+      const amount = panel.getByRole('textbox', { name: `Montant de l’échéance ${index + 1}`, exact: true })
+      // The line's day is the button just before its amount.
+      const day = amount.locator('xpath=preceding::button[1]')
+      const shown = await day.innerText()
+      if (longDay(shown) !== line.dueOn) {
+        const row = amount.locator('xpath=ancestor::*[.//button][1]')
+        await pickDate(row, shown, line.dueOn)
+      }
+      await amount.fill(typed(line.amount))
+    }
   }
 
   /** The placements section folds behind its title: unfolded, as a person opens it to read it. */
@@ -101,16 +162,38 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
     await page.getByRole('menuitem', { name: item }).click()
   }
 
-  /** The pending occurrence of a commitment, in the card of what is to confirm. */
+  /**
+   * The oldest pending occurrence of a commitment, in the card of what is to
+   * confirm, or among the ones ahead the card opens. Told apart by its date:
+   * once it is settled, the next one takes its menu.
+   */
   async function pending(label: string): Promise<Locator> {
     for (const path of [EXPENSES, INCOMES, PLACEMENTS]) {
       await visit(path)
-      const card = page.getByRole('region', { name: 'À confirmer', exact: true })
-      const menu = card.getByRole('button', { name: `Actions sur ${label}`, exact: true })
-      if ((await menu.count()) > 0)
-        return menu.locator(`xpath=ancestor::*[.//p[normalize-space()="${label}"]][1]`)
+      let scope = page.getByRole('region', { name: 'À confirmer', exact: true })
+      if ((await scope.count()) === 0) continue
+      const name = `Actions sur ${label}`
+      if ((await scope.getByRole('button', { name, exact: true }).count()) === 0) {
+        const ahead = scope.getByRole('button', { name: /^À venir/ })
+        if ((await ahead.count()) === 0) continue
+        await ahead.click()
+        scope = page.getByRole('dialog', { name: 'À venir' })
+        await scope.waitFor()
+      }
+      const menu = scope.getByRole('button', { name, exact: true })
+      if ((await menu.count()) === 0) continue
+      const row = menu.locator(`xpath=ancestor::*[.//p[normalize-space()="${label}"]][1]`)
+      const expected = (await row.innerText()).match(/attendu le \d{2}\/\d{2}\/\d{2}/)?.[0]
+      if (!expected) throw new Error(`no expected day on the occurrence of "${label}"`)
+      return row.filter({ hasText: expected })
     }
     throw new Error(`no occurrence of "${label}" to confirm`)
+  }
+
+  /** An item of the menu of a pending occurrence. */
+  async function occurrenceMenu(occurrence: Locator, label: string, item: RegExp) {
+    await occurrence.getByRole('button', { name: `Actions sur ${label}`, exact: true }).click()
+    await page.getByRole('menuitem', { name: item }).click()
   }
 
   /** A confirmation is a plain form: done once its occurrence left the card, refused when the page says why. */
@@ -151,7 +234,7 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
   }
 
   return {
-    async createSubscription({ label, payee, account, amount, firstDueOn }) {
+    async createSubscription({ label, payee, account, amount, firstDueOn, every, card }) {
       await visit(EXPENSES)
       await page.getByRole('button', { name: 'Ajouter', exact: true }).click()
       const panel = page.getByRole('dialog', { name: 'Nouvelle dépense récurrente' })
@@ -160,6 +243,9 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
       await choose(panel, 'Compte prélevé', account)
       await pickDate(panel, 'Première échéance', firstDueOn)
       await panel.getByRole('textbox', { name: 'Montant par période' }).fill(typed(amount))
+      if (amount.currency !== 'EUR') await currency(panel, amount.currency)
+      if (every) await choose(panel, 'Périodicité', rhythmShown(every))
+      if (card) await paidWith(panel, card)
       await panel.getByRole('button', { name: 'Créer l’abonnement' }).click()
       await settle(panel)
     },
@@ -190,7 +276,7 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
       await panel.getByRole('button', { name: 'Créer le versement' }).click()
       await settle(panel)
     },
-    async createFinancing({ label, creditor, account, total, instalments, firstDueOn }) {
+    async createFinancing({ label, creditor, account, total, instalments, firstDueOn, plan, card }) {
       await visit(EXPENSES)
       await page.getByRole('button', { name: 'Ajouter', exact: true }).click()
       const panel = page.getByRole('dialog', { name: 'Nouvelle dépense récurrente' })
@@ -199,51 +285,79 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
       await actor(panel, 'Acteur (qui prélève)', creditor)
       await choose(panel, 'Compte prélevé', account)
       await panel.getByRole('textbox', { name: 'Montant total' }).fill(typed(total))
+      if (total.currency !== 'EUR') await currency(panel, total.currency)
+      if (card) await paidWith(panel, card)
       await panel.getByRole('textbox', { name: 'Nombre d’échéances' }).fill(String(instalments))
       await pickDate(panel, 'Première échéance', firstDueOn)
+      // Last: the total, the count, the first day and the rhythm redraw the lines.
+      if (plan) {
+        await panel.getByRole('button', { name: 'Ajuster chaque échéance' }).click()
+        await writeLines(panel, plan)
+      }
       await panel.getByRole('button', { name: 'Créer le financement' }).click()
       await settle(panel)
     },
     async reviseSchedule({ financing, plan }) {
       const { panel, amounts } = await scheduleLines(financing)
+      const remove = (line: number) =>
+        panel.getByRole('button', { name: `Retirer l’échéance ${line}`, exact: true }).click()
+      // Every day given is already one of the plan: the other lines are the ones dropped.
+      const shown = await daysOf(amounts)
+      const wanted = plan.map((line) => line.dueOn)
+      if (wanted.every((day) => shown.includes(day)))
+        for (let index = shown.length - 1; index >= 0; index--)
+          if (!wanted.includes(shown[index] as string)) await remove(index + 1)
       while ((await amounts.count()) < plan.length)
         await panel.getByRole('button', { name: 'Ajouter une échéance' }).click()
-      while ((await amounts.count()) > plan.length)
-        await panel.getByRole('button', { name: `Retirer l’échéance ${await amounts.count()}` }).click()
-      for (const [index, line] of plan.entries()) {
-        const amount = panel.getByRole('textbox', { name: `Montant de l’échéance ${index + 1}`, exact: true })
-        // The line's day is the button just before its amount.
-        const day = amount.locator('xpath=preceding::button[1]')
-        const shown = await day.innerText()
-        if (longDay(shown) !== line.dueOn) {
-          const row = amount.locator('xpath=ancestor::*[.//button][1]')
-          await pickDate(row, shown, line.dueOn)
-        }
-        await amount.fill(typed(line.amount))
-      }
+      while ((await amounts.count()) > plan.length) await remove(await amounts.count())
+      await writeLines(panel, plan)
       await panel.getByRole('button', { name: 'Enregistrer l’échéancier' }).click()
-      await settle(panel)
+      await revised(panel)
     },
     async readSchedule(financing) {
-      const { amounts } = await scheduleLines(financing)
+      const { panel, amounts } = await scheduleLines(financing)
+      // The plan is written in one currency, which its total says.
+      const total = await panel.getByText(/^Total du plan/).innerText()
+      const symbol = Object.keys(SYMBOLS).find((s) => total.includes(s))
       const lines = []
       for (const amount of await amounts.all()) {
         const day = await amount.locator('xpath=preceding::button[1]').innerText()
-        lines.push({ dueOn: longDay(day), amount: moneyOf(await amount.inputValue()) })
+        const value = moneyOf(await amount.inputValue())
+        lines.push({
+          dueOn: longDay(day),
+          amount: symbol ? { ...value, currency: SYMBOLS[symbol] as string } : value,
+        })
       }
       await page.keyboard.press('Escape')
       return lines
     },
-    async confirmOccurrence(label) {
+    async confirmOccurrence(label, { amount, on, usualFromNowOn, euros } = {}) {
       const occurrence = await pending(label)
+      if (amount)
+        await occurrence
+          .getByRole('textbox', { name: /^Montant réellement (prélevé|reçu)/ })
+          .fill(typed(amount))
+      // Offered only once the amount differs from the expected one.
+      if (usualFromNowOn) await occurrence.getByRole('checkbox').check()
+      if (euros) await occurrence.getByRole('textbox', { name: /^Euros réellement/ }).fill(typed(euros))
+      if (on) {
+        // Already open on an occurrence ahead of its date.
+        const day = occurrence.locator('input[name="date"] + button')
+        if ((await day.count()) === 0) await occurrenceMenu(occurrence, label, /à une autre date/)
+        await pickDate(occurrence, (await day.innerText()).trim(), on)
+      }
       await occurrence.getByRole('button', { name: 'Confirmer', exact: true }).click()
       await confirmed(occurrence)
     },
-    async confirmPlacement({ plan, quantity }) {
+    async confirmPlacement({ plan, quantity, invested }) {
       const occurrence = await pending(plan)
       await occurrence
         .getByRole('textbox', { name: 'Quantité achetée, telle que le courtier l’affiche' })
         .fill(quantity.replace('.', ','))
+      if (invested) {
+        await occurrenceMenu(occurrence, plan, /Une partie est restée en espèces/)
+        await occurrence.getByRole('textbox', { name: /^Montant réellement investi/ }).fill(typed(invested))
+      }
       await occurrence.getByRole('button', { name: 'Confirmer', exact: true }).click()
       await confirmed(occurrence)
     },
@@ -282,11 +396,12 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
       await panel.getByRole('button', { name: 'Enregistrer' }).click()
       await settle(panel)
     },
-    async changeCommitmentAccount({ commitment, account }) {
+    async changeCommitmentAccount({ commitment, account, on }) {
       await rowMenu(commitment, 'Changer de compte')
       const panel = page.getByRole('dialog', { name: commitment })
       await panel.getByRole('combobox').first().click()
       await page.getByRole('option', { name: account, exact: true }).click()
+      if (on) await pickDate(panel, 'À partir du', on)
       await panel.getByRole('button', { name: 'Enregistrer' }).click()
       await settle(panel)
     },
@@ -327,7 +442,9 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
     async readCommitment(label) {
       const { row, account } = await locate(label)
       const text = await row.innerText()
-      const amount = amountsIn(text).pop()
+      // A foreign commitment also writes what it comes to in euros: its own amount is the other one.
+      const foreign = [...text.matchAll(FOREIGN)].filter((m) => /,\d{2}$/.test(m[1] as string)).pop()
+      const amount = foreign ? inSymbol(foreign[1] as string, foreign[2] as string) : amountsIn(text).pop()
       if (!amount) throw new Error(`no amount on the row of "${label}": ${text}`)
       // The rail says the next occurrence in its label: "Netflix : prochaine le 05/07/26".
       const rail = row.getByRole('button', { name: new RegExp(`^${label} : `) })
@@ -352,8 +469,10 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
       // The person's own words about the judgment, quoted on the row.
       const judgmentNote = text.match(/« (.+?) »/)?.[1]
       if (judgmentNote) view.judgmentNote = judgmentNote
-      const remaining = text.match(/reste ([\d\u202f\u00a0 ]+(?:,\d{2})?)\s*€/)?.[1]
-      if (remaining) view.remainingDue = moneyOf(remaining)
+      const remaining = text.match(/reste ([\d\u202f\u00a0 ]+(?:,\d{2})?)\s*(€|\$US|£GB)/)
+      if (remaining) view.remainingDue = inSymbol(remaining[1] as string, remaining[2] as string)
+      const card = row.locator('span:has(> svg.lucide-credit-card):visible')
+      if ((await card.count()) > 0) view.card = (await card.first().innerText()).trim()
       const reserve = text.match(/Réserve : (.+?€) restants/)?.[1]
       if (reserve) view.reserveLeft = moneyOf(reserve)
       return view
