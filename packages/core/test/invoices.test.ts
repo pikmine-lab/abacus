@@ -13,9 +13,9 @@ import {
   remindInvoice,
   settleInvoice,
 } from '../src/services/invoices.ts'
-import { correctMovement, listMovements } from '../src/services/movements.ts'
+import { correctMovement } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, declareMovement, deleteMovement } from './ledger.ts'
+import { createAccount, createActor, declareMovement, deleteMovement, listMovements } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

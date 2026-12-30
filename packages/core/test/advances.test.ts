@@ -15,10 +15,10 @@ import {
   editCommitment,
   reviseSchedule,
 } from '../src/services/commitments.ts'
-import { correctMovement, listMovements, refundShare } from '../src/services/movements.ts'
+import { correctMovement, refundShare } from '../src/services/movements.ts'
 import { flowTotals } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, declareMovement, deleteMovement } from './ledger.ts'
+import { createAccount, createActor, declareMovement, deleteMovement, listMovements } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

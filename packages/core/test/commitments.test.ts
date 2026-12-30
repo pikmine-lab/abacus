@@ -18,9 +18,9 @@ import {
   setJudgment,
   skipNextOccurrence,
 } from '../src/services/commitments.ts'
-import { correctMovement, listMovements } from '../src/services/movements.ts'
+import { correctMovement } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, deleteMovement } from './ledger.ts'
+import { createAccount, createActor, deleteMovement, listMovements } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

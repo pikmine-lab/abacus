@@ -15,9 +15,9 @@ import {
   monthlyEquivalentEur,
   reviseSchedule,
 } from '../src/services/commitments.ts'
-import { correctMovement, listMovements } from '../src/services/movements.ts'
+import { correctMovement } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor } from './ledger.ts'
+import { createAccount, createActor, listMovements } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

@@ -18,9 +18,9 @@ import {
   recordOperations,
   setManualPrice,
 } from '../src/services/investments.ts'
-import { DEFAULT_MOVEMENT_SORT, listMovements, MOVEMENT_SORTS } from '../src/services/movements.ts'
+import { DEFAULT_MOVEMENT_SORT, MOVEMENT_SORTS } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, createCard, createCategory, declareMovement } from './ledger.ts'
+import { createAccount, createActor, createCard } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
@@ -28,87 +28,6 @@ after(teardownDb)
 
 /** A fixed USD/EUR rate, so a foreign line ranks predictably and no network is reached. */
 const RATES = async () => [{ quotedOn: today(), price: '0.5' }]
-
-async function ledger(user: string) {
-  const checking = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
-  const savings = await createAccount({ userId: user, name: 'Savings', behavior: 'savings' })
-  const food = await createCategory(user, 'Food')
-  const rent = await createCategory(user, 'Rent')
-  const baker = await createActor(user, { name: 'Baker' })
-  const landlord = await createActor(user, { name: 'Landlord' })
-
-  await declareMovement(user, {
-    happenedOn: '2026-03-01',
-    amount: 900,
-    sourceAccountId: checking.id,
-    targetActorId: landlord.id,
-    categoryId: rent.id,
-  })
-  await declareMovement(user, {
-    happenedOn: '2026-03-10',
-    amount: 12,
-    sourceAccountId: checking.id,
-    targetActorId: baker.id,
-    categoryId: food.id,
-  })
-  await declareMovement(user, {
-    happenedOn: '2026-03-20',
-    amount: 250,
-    sourceAccountId: savings.id,
-    targetActorId: baker.id,
-    categoryId: food.id,
-  })
-  return { checking, savings }
-}
-
-test('a movement list orders on the column it is asked for, in both directions', async () => {
-  const user = await seedUser()
-  await ledger(user)
-
-  const byDate = await listMovements(user)
-  assert.deepEqual(
-    byDate.map((m) => Number(m.amount)),
-    [250, 12, 900],
-  )
-
-  const biggest = await listMovements(user, { sort: { field: 'amount', direction: 'desc' } })
-  assert.deepEqual(
-    biggest.map((m) => Number(m.amount)),
-    [900, 250, 12],
-  )
-
-  const smallest = await listMovements(user, { sort: { field: 'amount', direction: 'asc' } })
-  assert.deepEqual(
-    smallest.map((m) => Number(m.amount)),
-    [12, 250, 900],
-  )
-})
-
-test('the limit cuts the ordered list, not the other way round', async () => {
-  const user = await seedUser()
-  await ledger(user)
-
-  // The whole point of settling the order in SQL: the biggest expense of the
-  // selection, not the biggest of the most recent page.
-  const [top] = await listMovements(user, { limit: 1, sort: { field: 'amount', direction: 'desc' } })
-  assert.equal(Number(top!.amount), 900)
-})
-
-test('a movement list orders on the names it displays, not on the ids it stores', async () => {
-  const user = await seedUser()
-  await ledger(user)
-
-  const byCounterparty = await listMovements(user, { sort: { field: 'counterparty', direction: 'asc' } })
-  assert.deepEqual(
-    byCounterparty.map((m) => Number(m.amount)),
-    // Baker twice (the recent one first, the tiebreaker being the date), then
-    // Landlord.
-    [250, 12, 900],
-  )
-
-  const byCategory = await listMovements(user, { sort: { field: 'category', direction: 'desc' } })
-  assert.equal(Number(byCategory[0]!.amount), 900)
-})
 
 test('an unranked value stays last whichever way the list runs', async () => {
   const user = await seedUser()

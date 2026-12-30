@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { correctMovement, listMovements, refundShare, selectionTotals } from '../src/services/movements.ts'
+import { correctMovement, refundShare } from '../src/services/movements.ts'
 import { flowTotals, monthlyFlows, spendingBreakdown } from '../src/services/reports.ts'
 import { seedUser, setupDb, shareOf, teardownDb, truncateAll } from './helpers.ts'
 import { createAccount, createActor, declareMovement } from './ledger.ts'
@@ -49,36 +49,6 @@ test('a ghost movement enters no analysis, in either reading', async () => {
     const [month] = await monthlyFlows(user, '2026-08-01', '2026-08-31', reading)
     assert.equal(month!.income, '0.00', reading)
   }
-})
-
-test('the movement list still shows a ghost, its totals no longer count it', async () => {
-  const user = await seedUser()
-  const { account, insurer, shop } = await fixture(user)
-
-  await declareMovement(user, {
-    happenedOn: '2026-08-10',
-    amount: 40,
-    sourceAccountId: account.id,
-    targetActorId: shop.id,
-  })
-  await declareMovement(user, {
-    happenedOn: '2026-08-12',
-    amount: 3200,
-    sourceActorId: insurer.id,
-    targetAccountId: account.id,
-    ghost: true,
-  })
-
-  const filters = { from: '2026-08-01', to: '2026-08-31' }
-  const movements = await listMovements(user, filters)
-  assert.equal(movements.length, 2)
-
-  const selection = await selectionTotals(user, filters)
-  // The count says how many rows the list holds; the sums answer what the
-  // Analyse screen answers for the same window.
-  assert.equal(selection.count, '2')
-  assert.equal(selection.income, '0.00')
-  assert.equal(selection.expense, '40.00')
 })
 
 test('a refund declared a ghost stops reducing what the period cost', async () => {

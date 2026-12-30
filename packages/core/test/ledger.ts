@@ -1,10 +1,11 @@
 import * as ledger from '@abacus/ledger'
 import type { HistoryFetcher } from '@abacus/market'
 import { type CalendarDate, decimalText } from '@abacus/platform'
-import { db } from '../src/db/client.ts'
+import { compact, db } from '../src/db/client.ts'
 import { type ClientTermsEdit, setClientTerms } from '../src/services/clientTerms.ts'
 import { currentDayOf } from '../src/services/day.ts'
 import { writeAtRates } from '../src/services/fx.ts'
+import { type LinkFilters, linkedIds, listedLinksOf } from '../src/services/movementLinks.ts'
 import {
   type DeclareMovementInput,
   declareMovementIn,
@@ -90,4 +91,32 @@ export async function declareMovement(userId: string, input: DeclareMovementInpu
 
 export async function deleteMovement(userId: string, id: string) {
   await db().begin((tx) => deleteMovementIn(tx, userId, id))
+}
+
+type MovementFilters = Omit<ledger.MovementFilters, 'from' | 'to' | 'among' | 'except'> &
+  LinkFilters & { from?: string; to?: string }
+
+async function selected(userId: string, filters: MovementFilters): Promise<ledger.MovementFilters> {
+  const { activityId, commitmentId, advances, refundsShareIds, uncategorised, unlinked, ...rest } = filters
+  const links = { activityId, commitmentId, advances, refundsShareIds, uncategorised, unlinked }
+  return {
+    ...(rest as ledger.MovementFilters),
+    ...(await linkedIds(db(), userId, compact(links) as LinkFilters)),
+  }
+}
+
+/** The movements a selection keeps, newest first, each with its links: at most 500 of them. */
+export async function listMovements(userId: string, filters: MovementFilters = {}) {
+  const page = { sort: ledger.DEFAULT_MOVEMENT_SORT, limit: 500 }
+  const { movements } = await ledger.listMovements(db(), userId, await selected(userId, filters), page)
+  const links = await listedLinksOf(
+    db(),
+    userId,
+    movements.map((m) => m.id),
+  )
+  return movements.map((m) => ({ ...m, ...links.get(m.id)! }))
+}
+
+export async function selectionTotals(userId: string, filters: MovementFilters) {
+  return await ledger.selectionTotals(db(), userId, await selected(userId, filters))
 }

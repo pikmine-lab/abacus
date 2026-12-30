@@ -16,12 +16,10 @@ import {
   listMovements as listMovementsDs,
   type MovementFilters,
   type MovementSelection,
-  type MovementSortField,
   selectionTotals as selectionTotalsDs,
 } from '../db/datasources/movements.ts'
 import type { ShareInput } from '../domain/advance.ts'
 import { DomainError, throughModule } from '../domain/errors.ts'
-import type { SortChoice, SortFields } from '../domain/sort.ts'
 import type { Movement, ShareState } from '../domain/types.ts'
 import { currentDayOf } from './day.ts'
 import { NO_RATES, type RateNeed, type Rates, writeAtRates } from './fx.ts'
@@ -285,25 +283,7 @@ export async function deleteMovementIn(tx: Executor, userId: string, id: string)
   await throughModule(() => deleteLedgerMovement(tx, userId, id))
 }
 
-/**
- * What the ledger can be ordered on, and what each criterion opens on. A
- * chosen order replaces a decided one for the time of a reading: the default
- * stays the date, newest first, because a ledger is read as a history before
- * it is read as a ranking.
- *
- * The list is truncated on screen and by the tools, so the order is settled in
- * SQL: ordering the rows already fetched would rank the page and call it the
- * list, which is a false answer to "my biggest expense".
- */
-export const MOVEMENT_SORTS: SortFields<MovementSortField> = {
-  date: 'desc',
-  counterparty: 'asc',
-  account: 'asc',
-  category: 'asc',
-  amount: 'desc',
-}
-
-export const DEFAULT_MOVEMENT_SORT: SortChoice<MovementSortField> = { field: 'date', direction: 'desc' }
+export { DEFAULT_MOVEMENT_SORT, MOVEMENT_SORTS } from '@abacus/ledger'
 
 /** The ledger, each advanced expense carrying who owes what of it. */
 export async function listMovements(userId: string, filters: MovementFilters = {}): Promise<Movement[]> {

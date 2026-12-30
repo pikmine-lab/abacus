@@ -17,9 +17,9 @@ import {
 } from '../src/services/commitments.ts'
 import { NO_RATES, readRates } from '../src/services/fx.ts'
 import { declareInvoice, settleInvoice } from '../src/services/invoices.ts'
-import { correctMovement, listMovements } from '../src/services/movements.ts'
+import { correctMovement } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, declareMovement } from './ledger.ts'
+import { createAccount, createActor, declareMovement, listMovements } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
