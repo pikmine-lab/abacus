@@ -26,7 +26,7 @@ export interface ListedCommitment extends Commitment {
     paidAmount: string
     remainingDue: string
     remainingDueEur: string | null
-    /** The next line due; null once everything is paid. */
+    /** The oldest line still due; null once everything is paid. */
     nextAmount: string | null
   } | null
 }
@@ -71,6 +71,9 @@ interface Schedule {
   paidAmount: string
   remainingDue: string
   nextAmount: string | null
+  nextDueOn: CalendarDate | null
+  /** The oldest line still due is not the first one still due in the order of the contract. */
+  outOfOrder: boolean | null
 }
 
 async function schedulesOf(sql: Executor, commitmentIds: string[]): Promise<Map<string, Schedule>> {
@@ -80,7 +83,10 @@ async function schedulesOf(sql: Executor, commitmentIds: string[]): Promise<Map<
            count(*)::int as total,
            coalesce(sum(amount) filter (where movement_id is not null), 0)::numeric(14,2) as paid_amount,
            coalesce(sum(amount) filter (where movement_id is null), 0)::numeric(14,2) as remaining_due,
-           (array_agg(amount order by position) filter (where movement_id is null))[1] as next_amount
+           (array_agg(amount order by due_on, position) filter (where movement_id is null))[1] as next_amount,
+           (array_agg(due_on order by due_on, position) filter (where movement_id is null))[1] as next_due_on,
+           (array_agg(position order by due_on, position) filter (where movement_id is null))[1]
+             <> min(position) filter (where movement_id is null) as out_of_order
     from commitments.financing_installment
     where commitment_id = any(${commitmentIds})
     group by commitment_id
@@ -123,19 +129,25 @@ export async function listWithProgress(
 
   const listed = rows.map((row): ListedCommitment => {
     const schedule = schedules.get(row.id)
-    const amountEur = inEuros(row.amount, row.currency, rates)
+    // A schedule written out of order by older code left on the financing the
+    // first line due of the contract: the one to be paid is the oldest.
+    const next = schedule?.outOfOrder ? { amount: schedule.nextAmount!, nextDueOn: schedule.nextDueOn! } : {}
+    const commitment = { ...row, ...next }
+    const amountEur = inEuros(commitment.amount, commitment.currency, rates)
     return {
-      ...row,
+      ...commitment,
       amountEur,
       monthlyEur:
-        amountEur === null ? null : monthlyEquivalent(amountEur, EUR, row.periodUnit, row.periodCount),
+        amountEur === null
+          ? null
+          : monthlyEquivalent(amountEur, EUR, commitment.periodUnit, commitment.periodCount),
       progress: schedule
         ? {
             paid: schedule.paid,
             total: schedule.total,
             paidAmount: schedule.paidAmount,
             remainingDue: schedule.remainingDue,
-            remainingDueEur: inEuros(schedule.remainingDue, row.currency, rates),
+            remainingDueEur: inEuros(schedule.remainingDue, commitment.currency, rates),
             nextAmount: schedule.nextAmount,
           }
         : null,

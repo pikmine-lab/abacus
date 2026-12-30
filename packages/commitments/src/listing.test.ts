@@ -161,6 +161,48 @@ test('a commitment is listed with its cost a month in euros, at the last rate st
   assert.deepEqual(await currenciesOf(db(), OWNER), ['CHF', 'USD'])
 })
 
+test('a financing says what was paid, what remains, and its oldest line still due', async () => {
+  await quote('USD', '0.5')
+  await financing(
+    'Sofa',
+    [
+      { dueOn: '2026-01-10', amount: '100.10', paid: true },
+      { dueOn: '2026-05-10', amount: '150.00' },
+      { dueOn: '2026-04-10', amount: '200.25' },
+    ],
+    { currency: 'USD' },
+  )
+
+  const [sofa] = await list()
+  assert.deepEqual(sofa!.progress, {
+    paid: 1,
+    total: 3,
+    paidAmount: '100.10',
+    remainingDue: '350.25',
+    remainingDueEur: '175.13',
+    nextAmount: '200.25',
+  })
+  assert.deepEqual(
+    [sofa!.amount, sofa!.nextDueOn, sofa!.amountEur, sofa!.monthlyEur],
+    ['200.25', '2026-04-10', '100.13', '100.13'],
+  )
+})
+
+test('a financing in the order of its days keeps the amount and the day it stores', async () => {
+  const sofa = await financing('Sofa', [
+    { dueOn: '2026-04-10', amount: '100' },
+    { dueOn: '2026-05-10', amount: '100' },
+  ])
+  // A price written over the schedule, which only the AI could do.
+  await db()`update commitments.commitment set amount = 120 where id = ${sofa}`
+
+  const [listed] = await list()
+  assert.deepEqual(
+    [listed!.amount, listed!.nextDueOn, listed!.progress?.nextAmount],
+    ['120.00', '2026-04-10', '100.00'],
+  )
+})
+
 test('what is over leaves the active list, and a card shows what is billed to it', async () => {
   await subscription('Running', { cardId: CARD })
   await subscription('Stopped', { cancelledOn: '2026-03-01', cardId: CARD })
