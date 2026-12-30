@@ -1,25 +1,22 @@
-import { amountOf, type CalendarDate, currency as currencyOf, money, round } from '@abacus/kernel'
+import type { CalendarDate } from '@abacus/kernel'
 import { type MovementEdit, type RateNeed, rateNeedsOf } from '@abacus/ledger'
 import { type Executor, Refusal } from '@abacus/platform'
 import { type Commitment, commitmentOf, holdCommitment, type Installment, resyncFinancing } from './rows.ts'
-import { MAX_INSTALLMENTS } from './vocabulary.ts'
+import { kept, requireScheduleLength, toCents } from './rules.ts'
 
 /*
  * The written plan of a financing, and its revision. A plan that could not be
  * corrected would be worse than none: what is left to pay derives from it.
  */
 
-/** Every line is kept to the cent, whatever its currency. */
-const CENTS = currencyOf('EUR')
-const PLAIN_DECIMAL = /^-?\d+(\.\d+)?$/
-/** The first amount too long for its column, which keeps ten digits before the point. */
-const TOO_LARGE = 1e10
-
-/** A line amount as its column keeps it, or null when it is not one: at least a cent once rounded. */
-function kept(amount: string): string | null {
-  if (!PLAIN_DECIMAL.test(amount)) return null
-  const rounded = amountOf(round(money(amount, CENTS)))
-  return Number(rounded) > 0 && Number(rounded) < TOO_LARGE ? rounded : null
+/** A line amount as its column keeps it, or null when it is refused. */
+function readable(amount: string): string | null {
+  try {
+    return kept(toCents(amount))
+  } catch (error) {
+    if (error instanceof Refusal) return null
+    throw error
+  }
 }
 
 async function linesOf(sql: Executor, commitmentId: string): Promise<Installment[]> {
@@ -63,7 +60,7 @@ export async function revisionRateNeeds(
   const known = new Map((await linesOf(sql, id)).map((line) => [line.id, line]))
   return lines.flatMap((line) => {
     const existing = line.id === undefined ? undefined : known.get(line.id)
-    const amount = kept(line.amount)
+    const amount = readable(line.amount)
     if (!existing?.movementId || amount === null || amount === existing.amount) return []
     return rateNeedsOf({ happenedOn: line.dueOn, currency: commitment.currency })
   })
@@ -107,15 +104,13 @@ export async function planRevision(
     )
   await tx`select from commitments.financing_installment where commitment_id = ${id} for update`
   const current = await linesOf(tx, id)
-  if (lines.length > MAX_INSTALLMENTS && lines.length > current.length)
-    throw new Refusal('schedule_too_long', `A schedule holds ${MAX_INSTALLMENTS} lines at most`)
+  if (lines.length > current.length) requireScheduleLength(lines.length)
 
   const known = new Map(current.map((line) => [line.id, line]))
   const keptIds = new Set<string>()
   const corrected: Revision['corrected'] = []
   for (const line of lines) {
-    const amount = kept(line.amount)
-    if (amount === null) throw new Refusal('bad_amount', 'An installment is at least a cent')
+    const amount = kept(toCents(line.amount))
     if (line.id === undefined) continue
     const existing = known.get(line.id)
     if (!existing) throw new Refusal('installment_not_found', `No installment ${line.id} in this financing`)

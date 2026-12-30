@@ -3,12 +3,10 @@ import {
   addPeriod,
   amountOf,
   type CalendarDate,
-  currency as currencyOf,
   endOfMonth,
   money,
   monthOf,
   type PeriodUnit,
-  round,
   subtract,
 } from '@abacus/kernel'
 import { cardOf, type LedgerMovement, type MovementInput, type RateNeed, rateNeedsOf } from '@abacus/ledger'
@@ -22,6 +20,7 @@ import {
   type Installment,
   recordPriceChanged,
 } from './rows.ts'
+import { CENTS, toCents } from './rules.ts'
 
 /*
  * What a commitment owes next. A subscription or a plan is open-ended, so its
@@ -34,10 +33,7 @@ import {
 /** The last day a calendar date can name: counting stops there instead of failing. */
 const LAST_DAY = '9999-12-31' as CalendarDate
 
-/** Every amount is kept to the cent, whatever its currency. */
-const CENTS = currencyOf('EUR')
-
-const cents = (amount: string) => amountOf(round(money(amount, CENTS)))
+const cents = (amount: string) => amountOf(toCents(amount))
 
 /** The same day one period later, or null past the end of the calendar. */
 function periodAfter(day: CalendarDate, unit: PeriodUnit, count: number): CalendarDate | null {
