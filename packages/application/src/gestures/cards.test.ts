@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { after, afterEach, beforeEach, mock, test } from 'node:test'
-import { createSubscription } from '@abacus/core/services/commitments'
 import * as ledger from '@abacus/ledger'
 import { type CalendarDate, closeDb, db, inTransaction, parseCalendarDate } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
@@ -12,6 +11,7 @@ import {
   contextFor,
   createAccount,
   createCard,
+  createSubscription,
   deleteCard,
   editCard,
   Refusal,
@@ -174,12 +174,12 @@ test('a card billed for a subscription keeps its account, and stays', async () =
   const me = await on('2026-10-31')
   const { card, accountId, actor } = await goldCard(me)
   const { id: other } = await createAccount(me, { name: 'Other', behavior: 'payment' })
-  await createSubscription('first', {
+  await createSubscription(me, {
     label: 'Music',
-    actorId: actor.id,
+    actor: { id: actor.id },
     accountId,
     cardId: card.id,
-    amount: 10,
+    amount: '10',
     periodUnit: 'month',
     firstDueOn: '2026-11-05',
   })

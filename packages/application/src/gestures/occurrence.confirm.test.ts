@@ -1,15 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import type { CommitmentShareInput } from '@abacus/core/services/advances'
 import { closeActivity, createActivity, setActivityAccounts } from '@abacus/core/services/catalog'
-import {
-  cancelCommitment,
-  createFinancing,
-  createInvestmentPlan,
-  createSubscription,
-  financingSchedule,
-  moveAccount,
-} from '@abacus/core/services/commitments'
 import { declareAsset, listOperations } from '@abacus/core/services/investments'
 import { spendingBreakdown } from '@abacus/core/services/reports'
 import { closeDb, db, inTransaction } from '@abacus/platform'
@@ -17,14 +8,20 @@ import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   accounts,
   type Context,
+  cancelCommitment,
+  changeCommitmentAccount,
   closeAccount,
   confirmOccurrence,
   contextFor,
   createAccount,
   createActor,
   createCard,
+  createFinancing,
+  createInvestmentPlan,
+  createSubscription,
   declareMovement,
   deleteMovement,
+  financingSchedule,
   movements,
   Refusal,
   type RefusalCode,
@@ -82,51 +79,53 @@ const eur = (amount: string) => ({ amount, currency: 'EUR' })
 
 const subscription = async (more: Partial<Parameters<typeof createSubscription>[1]> = {}) =>
   (
-    await createSubscription(person.userId, {
+    await createSubscription(person, {
       label: 'Streaming',
-      actorId: shop,
+      actor: { id: shop },
       accountId: checking,
-      amount: 13.49,
+      amount: '13.49',
       periodUnit: 'month',
       firstDueOn: '2026-05-01',
       ...more,
     })
-  ).id
+  ).commitment.id
 
 /** A financing of these lines, in the order of the contract. */
 const financing = async (
-  installments: { dueOn: string; amount: number }[],
-  more: { cardId?: string; refundShares?: CommitmentShareInput[] } = {},
+  installments: { dueOn: string; amount: string }[],
+  more: Partial<Parameters<typeof createFinancing>[1]> = {},
 ) =>
   (
-    await createFinancing(person.userId, {
+    await createFinancing(person, {
       label: 'Kitchen',
-      actorId: shop,
+      actor: { id: shop },
       accountId: checking,
-      totalAmount: installments.reduce((sum, { amount }) => sum + amount, 0),
       installmentsTotal: installments.length,
       firstDueOn: installments[0]?.dueOn ?? assert.fail('a financing has lines'),
       installments,
       ...more,
     })
-  ).id
+  ).commitment.id
+
+/** The lines of a financing, in the order of the contract. */
+const linesOf = async (id: string) => (await financingSchedule(person, { id })).installments
 
 const UNEVEN = [
-  { dueOn: '2026-02-01', amount: 1500 },
-  { dueOn: '2026-03-05', amount: 900 },
-  { dueOn: '2026-05-20', amount: 600 },
+  { dueOn: '2026-02-01', amount: '1500' },
+  { dueOn: '2026-03-05', amount: '900' },
+  { dueOn: '2026-05-20', amount: '600' },
 ]
 
 /** A plan of 100 a month from the checking account, what it feeds and what it buys. */
 async function placement() {
   const broker = await createAccount(person, { name: 'Broker', behavior: 'investment' })
   const fund = await declareAsset(person.userId, { name: 'Index fund' })
-  const plan = await createInvestmentPlan(person.userId, {
+  const { commitment: plan } = await createInvestmentPlan(person, {
     label: 'Monthly fund',
     accountId: checking,
     targetAccountId: broker.id,
-    assetId: fund.id,
-    amount: 100,
+    asset: { id: fund.id },
+    amount: '100',
     periodUnit: 'month',
     firstDueOn: '2026-02-02',
   })
@@ -226,9 +225,9 @@ test('confirming an occurrence writes its movement, and says what it settled and
 })
 
 test('a recurring income is confirmed into an income, on the account it moved to', async () => {
-  const id = await subscription({ label: 'Salary', direction: 'incoming', amount: 2500 })
+  const id = await subscription({ label: 'Salary', direction: 'incoming', amount: '2500' })
   const joint = await accountNamed('Joint')
-  await moveAccount(person.userId, id, joint, '2026-06-01')
+  await changeCommitmentAccount(person, { id, accountId: joint, effectiveOn: '2026-06-01' })
 
   for (const account of [checking, joint]) {
     const { movement } = await confirmOccurrence(person, { id })
@@ -240,7 +239,7 @@ test('a recurring income is confirmed into an income, on the account it moved to
 })
 
 test('an occurrence is about the month it was due, said only when it is paid in another one', async () => {
-  const id = await subscription({ label: 'Rent', amount: 900, firstDueOn: '2026-09-01' })
+  const id = await subscription({ label: 'Rent', amount: '900', firstDueOn: '2026-09-01' })
 
   // September's rent, debited two days early, then October's, three days late.
   const early = await confirmOccurrence(person, { id, happenedOn: '2026-08-30' })
@@ -278,7 +277,7 @@ test('another amount is kept as the truth, and becomes the usual one only when i
 
 test('a financing is confirmed line by line, each for its own amount, until none is left', async () => {
   const id = await financing(UNEVEN)
-  const lines = await financingSchedule(person.userId, id)
+  const lines = await linesOf(id)
 
   const deposit = await confirmOccurrence(person, { id, dueOn: '2026-02-01', installmentId: lines[0]!.id })
   assert.deepEqual([deposit.movement.happenedOn, deposit.movement.amount], ['2026-02-01', eur('1500.00')])
@@ -302,15 +301,11 @@ test('a financing is confirmed line by line, each for its own amount, until none
   assert.deepEqual([last.settled.expected, last.nextDueOn], [eur('600.00'), null])
 
   assert.deepEqual(
-    (await financingSchedule(person.userId, id)).map(({ dueOn, amount, movementId }) => [
-      dueOn,
-      amount,
-      movementId,
-    ]),
+    (await linesOf(id)).map(({ dueOn, amount, movementId }) => [dueOn, amount, movementId]),
     [
-      ['2026-02-01', '1500.00', deposit.movement.id],
-      ['2026-03-07', '950.00', second.movement.id],
-      ['2026-05-20', '600.00', last.movement.id],
+      ['2026-02-01', eur('1500.00'), deposit.movement.id],
+      ['2026-03-07', eur('950.00'), second.movement.id],
+      ['2026-05-20', eur('600.00'), last.movement.id],
     ],
   )
   await refusesAndWritesNothing(id, {}, 'financing_settled')
@@ -318,9 +313,9 @@ test('a financing is confirmed line by line, each for its own amount, until none
 
 test('the line confirmed is the oldest one due, whatever the order of the contract', async () => {
   const id = await financing([
-    { dueOn: '2026-05-10', amount: 100 },
-    { dueOn: '2026-03-10', amount: 150 },
-    { dueOn: '2026-04-10', amount: 160 },
+    { dueOn: '2026-05-10', amount: '100' },
+    { dueOn: '2026-03-10', amount: '150' },
+    { dueOn: '2026-04-10', amount: '160' },
   ])
   const { movement, nextDueOn } = await confirmOccurrence(person, { id })
   assert.deepEqual(
@@ -342,8 +337,8 @@ test('an occurrence lands on the account in force the day it was paid', async ()
   const joint = await accountNamed('Joint')
   const streaming = await subscription()
   const kitchen = await financing(UNEVEN)
-  await moveAccount(person.userId, streaming, joint, '2026-06-01')
-  await moveAccount(person.userId, kitchen, joint, '2026-03-05')
+  await changeCommitmentAccount(person, { id: streaming, accountId: joint, effectiveOn: '2026-06-01' })
+  await changeCommitmentAccount(person, { id: kitchen, accountId: joint, effectiveOn: '2026-03-05' })
 
   const paidFrom = async (id: string, said: Said = {}) =>
     (await confirmOccurrence(person, { id, ...said })).movement.sourceAccountId
@@ -368,7 +363,7 @@ test('billed to a deferred card, an occurrence is a purchase its statement debit
 test('an occurrence that lands on another account than the one of its card is paid without it', async () => {
   const id = await subscription({ firstDueOn: '2026-09-26', cardId: await deferredCard() })
   const joint = await accountNamed('Joint')
-  await moveAccount(person.userId, id, joint, '2026-09-01')
+  await changeCommitmentAccount(person, { id, accountId: joint, effectiveOn: '2026-09-01' })
 
   const { movement } = await confirmOccurrence(person, { id })
   assert.deepEqual(
@@ -381,14 +376,14 @@ test('a line charged to a deferred card keeps the day it was charged, even once 
   const card = await deferredCard()
   const id = await financing(
     [
-      { dueOn: '2026-01-26', amount: 300 },
-      { dueOn: '2026-02-26', amount: 300 },
+      { dueOn: '2026-01-26', amount: '300' },
+      { dueOn: '2026-02-26', amount: '300' },
     ],
     { cardId: card },
   )
   const { movement } = await confirmOccurrence(person, { id })
   assert.deepEqual([movement.purchasedOn, movement.happenedOn], ['2026-01-26', '2026-02-27'])
-  const charged = async () => (await financingSchedule(person.userId, id))[0]
+  const charged = async () => (await linesOf(id))[0]
   assert.deepEqual([(await charged())?.dueOn, (await charged())?.movementId], ['2026-01-26', movement.id])
 
   const [stored] = await db()<[{ cardStatementId: string }]>`
@@ -405,10 +400,10 @@ test('each occurrence carries the shares its commitment states, and an amount be
   ]
   const id = await subscription({
     label: 'Transit pass',
-    amount: 80,
+    amount: '80',
     refundShares: [
-      { debtorActorId: employer, amount: 40 },
-      { debtorActorId: flatmate, amount: 20 },
+      { debtor: { id: employer }, amount: '40' },
+      { debtor: { id: flatmate }, amount: '20' },
     ],
   })
   await refusesAndWritesNothing(id, { amount: '59.99' }, 'advance_amount_too_large')
@@ -446,13 +441,13 @@ test('the shares of a line are held against what was paid of it, before it count
   ]
   const id = await financing(
     [
-      { dueOn: '2026-02-01', amount: 100 },
-      { dueOn: '2026-03-01', amount: 100 },
+      { dueOn: '2026-02-01', amount: '100' },
+      { dueOn: '2026-03-01', amount: '100' },
     ],
     {
       refundShares: [
-        { debtorActorId: parent, amount: 120, perOccurrence: false },
-        { debtorActorId: flatmate, amount: 40, perOccurrence: true },
+        { debtor: { id: parent }, amount: '120', perOccurrence: false },
+        { debtor: { id: flatmate }, amount: '40', perOccurrence: true },
       ],
     },
   )
@@ -561,13 +556,13 @@ test('what is over, already settled or not next is refused, and nothing is writt
   const next = { nextDueOn: '2026-06-01' }
   await refusesAndWritesNothing(id, { dueOn: '2026-05-01' }, 'occurrence_settled', next)
   await refusesAndWritesNothing(id, { dueOn: '2026-07-01' }, 'occurrence_not_next', next)
-  await cancelCommitment(person.userId, id, '2026-05-15')
+  await cancelCommitment(person, { id, effectiveOn: '2026-05-15' })
   await refusesAndWritesNothing(id, {}, 'cancelled')
 
   const kitchen = await financing(UNEVEN)
   const other = await financing(UNEVEN)
-  const [first, second] = await financingSchedule(person.userId, kitchen)
-  const [foreign] = await financingSchedule(person.userId, other)
+  const [first, second] = await linesOf(kitchen)
+  const [foreign] = await linesOf(other)
   await refusesAndWritesNothing(kitchen, { installmentId: second!.id }, 'occurrence_not_next', {
     nextDueOn: '2026-02-01',
   })
@@ -580,7 +575,7 @@ test('what is over, already settled or not next is refused, and nothing is writt
 
 test('nobody confirms an occurrence of someone else, whichever way it is named', async () => {
   const kitchen = await financing(UNEVEN)
-  const [line] = await financingSchedule(person.userId, kitchen)
+  const [line] = await linesOf(kitchen)
   const { plan } = await placement()
   const before = await written()
 

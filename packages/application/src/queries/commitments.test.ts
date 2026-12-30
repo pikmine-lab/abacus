@@ -1,29 +1,27 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
 import { createActivity } from '@abacus/core/services/catalog'
-import {
-  cancelCommitment,
-  confirmNextOccurrence,
-  createFinancing,
-  createInvestmentPlan,
-  createSubscription,
-  moveAccount,
-  setJudgment,
-} from '@abacus/core/services/commitments'
 import { declareAsset } from '@abacus/core/services/investments'
 import { refundShare } from '@abacus/core/services/movements'
 import { type CalendarDate, closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
+  cancelCommitment,
+  changeCommitmentAccount,
   commitments,
+  confirmOccurrence,
   contextFor,
   createAccount,
   createActor,
   createCard,
   createCategory,
+  createFinancing,
+  createInvestmentPlan,
+  createSubscription,
   declareMovement,
   financingSchedule,
+  judgeSubscription,
   Refusal,
   type RefusalCode,
   setTimeZone,
@@ -66,6 +64,11 @@ const eur = (amount: string) => ({ amount, currency: 'EUR' })
 const usd = (amount: string) => ({ amount, currency: 'USD' })
 const labels = (lines: readonly { label: string }[]) => lines.map(({ label }) => label)
 
+/** What the tests keep of a commitment they declare. */
+const idOf = async (declared: Promise<{ commitment: { id: string } }>) => ({
+  id: (await declared).commitment.id,
+})
+
 /** What the commitments below are paid from, and to. */
 async function ledger(person = me) {
   const checking = await createAccount(person, { name: 'Checking', behavior: 'payment' })
@@ -84,40 +87,49 @@ async function ledger(person = me) {
     amount: number,
     more: Partial<Parameters<typeof createSubscription>[1]> = {},
   ) =>
-    createSubscription(person.userId, {
-      label,
-      amount,
-      actorId: shop.id,
-      accountId: checking.id,
-      periodUnit: 'month',
-      firstDueOn: '2026-04-01',
-      ...more,
-    })
+    idOf(
+      createSubscription(person, {
+        label,
+        amount: String(amount),
+        actor: { id: shop.id },
+        accountId: checking.id,
+        periodUnit: 'month',
+        firstDueOn: '2026-04-01',
+        ...more,
+      }),
+    )
   const financing = (
     label: string,
     amounts: number[],
     more: Partial<Parameters<typeof createFinancing>[1]> = {},
   ) =>
-    createFinancing(person.userId, {
-      label,
-      actorId: shop.id,
-      accountId: checking.id,
-      installmentsTotal: amounts.length,
-      installments: amounts.map((amount, index) => ({ dueOn: `2026-0${index + 3}-10`, amount })),
-      firstDueOn: '2026-03-10',
-      ...more,
-    })
+    idOf(
+      createFinancing(person, {
+        label,
+        actor: { id: shop.id },
+        accountId: checking.id,
+        installmentsTotal: amounts.length,
+        installments: amounts.map((amount, index) => ({
+          dueOn: `2026-0${index + 3}-10`,
+          amount: String(amount),
+        })),
+        firstDueOn: '2026-03-10',
+        ...more,
+      }),
+    )
   const plan = async (label: string, amount: number, firstDueOn = '2026-04-05') => {
     const asset = await declareAsset(person.userId, { name: `Fund of ${label}`, nature: 'fund' })
-    const declared = await createInvestmentPlan(person.userId, {
-      label,
-      amount,
-      accountId: checking.id,
-      targetAccountId: broker.id,
-      assetId: asset.id,
-      periodUnit: 'month',
-      firstDueOn,
-    })
+    const declared = await idOf(
+      createInvestmentPlan(person, {
+        label,
+        amount: String(amount),
+        accountId: checking.id,
+        targetAccountId: broker.id,
+        asset: { id: asset.id },
+        periodUnit: 'month',
+        firstDueOn,
+      }),
+    )
     return { ...declared, assetId: asset.id }
   }
   return { checking, joint, broker, card, shop, friend, subscription, financing, plan }
@@ -140,7 +152,7 @@ test('a commitment says all that was declared of it, and the next account it mov
     judgmentNote: 'family plan',
     engagedUntil: '2026-12-31',
   })
-  await moveAccount(me.userId, id, joint.id, '2026-06-01')
+  await changeCommitmentAccount(me, { id: id, accountId: joint.id, effectiveOn: '2026-06-01' })
 
   assert.deepEqual((await commitments(me, {})).commitments, [
     {
@@ -187,7 +199,7 @@ test('a commitment in another currency is converted at a rate read first, with w
   await subscription('Cloud', 100, {
     currency: 'USD',
     periodCount: 2,
-    refundShares: [{ debtorActorId: friend.id, amount: 50 }],
+    refundShares: [{ debtor: { id: friend.id }, amount: '50' }],
   })
   // As if nothing had been read when it was declared.
   await db()`delete from market.instrument`
@@ -217,7 +229,7 @@ test('a currency without any rate leaves its euros empty, adds nothing and is li
   const { friend, subscription, financing } = await ledger()
   await subscription('Small', 1)
   const { id } = await subscription('Unpriced', 100, {
-    refundShares: [{ debtorActorId: friend.id, amount: 50 }],
+    refundShares: [{ debtor: { id: friend.id }, amount: '50' }],
   })
   const { id: loan } = await financing('Unpriced loan', [70, 80])
   await db()`update commitments.commitment set currency = 'XTS' where id in ${db()([id, loan])}`
@@ -264,9 +276,9 @@ test('a currency without any rate leaves its euros empty, adds nothing and is li
 test('a financing says how far it has gone, what covers it, and what its reserve holds', async () => {
   const { checking, friend, financing } = await ledger()
   const { id } = await financing('Sofa', [100, 100, 200], {
-    refundShares: [{ debtorActorId: friend.id, amount: 200, perOccurrence: false }],
+    refundShares: [{ debtor: { id: friend.id }, amount: '200', perOccurrence: false }],
   })
-  await confirmNextOccurrence(me.userId, id)
+  await confirmOccurrence(me, { id })
   const [share] = (await listed('Sofa')).shares
   await refundShare(me.userId, share?.id ?? assert.fail('nobody owes'), { amount: 80, on: '2026-03-12' })
   await declareMovement(me, {
@@ -309,10 +321,10 @@ test('a financing says how far it has gone, what covers it, and what its reserve
 test('what has ended is listed only when asked for, and counts in no account, no total and no occurrence', async () => {
   const { friend, subscription, financing } = await ledger()
   await subscription('Running', 10)
-  const gone = await subscription('Gone', 20, { refundShares: [{ debtorActorId: friend.id, amount: 5 }] })
-  await cancelCommitment(me.userId, gone.id, '2026-03-01')
+  const gone = await subscription('Gone', 20, { refundShares: [{ debtor: { id: friend.id }, amount: '5' }] })
+  await cancelCommitment(me, { id: gone.id, effectiveOn: '2026-03-01' })
   const paid = await financing('Paid', [40])
-  await confirmNextOccurrence(me.userId, paid.id)
+  await confirmOccurrence(me, { id: paid.id })
 
   const active = await commitments(me, {})
   const { commitments: all, ...figures } = await commitments(me, { activeOnly: false })
@@ -438,12 +450,12 @@ test('the list and each kind inside the accounts have an order of their own', as
 test('the totals keep cost, saving and income apart', async () => {
   const { friend, subscription, financing, plan } = await ledger()
   const kept = await subscription('Rent', 500)
-  await setJudgment(me.userId, kept.id, 'essential')
+  await judgeSubscription(me, { id: kept.id, judgment: 'essential' })
   await subscription('Press', 30, { judgment: 'reducible' })
   await subscription('Games', 120, {
     periodUnit: 'year',
     judgment: 'to_cancel',
-    refundShares: [{ debtorActorId: friend.id, amount: 60 }],
+    refundShares: [{ debtor: { id: friend.id }, amount: '60' }],
   })
   await financing('Sofa', [100, 100])
   await subscription('Salary', 2000, { direction: 'incoming' })
@@ -467,7 +479,7 @@ test('the totals keep cost, saving and income apart', async () => {
 test('the occurrences to decide on say what confirming them needs', async () => {
   const { checking, joint, broker, subscription, financing, plan } = await ledger()
   const rent = await subscription('Rent', 500, { firstDueOn: '2026-03-05' })
-  await moveAccount(me.userId, rent.id, joint.id, '2026-04-01')
+  await changeCommitmentAccount(me, { id: rent.id, accountId: joint.id, effectiveOn: '2026-04-01' })
   const sofa = await financing('Sofa', [100, 150])
   const savings = await plan('Savings', 300, '2026-03-20')
   const schedule = (await financingSchedule(me, { id: sofa.id })).installments
@@ -560,8 +572,8 @@ test('the schedule of a financing reads in the order of the contract, in its cur
   const { financing, subscription } = await ledger()
   const { id } = await financing('Sofa', [100, 150], {
     installments: [
-      { dueOn: '2026-04-10', amount: 100 },
-      { dueOn: '2026-03-10', amount: 150 },
+      { dueOn: '2026-04-10', amount: '100' },
+      { dueOn: '2026-03-10', amount: '150' },
     ],
     currency: 'USD',
   })
@@ -573,7 +585,7 @@ test('the schedule of a financing reads in the order of the contract, in its cur
       { position: 2, dueOn: '2026-03-10', amount: usd('150.00'), movementId: null },
     ],
   )
-  const { movement } = await confirmNextOccurrence(me.userId, id)
+  const { movement } = await confirmOccurrence(me, { id })
   const paid = (await financingSchedule(me, { id })).installments.filter((line) => line.movementId)
   assert.deepEqual(
     paid.map((line) => line.movementId),

@@ -3,7 +3,6 @@ import { after, afterEach, beforeEach, mock, test } from 'node:test'
 import { commitmentShares } from '@abacus/core/services/advances'
 import { createActivity } from '@abacus/core/services/catalog'
 import { commitmentLinksOf } from '@abacus/core/services/commitmentLinks'
-import { commitmentEvents } from '@abacus/core/services/commitments'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
@@ -165,8 +164,10 @@ test('a subscription is declared on the day of the person', async () => {
   await setTimeZone(person, { timeZone: 'Pacific/Auckland' })
   const { account } = await belongings(person)
   const { commitment } = await createSubscription(await contextFor('first'), pass(account.id))
-  const [created] = await commitmentEvents(person.userId, commitment.id)
-  assert.deepEqual([created?.type, created?.occurredOn], ['created', '2026-11-01'])
+  const events = await db()`
+    select type, occurred_on from commitments.commitment_event where commitment_id = ${commitment.id}
+  `
+  assert.deepEqual([...events], [{ type: 'created', occurredOn: '2026-11-01' }])
 })
 
 test('what a subscription names has to exist and be of the person', async () => {

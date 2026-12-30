@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
 import { openClaims } from '@abacus/core/services/advances'
 import { createActivity } from '@abacus/core/services/catalog'
-import { createSubscription } from '@abacus/core/services/commitments'
 import { declareInvoice, listInvoices, settleInvoice } from '@abacus/core/services/invoices'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
@@ -11,6 +10,7 @@ import {
   contextFor,
   createAccount,
   createActor,
+  createSubscription,
   declareMovement,
   listActors,
   mergeActors,
@@ -138,11 +138,11 @@ test('a merge refused by the ledger leaves shares, commitments and invoices wher
     targetActor: { id: shop.id },
     refundShares: [{ debtor: { id: duplicate.id }, amount: '30' }],
   })
-  await createSubscription(userId, {
+  await createSubscription(person, {
     label: 'Hosting',
-    actorId: duplicate.id,
+    actor: { id: duplicate.id },
     accountId: account.id,
-    amount: 10,
+    amount: '10',
     periodUnit: 'month',
     firstDueOn: '2026-04-01',
   })

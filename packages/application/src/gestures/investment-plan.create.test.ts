@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
 import { createActivity } from '@abacus/core/services/catalog'
 import { commitmentLinksOf } from '@abacus/core/services/commitmentLinks'
-import { commitmentEvents } from '@abacus/core/services/commitments'
 import { declareAsset, listAssets } from '@abacus/core/services/investments'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
@@ -111,8 +110,10 @@ test('a plan is given back whole, tied to what it buys and to its activity', asy
     activityId: activity.id,
     assetId: house.id,
   })
-  const [created] = await commitmentEvents(person.userId, commitment.id)
-  assert.deepEqual([created?.type, created?.occurredOn], ['created', person.today])
+  const events = await db()`
+    select type, occurred_on from commitments.commitment_event where commitment_id = ${commitment.id}
+  `
+  assert.deepEqual([...events], [{ type: 'created', occurredOn: person.today }])
 })
 
 /** A plan of this person, buying what it is told to. */

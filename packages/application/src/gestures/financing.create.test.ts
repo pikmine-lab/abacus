@@ -3,7 +3,6 @@ import { after, beforeEach, test } from 'node:test'
 import { commitmentShares } from '@abacus/core/services/advances'
 import { createActivity } from '@abacus/core/services/catalog'
 import { commitmentLinksOf } from '@abacus/core/services/commitmentLinks'
-import { commitmentEvents, financingSchedule } from '@abacus/core/services/commitments'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
@@ -14,6 +13,7 @@ import {
   createCard,
   createCategory,
   createFinancing,
+  financingSchedule,
   listActors,
   Refusal,
   type RefusalCode,
@@ -90,7 +90,9 @@ const lines = (...said: string[]) =>
   })
 
 const scheduleOf = async (id: string) =>
-  (await financingSchedule(person.userId, id)).map(({ dueOn, amount }) => `${dueOn} ${amount}`)
+  (await financingSchedule(person, { id })).installments.map(
+    ({ dueOn, amount }) => `${dueOn} ${amount.amount}`,
+  )
 
 /** Who the person knows, by name. */
 const known = async () => (await listActors(person, {})).actors.map(({ name }) => name).sort()
@@ -143,8 +145,10 @@ test('a financing declared by its total is written as equal installments, and gi
     '2026-07-30 333.34',
   ])
   assert.equal((await commitmentLinksOf(db(), person.userId)).get(commitment.id)?.activityId, activity.id)
-  const [created] = await commitmentEvents(person.userId, commitment.id)
-  assert.deepEqual([created?.type, created?.occurredOn], ['created', person.today])
+  const events = await db()`
+    select type, occurred_on from commitments.commitment_event where commitment_id = ${commitment.id}
+  `
+  assert.deepEqual([...events], [{ type: 'created', occurredOn: person.today }])
 })
 
 test('a schedule is kept as the contract states it, with or without the total', async () => {

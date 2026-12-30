@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, type TestContext, test } from 'node:test'
-import { createFinancing, createSubscription } from '@abacus/core/services/commitments'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
@@ -9,6 +8,8 @@ import {
   contextFor,
   createAccount,
   createActor,
+  createFinancing,
+  createSubscription,
   movements,
   Refusal,
   type RefusalCode,
@@ -32,7 +33,7 @@ const empty = () =>
   })
 
 let person: Context
-let billed: { actorId: string; accountId: string; currency: string }
+let billed: { actor: { id: string }; accountId: string; currency: string }
 
 beforeEach(async () => {
   await empty()
@@ -42,7 +43,7 @@ beforeEach(async () => {
   person = await contextFor('first')
   const checking = await createAccount(person, { name: 'Checking', behavior: 'payment' })
   const shop = await createActor(person, { name: 'Shop' })
-  billed = { accountId: checking.id, actorId: shop.id, currency: 'USD' }
+  billed = { accountId: checking.id, actor: { id: shop.id }, currency: 'USD' }
 })
 after(async () => {
   await empty()
@@ -82,23 +83,22 @@ function quoting(t: TestContext, closes: () => Close[], whileAsked: () => unknow
   return asked
 }
 
+/** What declaring a commitment in dollars asks for. */
+const quotingToday = (t: TestContext) => quoting(t, () => [{ quotedOn: person.today, price: 0.9 }])
+
 /** Drops every stored rate, so that the next gesture has to ask the source. */
 const forgetRates = () => db()`delete from market.instrument where kind = 'currency'`
 
 /** Ten dollars a month from January 1st, 2025, or a financing of three times as much. Leaves no rate behind. */
-async function inDollars(kind: 'subscription' | 'financing' = 'subscription') {
+async function inDollars(t: TestContext, kind: 'subscription' | 'financing' = 'subscription') {
+  quotingToday(t)
   const first = { ...billed, periodUnit: 'month' as const, firstDueOn: MONTHS[0]! }
-  const quoted = async () => [{ quotedOn: person.today as string, price: '0.9' }]
-  const { id } =
+  const { commitment } =
     kind === 'subscription'
-      ? await createSubscription(person.userId, { ...first, label: 'Cloud', amount: 10 }, quoted)
-      : await createFinancing(
-          person.userId,
-          { ...first, label: 'Gear', totalAmount: 30, installmentsTotal: 3 },
-          quoted,
-        )
+      ? await createSubscription(person, { ...first, label: 'Cloud', amount: '10' })
+      : await createFinancing(person, { ...first, label: 'Gear', totalAmount: '30', installmentsTotal: 3 })
   await forgetRates()
-  return id
+  return commitment.id
 }
 
 /** What was paid, oldest first. */
@@ -121,7 +121,7 @@ async function openTransactions(): Promise<number> {
 
 for (const kind of ['subscription', 'financing'] as const)
   test(`an occurrence of a ${kind} in dollars converts at the rate of its day, read with no transaction open`, async (t) => {
-    const id = await inDollars(kind)
+    const id = await inDollars(t, kind)
     const open: number[] = []
     quoting(
       t,
@@ -140,7 +140,7 @@ for (const kind of ['subscription', 'financing'] as const)
   })
 
 test('paid on another day than it was due, an occurrence converts at the rate of that day', async (t) => {
-  const id = await inDollars()
+  const id = await inDollars(t)
   const asked = quoting(t, () => [{ quotedOn: '2025-01-20', price: 0.8 }])
   const { movement } = await confirmOccurrence(person, { id, happenedOn: '2025-01-20' })
   assert.deepEqual([movement.happenedOn, movement.amount], ['2025-01-20', eur('8.00')])
@@ -152,7 +152,7 @@ test('paid on another day than it was due, an occurrence converts at the rate of
 })
 
 test('the euros the bank moved win over the rate, and the new usual amount stays in dollars', async (t) => {
-  const id = await inDollars()
+  const id = await inDollars(t)
   const asked = quoting(t, () => BY_MONTH)
   const { movement, settled } = await confirmOccurrence(person, {
     id,
@@ -173,20 +173,16 @@ test('the euros the bank moved win over the rate, and the new usual amount stays
 
 test('the share of an occurrence in dollars is the same part of the euros paid', async (t) => {
   const flatmate = await createActor(person, { name: 'Flatmate' })
-  const { id } = await createSubscription(
-    person.userId,
-    {
-      ...billed,
-      label: 'Cloud',
-      amount: 10,
-      periodUnit: 'month',
-      firstDueOn: MONTHS[0]!,
-      refundShares: [{ debtorActorId: flatmate.id, amount: 4 }],
-    },
-    async () => [{ quotedOn: person.today, price: '0.9' }],
-  )
-  quoting(t, () => BY_MONTH)
-  const { movement } = await confirmOccurrence(person, { id, eurAmount: '6' })
+  quotingToday(t)
+  const { commitment } = await createSubscription(person, {
+    ...billed,
+    label: 'Cloud',
+    amount: '10',
+    periodUnit: 'month',
+    firstDueOn: MONTHS[0]!,
+    refundShares: [{ debtor: { id: flatmate.id }, amount: '4' }],
+  })
+  const { movement } = await confirmOccurrence(person, { id: commitment.id, eurAmount: '6' })
   const shares = await db()`select amount from advance_share where movement_id = ${movement.id}`
   assert.deepEqual(
     shares.map(({ amount }) => amount),
@@ -195,7 +191,7 @@ test('the share of an occurrence in dollars is the same part of the euros paid',
 })
 
 test('no rate for the day refuses the confirmation, which leaves nothing', async (t) => {
-  const id = await inDollars()
+  const id = await inDollars(t)
   quoting(t, () => [])
   await assert.rejects(confirmOccurrence(person, { id }), refusal('no_exchange_rate'))
   assert.deepEqual(await paid(), [])
@@ -213,7 +209,7 @@ function heldUntil(gestures: number) {
 }
 
 test('an occurrence confirmed elsewhere while its rate was read lets the next one be confirmed', async (t) => {
-  const id = await inDollars()
+  const id = await inDollars(t)
   const asked = quoting(
     t,
     () => BY_MONTH,
@@ -226,7 +222,7 @@ test('an occurrence confirmed elsewhere while its rate was read lets the next on
 })
 
 test('the one the person saw, confirmed elsewhere while its rate was read, is not settled again', async (t) => {
-  const id = await inDollars()
+  const id = await inDollars(t)
   const seen = { id, dueOn: MONTHS[0]! }
   const asked = quoting(
     t,
@@ -238,14 +234,14 @@ test('the one the person saw, confirmed elsewhere while its rate was read, is no
 })
 
 test('five confirmations sent at once settle five occurrences, each at its own rate', async (t) => {
-  const id = await inDollars()
+  const id = await inDollars(t)
   quoting(t, () => BY_MONTH, heldUntil(5))
   await Promise.all(Array.from({ length: 5 }, () => confirmOccurrence(person, { id })))
   assert.deepEqual(await paid(), paidInMonths(0, 1, 2, 3, 4))
 })
 
 test('five confirmations of the same day sent at once settle one occurrence', async (t) => {
-  const id = await inDollars()
+  const id = await inDollars(t)
   quoting(t, () => BY_MONTH, heldUntil(5))
   const answers = await Promise.allSettled(
     Array.from({ length: 5 }, () => confirmOccurrence(person, { id, dueOn: MONTHS[0]! })),
@@ -257,7 +253,7 @@ test('five confirmations of the same day sent at once settle one occurrence', as
 })
 
 test('overtaken each time it starts again, a confirmation is refused for that reason and leaves nothing', async (t) => {
-  const id = await inDollars()
+  const id = await inDollars(t)
   // Far enough apart for no close to serve two of them.
   const dayOf = (turn: number) =>
     new Date(Date.parse('2024-01-01T00:00:00Z') + turn * 10 * 86_400_000).toISOString().slice(0, 10)

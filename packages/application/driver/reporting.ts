@@ -1,14 +1,10 @@
 import { activityAlerts } from '@abacus/core/services/activityAlerts'
-import {
-  listCommitmentsWithProgress,
-  monthlyEquivalentEur,
-  pendingOccurrences,
-} from '@abacus/core/services/commitments'
 import { holdingsValue } from '@abacus/core/services/investments'
 import { spendingBreakdown, spendingByCategoryGroup } from '@abacus/core/services/reports'
 import { eur, type Steps } from '@abacus/use-case-language'
 import {
   accounts,
+  commitments,
   contextFor,
   preferences,
   Refusal,
@@ -41,13 +37,11 @@ export function reportingSteps({ user }: PreparationContext): Partial<Steps> {
       return money(balances + (await holdingsValue(user.id)).value)
     },
     async readCommittedMonthlyCost() {
-      const running = (await listCommitmentsWithProgress(user.id)).filter(
-        (c) => !c.cancelledOn && c.direction === 'outgoing' && c.kind !== 'investment_plan',
-      )
-      return money(running.reduce((sum, c) => sum + monthlyEquivalentEur(c), 0))
+      return (await commitments(await contextFor(user.id), {})).totals.monthlyCost
     },
     async readOccurrencesToConfirm() {
-      return (await pendingOccurrences(user.id)).filter((p) => !p.ahead).length
+      const { pending } = await commitments(await contextFor(user.id), {})
+      return pending.filter((p) => !p.ahead).length
     },
     async readThresholdAlerts() {
       return (await activityAlerts(user.id)).flatMap(

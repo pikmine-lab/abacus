@@ -1,12 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, afterEach, beforeEach, mock, test } from 'node:test'
 import { commitmentShares } from '@abacus/core/services/advances'
-import {
-  commitmentEvents,
-  confirmNextOccurrence,
-  listCommitmentsWithProgress,
-  pendingOccurrences,
-} from '@abacus/core/services/commitments'
 import { declareAsset } from '@abacus/core/services/investments'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
@@ -15,6 +9,8 @@ import {
   cancelCommitment,
   changeCommitmentAccount,
   changeCommitmentPrice,
+  commitments,
+  confirmOccurrence,
   contextFor,
   createAccount,
   createActor,
@@ -113,16 +109,19 @@ async function engaged() {
 }
 
 /** What happened to a commitment since it was declared. */
-const historyOf = async (id: string) =>
-  (await commitmentEvents(person.userId, id))
-    .filter(({ type }) => type !== 'created')
-    .map(({ type, occurredOn, amount, currency, accountId, note }) => ({
-      type,
-      occurredOn,
-      ...(amount && { amount, currency }),
-      ...(accountId && { accountId }),
-      ...(note && { note }),
-    }))
+async function historyOf(id: string) {
+  const events = await db()<{ type: string; occurredOn: string; [said: string]: string | null }[]>`
+    select type, occurred_on, amount, currency, account_id, note from commitments.commitment_event
+    where commitment_id = ${id} and type <> 'created' order by occurred_on, created_at
+  `
+  return events.map(({ type, occurredOn, amount, currency, accountId, note }) => ({
+    type,
+    occurredOn,
+    ...(amount && { amount, currency }),
+    ...(accountId && { accountId }),
+    ...(note && { note }),
+  }))
+}
 
 test('each of these gestures refuses the commitment of someone else as one that does not exist', async () => {
   const { subscription } = await engaged()
@@ -190,7 +189,7 @@ test('a move announced ahead waits for its date, and says so meanwhile', async (
 
   const { commitment } = await changeCommitmentAccount(person, { id: salary.id, ...announced })
   assert.deepEqual([commitment.accountId, commitment.nextAccountMove], [checking.id, announced])
-  const listed = (await listCommitmentsWithProgress(person.userId)).find(({ id }) => id === salary.id)
+  const listed = (await commitments(person, {})).commitments.find(({ id }) => id === salary.id)
   assert.deepEqual([listed?.accountId, listed?.nextAccountMove], [checking.id, announced])
   assert.deepEqual(await historyOf(salary.id), [
     { type: 'account_changed', occurredOn: effectiveOn, accountId: joint.id },
@@ -201,18 +200,17 @@ test('each occurrence lands on the account of its own day, however late it is co
   const { salary, checking, joint } = await engaged()
   await changeCommitmentAccount(person, { id: salary.id, accountId: joint.id, effectiveOn: '2026-06-01' })
 
-  const pending = (await pendingOccurrences(person.userId, '2026-06-01')).filter(
-    ({ commitment, ahead }) => commitment.id === salary.id && !ahead,
-  )
+  const { pending } = await commitments(person, { until: '2026-06-01' })
+  const due = pending.filter(({ commitmentId, ahead }) => commitmentId === salary.id && !ahead)
   assert.deepEqual(
-    pending.slice(0, 2).map(({ dueOn, accountId }) => [dueOn, accountId]),
+    due.slice(0, 2).map(({ dueOn, accountId }) => [dueOn, accountId]),
     [
       ['2026-05-01', checking.id],
       ['2026-06-01', joint.id],
     ],
   )
   for (const account of [checking, joint])
-    assert.equal((await confirmNextOccurrence(person.userId, salary.id)).movement.targetAccountId, account.id)
+    assert.equal((await confirmOccurrence(person, { id: salary.id })).movement.targetAccountId, account.id)
 })
 
 test('a plan never leaves the account it feeds', async () => {
@@ -282,7 +280,7 @@ test('a commitment is cancelled once, on the day it is said to end', async () =>
   assert.deepEqual(await historyOf(subscription.id), [{ type: 'cancelled', occurredOn: '2026-05-15' }])
   await assert.rejects(cancelCommitment(person, { id: subscription.id }), refusal('already_cancelled'))
 
-  for (let paid = 0; paid < 3; paid++) await confirmNextOccurrence(person.userId, financing.id)
+  for (let paid = 0; paid < 3; paid++) await confirmOccurrence(person, { id: financing.id })
   await assert.rejects(cancelCommitment(person, { id: financing.id }), refusal('financing_settled'))
 })
 

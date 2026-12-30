@@ -1,19 +1,17 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import {
-  cancelCommitment,
-  createFinancing,
-  createInvestmentPlan,
-  createSubscription,
-} from '@abacus/core/services/commitments'
 import { declareAsset } from '@abacus/core/services/investments'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
+  cancelCommitment,
   contextFor,
   createAccount,
   createActor,
+  createFinancing,
+  createInvestmentPlan,
+  createSubscription,
   Refusal,
   type RefusalCode,
   skipOccurrence,
@@ -41,25 +39,26 @@ beforeEach(async () => {
       insert into auth_user (id, name, email, "emailVerified") values (${id}, ${id}, ${`${id}@test.local`}, true)
     `
   person = await contextFor('first')
-  const { userId } = person
   const checking = await createAccount(person, { name: 'Checking', behavior: 'payment' })
   const broker = await createAccount(person, { name: 'Broker', behavior: 'investment' })
   const shop = await createActor(person, { name: 'Shop' })
-  const fund = await declareAsset(userId, { name: 'Index fund' })
+  const fund = await declareAsset(person.userId, { name: 'Index fund' })
   const monthly = { accountId: checking.id, periodUnit: 'month' as const, firstDueOn: '2026-05-01' }
-  const billed = { ...monthly, actorId: shop.id }
-  streaming = (await createSubscription(userId, { ...billed, label: 'Streaming', amount: 13.49 })).id
-  sofa = (await createFinancing(userId, { ...billed, label: 'Sofa', totalAmount: 300, installmentsTotal: 3 }))
-    .id
-  plan = (
-    await createInvestmentPlan(userId, {
+  const billed = { ...monthly, actor: { id: shop.id } }
+  const idOf = async (declared: Promise<{ commitment: { id: string } }>) => (await declared).commitment.id
+  streaming = await idOf(createSubscription(person, { ...billed, label: 'Streaming', amount: '13.49' }))
+  sofa = await idOf(
+    createFinancing(person, { ...billed, label: 'Sofa', totalAmount: '300', installmentsTotal: 3 }),
+  )
+  plan = await idOf(
+    createInvestmentPlan(person, {
       ...monthly,
       label: 'Monthly fund',
       targetAccountId: broker.id,
-      assetId: fund.id,
-      amount: 100,
-    })
-  ).id
+      asset: { id: fund.id },
+      amount: '100',
+    }),
+  )
 })
 after(async () => {
   await empty()
@@ -99,7 +98,7 @@ test('what is owed by contract, over, already passed or not next is not skipped'
     select id from commitments.financing_installment where commitment_id = ${sofa} order by position limit 1
   `
   await skipOccurrence(person, { id: streaming })
-  await cancelCommitment(person.userId, plan, '2026-05-15')
+  await cancelCommitment(person, { id: plan, effectiveOn: '2026-05-15' })
   const next = { nextDueOn: '2026-06-01' }
   const before = await commitments()
 

@@ -3,13 +3,14 @@ import { after, beforeEach, test } from 'node:test'
 import { commitmentShares } from '@abacus/core/services/advances'
 import { createActivity, setActivityAccounts } from '@abacus/core/services/catalog'
 import { commitmentLinksOf } from '@abacus/core/services/commitmentLinks'
-import { confirmNextOccurrence, pendingOccurrences } from '@abacus/core/services/commitments'
 import { declareAsset, listOperations } from '@abacus/core/services/investments'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
   changeCommitmentAccount,
+  commitments,
+  confirmOccurrence,
   contextFor,
   createAccount,
   createActor,
@@ -120,8 +121,8 @@ const owes = (name: string, amount: string, perOccurrence = true) => ({
 })
 
 /** Confirms the next occurrence, and gives its movement. */
-const confirmed = async (id: string, quantity?: number) =>
-  (await confirmNextOccurrence(person.userId, id, quantity === undefined ? {} : { quantity })).movement
+const confirmed = async (id: string, quantity?: string) =>
+  (await confirmOccurrence(person, { id, ...(quantity && { quantity }) })).movement
 
 /** What others owe of a commitment, or of the expense that paid one of its occurrences. */
 async function owedOn(on: { commitment: string } | { movement: string }) {
@@ -217,10 +218,8 @@ test('a subscription given another activity and lock-in date carries them from i
   const first = await confirmed(subscription.id)
 
   await edited(subscription.id, { activityId: later.id, engagedUntil: '2027-06-30' })
-  const due = (await pendingOccurrences(person.userId, '2026-06-01')).find(
-    ({ commitment }) => commitment.id === subscription.id,
-  )
-  assert.deepEqual([due?.commitment.activityId, due?.commitment.engagedUntil], [later.id, '2027-06-30'])
+  const read = (await commitments(person, {})).commitments.find(({ id }) => id === subscription.id)
+  assert.deepEqual([read?.activityId, read?.engagedUntil], [later.id, '2027-06-30'])
   const second = await confirmed(subscription.id)
   const filed = new Map((await movements(person, {})).movements.map((m) => [m.id, m.activityId]))
   assert.deepEqual([filed.get(first.id), filed.get(second.id)], [before.id, later.id])
@@ -228,16 +227,15 @@ test('a subscription given another activity and lock-in date carries them from i
 
 test('a plan corrected to feed another account and buy another asset does so from its next occurrence', async () => {
   const { plan, broker, fund } = await engaged()
-  const first = await confirmed(plan.id, 1)
+  const first = await confirmed(plan.id, '1')
   const savings = await createAccount(person, { name: 'Savings', behavior: 'investment' })
   const bonds = await declareAsset(person.userId, { name: 'Bond fund' })
 
   await edited(plan.id, { targetAccountId: savings.id, assetId: bonds.id })
-  const due = (await pendingOccurrences(person.userId, '2026-06-01')).find(
-    ({ commitment }) => commitment.id === plan.id,
-  )
+  const { pending } = await commitments(person, { until: '2026-06-01' })
+  const due = pending.find(({ commitmentId }) => commitmentId === plan.id)
   assert.deepEqual(due?.placement, { targetAccountId: savings.id, assetId: bonds.id })
-  const second = await confirmed(plan.id, 2)
+  const second = await confirmed(plan.id, '2')
 
   assert.deepEqual([first.targetAccountId, second.targetAccountId], [broker.id, savings.id])
   const bought = new Map(
