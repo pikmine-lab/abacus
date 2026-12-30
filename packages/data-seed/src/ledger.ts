@@ -1,5 +1,4 @@
-import { contextFor, createAccount, createCategory } from '@abacus/application'
-import { createActor } from '@abacus/core/services/actors'
+import { contextFor, createAccount, createActor, createCategory } from '@abacus/application'
 import { HISTORY_START } from './calendar.ts'
 
 /**
@@ -56,7 +55,7 @@ export async function ledger(userId: string) {
   }
 
   const actor = async (name: string, aliases: string[] = []) =>
-    (await createActor(userId, { name, aliases })).id
+    (await createActor(context, { name, aliases })).id
   const actors = {
     employer: await actor('Atelier Lumen'),
     landlord: await actor('Agence Immobilière du Parc'),

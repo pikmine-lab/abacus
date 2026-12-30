@@ -1,6 +1,5 @@
-import { contextFor, declareMovement } from '@abacus/application'
+import { contextFor, createActor, declareMovement } from '@abacus/application'
 import { activityStatement, confirmLevyPayment } from '@abacus/core/services/activityStatement'
-import { createActor } from '@abacus/core/services/actors'
 import { createSubscription } from '@abacus/core/services/commitments'
 import { declareInvoice, settleInvoice } from '@abacus/core/services/invoices'
 import { applyRegime } from '@abacus/core/services/regimes'
@@ -43,12 +42,12 @@ export async function activity(userId: string, { accounts, categories }: Ledger,
   })
 
   // Clients and suppliers carry the activity, so their movements inherit it.
-  const actor = async (name: string) => (await createActor(userId, { name, activityId: activity.id })).id
+  const actor = async (name: string) => (await createActor(person, { name, activityId: activity.id })).id
   const clients = [await actor('Studio Nord'), await actor('Maison Vela'), await actor('Collectif Brique')]
   const office = await actor('Nuage Bureautique')
   const bank = await actor('Néobanque Démo')
   const hardware = await actor('Informatique Express')
-  const urssaf = (await createActor(userId, { name: 'Urssaf' })).id
+  const urssaf = (await createActor(person, { name: 'Urssaf' })).id
 
   // One invoice a month, issued on the 3rd, due 30 days later. All but the last
   // two months are settled; of those two, one is past due and one is not yet.

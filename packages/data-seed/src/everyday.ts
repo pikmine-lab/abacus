@@ -1,5 +1,4 @@
-import { contextFor, decimalText, declareMovement } from '@abacus/application'
-import { closeAccount } from '@abacus/core/services/accounts'
+import { closeAccount, contextFor, decimalText, declareMovement } from '@abacus/application'
 import { closeShare, openClaims } from '@abacus/core/services/advances'
 import { refundShare } from '@abacus/core/services/movements'
 import {
@@ -141,5 +140,5 @@ export async function everyday(userId: string, { accounts, categories, actors }:
     sourceAccountId: accounts.joint,
     targetAccountId: accounts.checking,
   })
-  await closeAccount(userId, accounts.joint, addDays(emptied, 1))
+  await closeAccount(person, { id: accounts.joint, closedOn: addDays(emptied, 1) })
 }
