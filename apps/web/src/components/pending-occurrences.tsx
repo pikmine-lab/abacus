@@ -1,6 +1,6 @@
 'use client'
 
-import type { PeriodUnit } from '@abacus/core/domain'
+import type { PeriodUnit } from '@abacus/application/vocabulary'
 import { CalendarIcon, ChevronRightIcon, CoinsIcon, SkipForwardIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
@@ -29,6 +29,8 @@ export interface PendingItem {
   commitmentId: string
   label: string
   dueOn: string
+  /** Financing only: tells its lines due the same day apart. */
+  installmentId: string | null
   /**
    * The rhythm decides what the occurrence is named after: a monthly or yearly
    * one is about its month, which is what it reads as; a weekly one has no
@@ -69,11 +71,12 @@ export interface PendingItem {
  * nothing here can work it out. What the broker did not invest is the rarer
  * case, so it lives behind the row's menu rather than in the way.
  *
- * Occurrences settle in order: the service always confirms the oldest one of
- * a commitment, so only that row carries the gesture and a later one says what
- * it waits for. The ones still ahead of today are folded away: they are not
- * work to do but a possibility, for the debit or the salary that lands before
- * its month.
+ * Occurrences settle in order, the oldest one of a commitment first, so only
+ * that row carries the gesture and a later one says what it waits for. The
+ * gesture names the occurrence its row shows: settled meanwhile, it is refused
+ * rather than the following one settled in its place. The ones still ahead of
+ * today are folded away: they are not work to do but a possibility, for the
+ * debit or the salary that lands before its month.
  */
 export function PendingOccurrences({
   items,
@@ -94,17 +97,17 @@ export function PendingOccurrences({
   aheadInPanel?: boolean
 }) {
   const t = useTranslations('recurring.pending')
-  const oldest = new Map<string, string>()
-  for (const item of items) if (!oldest.has(item.commitmentId)) oldest.set(item.commitmentId, item.dueOn)
+  const oldest = new Map<string, PendingItem>()
+  for (const item of items) if (!oldest.has(item.commitmentId)) oldest.set(item.commitmentId, item)
   const row = (item: PendingItem) => {
     const first = oldest.get(item.commitmentId)!
     return (
       <PendingRow
-        key={`${item.commitmentId}-${item.dueOn}`}
+        key={`${item.commitmentId}-${item.installmentId ?? item.dueOn}`}
         item={item}
         back={back}
         today={today}
-        after={first === item.dueOn ? null : first}
+        after={first === item ? null : first.dueOn}
       />
     )
   }
@@ -143,6 +146,17 @@ export function PendingOccurrences({
           <Rows>{ahead.map(row)}</Rows>
         </FoldSection>
       )}
+    </>
+  )
+}
+
+/** Which occurrence a gesture is about: the one its row shows. */
+function ShownOccurrence({ item }: { item: PendingItem }) {
+  return (
+    <>
+      <input type="hidden" name="commitmentId" value={item.commitmentId} />
+      <input type="hidden" name="dueOn" value={item.dueOn} />
+      <input type="hidden" name="installmentId" value={item.installmentId ?? ''} />
     </>
   )
 }
@@ -217,7 +231,7 @@ function PendingRow({
           // the row, it would fall alone onto a line once the date opens.
           <div className="ml-auto flex items-center gap-2">
             <form action={confirmOccurrenceAction} className="flex flex-wrap items-center justify-end gap-2">
-              <input type="hidden" name="commitmentId" value={item.commitmentId} />
+              <ShownOccurrence item={item} />
               <input type="hidden" name="back" value={back} />
               <AmountInput
                 name="amount"
@@ -301,7 +315,7 @@ function PendingRow({
               )}
               <DropdownMenuItem asChild variant="destructive">
                 <form action={skipOccurrenceAction}>
-                  <input type="hidden" name="commitmentId" value={item.commitmentId} />
+                  <ShownOccurrence item={item} />
                   <input type="hidden" name="back" value={back} />
                   <button type="submit" className="flex w-full items-center gap-2">
                     <SkipForwardIcon />

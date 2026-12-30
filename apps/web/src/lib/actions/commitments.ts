@@ -177,12 +177,22 @@ export async function reviseScheduleAction(_prev: FormState, formData: FormData)
   return { ok: true }
 }
 
+/**
+ * The occurrence a row shows. The page may have been open for a while: the
+ * gesture is about that one, never about the one that follows it.
+ */
+const occurrenceShown = (formData: FormData) => ({
+  id: str(formData, 'commitmentId'),
+  dueOn: opt(formData, 'dueOn'),
+  installmentId: opt(formData, 'installmentId'),
+})
+
 export async function confirmOccurrenceAction(formData: FormData): Promise<void> {
   const context = await requestContext()
   const n = await numbersOf(formData)
   try {
     await confirmOccurrence(context, {
-      id: str(formData, 'commitmentId'),
+      ...occurrenceShown(formData),
       amount: n.optAmount('amount'),
       happenedOn: opt(formData, 'date'),
       // "It is the new normal": historises the change instead of treating it
@@ -203,7 +213,7 @@ export async function confirmOccurrenceAction(formData: FormData): Promise<void>
 export async function skipOccurrenceAction(formData: FormData): Promise<void> {
   const context = await requestContext()
   try {
-    await skipOccurrence(context, { id: str(formData, 'commitmentId') })
+    await skipOccurrence(context, occurrenceShown(formData))
   } catch (e) {
     errorRedirect(formData, await refusal(e))
   }

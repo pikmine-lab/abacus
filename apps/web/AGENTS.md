@@ -304,14 +304,15 @@ Quatre contrôles ne se prennent pas dans le catalogue tel quel :
 - **Les échéances se confirment dans l'ordre, et celles de la période à venir en avance.**
   Une échéance mensuelle ou annuelle se lit par son mois (« octobre 2026 · attendu le
   05/10/26 »), une hebdomadaire par sa date seule. Seule la plus ancienne d'un engagement
-  porte le geste, parce que le service règle toujours la plus ancienne : une plus récente dit
-  ce qu'elle attend. Celles qui n'ont pas atteint leur date sont dans un repli « À venir »,
-  fermé : ce n'est pas du travail à faire mais une possibilité, pour le prélèvement ou le
-  salaire qui tombe avant son mois. Dans une carte posée à côté du chiffre de l'écran,
-  « À venir » ouvre un panneau plutôt qu'un repli, qui pousserait toute la page. La date s'y ouvre d'office, une confirmation en avance
-  étant presque toujours à une autre date que celle attendue ; le mouvement compte dans le
-  mois de l'échéance quelle que soit sa date. L'accueil et les tuiles ne comptent que ce qui
-  a atteint sa date.
+  porte le geste, une plus récente dit ce qu'elle attend. Le geste envoie l'échéance que sa
+  ligne montre (`dueOn`, `installmentId`) : réglée entre-temps, elle est refusée, et la
+  suivante n'est pas réglée à sa place. Celles qui n'ont pas atteint leur date sont dans un
+  repli « À venir », fermé : ce n'est pas du travail à faire mais une possibilité, pour le
+  prélèvement ou le salaire qui tombe avant son mois. Dans une carte posée à côté du
+  chiffre de l'écran, « À venir » ouvre un panneau plutôt qu'un repli, qui pousserait toute
+  la page. La date s'y ouvre d'office, une confirmation en avance étant presque toujours à
+  une autre date que celle attendue ; le mouvement compte dans le mois de l'échéance quelle
+  que soit sa date. L'accueil et les tuiles ne comptent que ce qui a atteint sa date.
 - **Un plan à échéances se déclare par son total**, et l'échéancier qui en découle
   s'**affiche en résumé** (« 3 échéances de 333,33 €, la dernière de 333,34 € ») plutôt que
   d'être demandé, parce que c'est le chiffre qu'on saisit de travers.
