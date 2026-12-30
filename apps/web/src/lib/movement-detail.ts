@@ -1,9 +1,13 @@
+import {
+  accounts as accountsOf,
+  type Context,
+  cards as cardsOf,
+  categories as categoriesOf,
+  listActors,
+} from '@abacus/application'
 import type { ClaimState, Commitment, Movement, MovementKind, PeriodUnit } from '@abacus/core/domain'
 import { shareState } from '@abacus/core/domain/advance'
-import { listAccounts } from '@abacus/core/services/accounts'
-import { listActors } from '@abacus/core/services/actors'
-import { listCards } from '@abacus/core/services/cards'
-import { listActivities, listCategories } from '@abacus/core/services/catalog'
+import { listActivities } from '@abacus/core/services/catalog'
 import { listCommitments } from '@abacus/core/services/commitments'
 import { listInvoices } from '@abacus/core/services/invoices'
 import { listMovements, readMovement } from '@abacus/core/services/movements'
@@ -103,18 +107,19 @@ export interface MovementReading {
  * correction starts from. Null when this user has no such movement.
  */
 export async function movementDetail(
-  userId: string,
+  context: Context,
   id: string,
 ): Promise<{ reading: MovementReading; draft: MovementDraft } | null> {
+  const { userId } = context
   const m = await readMovement(userId, id)
   if (!m) return null
   const shareIds = (m.shares ?? []).map((share) => share.id)
-  const [accounts, actors, categories, activities, cards, refunds, expense] = await Promise.all([
-    listAccounts(userId),
-    listActors(userId),
-    listCategories(userId),
+  const [accounts, { actors }, categories, activities, cards, refunds, expense] = await Promise.all([
+    accountsOf(context, {}),
+    listActors(context, {}),
+    categoriesOf(context, {}),
     listActivities(userId),
-    listCards(userId),
+    cardsOf(context, {}),
     // Oldest first: a share is paid back in that order.
     shareIds.length > 0
       ? listMovements(userId, {

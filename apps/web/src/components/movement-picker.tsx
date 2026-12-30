@@ -1,6 +1,6 @@
 'use client'
 
-import { matchesSearch, searchTerms } from '@abacus/core/domain/search'
+import { matchesSearch, searchTerms } from '@abacus/application/vocabulary'
 import { ChevronRightIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useEffect, useId, useRef, useState } from 'react'

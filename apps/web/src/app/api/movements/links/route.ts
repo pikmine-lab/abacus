@@ -1,6 +1,5 @@
-import { auth } from '@abacus/auth'
-import { headers } from 'next/headers'
 import { searchLinkChoices } from '@/lib/advance-data'
+import { currentContext } from '@/lib/request-context'
 
 /**
  * The movements a link between two movements can point at, for what was typed:
@@ -9,8 +8,8 @@ import { searchLinkChoices } from '@/lib/advance-data'
  * because it answers keystrokes, as the instrument search does.
  */
 export async function GET(request: Request): Promise<Response> {
-  const session = await auth.api.getSession({ headers: await headers() })
-  if (!session) return new Response('Unauthorized', { status: 401 })
+  const context = await currentContext()
+  if (!context) return new Response('Unauthorized', { status: 401 })
 
   const params = new URL(request.url).searchParams
   const side = params.get('side')
@@ -18,5 +17,5 @@ export async function GET(request: Request): Promise<Response> {
   // What anyone types to find a movement fits well within this; a longer text
   // is cut, not refused, since the field sends what is typed as it goes.
   const q = (params.get('q') ?? '').slice(0, 200)
-  return Response.json(await searchLinkChoices(session.user.id, side, q))
+  return Response.json(await searchLinkChoices(context, side, q))
 }

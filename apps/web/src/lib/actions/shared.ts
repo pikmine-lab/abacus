@@ -1,8 +1,7 @@
-import { Refusal } from '@abacus/application'
+import { contextFor, createActor, listActors, Refusal } from '@abacus/application'
 import { auth } from '@abacus/auth'
 import type { PeriodUnit } from '@abacus/core/domain'
 import { DomainError } from '@abacus/core/domain/errors'
-import { createActor, resolveActor } from '@abacus/core/services/actors'
 import { revalidatePath } from 'next/cache'
 import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
@@ -176,9 +175,9 @@ export async function checkRates(
  * against (the MCP flow, blind, stays strict with suggestions instead).
  */
 export async function actorIdFromName(userId: string, name: string): Promise<string> {
-  const { match } = await resolveActor(userId, name)
-  if (match) return match.id
-  return (await createActor(userId, { name })).id
+  const context = await contextFor(userId)
+  const [known] = (await listActors(context, { name })).actors
+  return (known ?? (await createActor(context, { name }))).id
 }
 
 /**

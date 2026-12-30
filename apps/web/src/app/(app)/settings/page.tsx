@@ -1,16 +1,17 @@
-import { listActors, preferences } from '@abacus/application'
-import { listAccounts } from '@abacus/core/services/accounts'
 import {
-  CATEGORY_SORTS,
-  DEFAULT_CATEGORY_SORT,
+  accounts as accountsOf,
+  categories as categoriesOf,
+  listActors,
+  preferences,
+} from '@abacus/application'
+import { CATEGORY_SORTS, DEFAULT_CATEGORY_SORT, sortCategories } from '@abacus/application/vocabulary'
+import {
   DEFAULT_NAME_SORT,
   listActivities,
   listActivityAccounts,
-  listCategories,
   listCategoryExceptions,
   NAME_SORTS,
   sortByName,
-  sortCategories,
 } from '@abacus/core/services/catalog'
 import { listJurisdictions } from '@abacus/core/services/regimes'
 import { getTranslations } from 'next-intl/server'
@@ -68,11 +69,11 @@ export default async function SettingsPage({
   const actorSort = sorter('actors', NAME_SORTS, DEFAULT_NAME_SORT, params)
 
   const [categories, activities, exceptions, links, accounts, { actors }, settled] = await Promise.all([
-    listCategories(userId),
+    categoriesOf(context, {}),
     listActivities(userId),
     listCategoryExceptions(userId),
     listActivityAccounts(userId),
-    listAccounts(userId),
+    accountsOf(context, {}),
     listActors(context, {}),
     preferences(context, {}),
   ])

@@ -1,5 +1,9 @@
-import { accounts as accountsOf, cards as cardsOf, categories as categoriesOf } from '@abacus/application'
-import { listActors } from '@abacus/core/services/actors'
+import {
+  accounts as accountsOf,
+  cards as cardsOf,
+  categories as categoriesOf,
+  listActors,
+} from '@abacus/application'
 import { listActivities } from '@abacus/core/services/catalog'
 import {
   COMMITMENT_SORTS,
@@ -70,13 +74,13 @@ export default async function RecurringExpensesPage({
   const subscriptionSort = sorter('subscriptions', COMMITMENT_SORTS, DEFAULT_COMMITMENT_SORT, params)
   const financingSort = sorter('financings', COMMITMENT_SORTS, DEFAULT_FINANCING_SORT, params)
 
-  const [commitments, pending, accounts, actors, categories, activities, cards] = await Promise.all([
+  const [commitments, pending, accounts, { actors }, categories, activities, cards] = await Promise.all([
     // Ended ones included, cancelled or paid off: a subscription's history is
     // the point of the event log, and "what did I cut this year" is a real question.
     listCommitmentsWithProgress(userId, false),
     pendingOccurrences(userId),
     accountsOf(context, {}),
-    listActors(userId),
+    listActors(context, {}),
     categoriesOf(context, {}),
     listActivities(userId),
     cardsOf(context, {}),

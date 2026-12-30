@@ -3,9 +3,9 @@ import {
   cardStatements,
   cards as cardsOf,
   categories as categoriesOf,
+  listActors,
 } from '@abacus/application'
 import type { Movement } from '@abacus/core/domain'
-import { listActors } from '@abacus/core/services/actors'
 import { listActivities } from '@abacus/core/services/catalog'
 import { listCommitmentsWithProgress, monthlyEquivalentEur } from '@abacus/core/services/commitments'
 import { listMovements } from '@abacus/core/services/movements'
@@ -46,10 +46,10 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
   if (!card) notFound()
   const deferred = card.debitMode === 'deferred'
 
-  const [accounts, actors, categories, activities, movements, { statements }, commitments] =
+  const [accounts, { actors }, categories, activities, movements, { statements }, commitments] =
     await Promise.all([
       accountsOf(context, {}),
-      listActors(userId),
+      listActors(context, {}),
       categoriesOf(context, {}),
       listActivities(userId),
       // Capped until movements paginate (#31).

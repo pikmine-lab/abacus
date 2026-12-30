@@ -1,9 +1,12 @@
+import {
+  accounts as accountsOf,
+  cards as cardsOf,
+  categories as categoriesOf,
+  listActors,
+} from '@abacus/application'
 import type { MovementKind } from '@abacus/core/domain'
 import { ADVANCE_FILTERS, shareState } from '@abacus/core/domain/advance'
-import { listAccounts } from '@abacus/core/services/accounts'
-import { listActors } from '@abacus/core/services/actors'
-import { listCards } from '@abacus/core/services/cards'
-import { listActivities, listCategories } from '@abacus/core/services/catalog'
+import { listActivities } from '@abacus/core/services/catalog'
 import { outstandingInvoices } from '@abacus/core/services/invoices'
 import {
   DEFAULT_MOVEMENT_SORT,
@@ -66,14 +69,14 @@ export default async function MovementsPage({
   // The vocabulary first: a filter naming something this user does not own
   // (a stale link, a deleted category) is dropped rather than silently
   // returning an empty list the controls cannot explain.
-  const [accounts, actors, categories, activities, claims, openInvoices, cards] = await Promise.all([
-    listAccounts(userId),
-    listActors(userId),
-    listCategories(userId),
+  const [accounts, { actors }, categories, activities, claims, openInvoices, cards] = await Promise.all([
+    accountsOf(context, {}),
+    listActors(context, {}),
+    categoriesOf(context, {}),
     listActivities(userId),
     openClaims(userId),
     outstandingInvoices(userId),
-    listCards(userId),
+    cardsOf(context, {}),
   ])
   const known = (id: string | undefined, among: { id: string }[]) =>
     id && among.some((entry) => entry.id === id) ? id : undefined

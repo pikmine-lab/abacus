@@ -1,4 +1,9 @@
-import { accounts as accountsOf, cards as cardsOf, categories as categoriesOf } from '@abacus/application'
+import {
+  accounts as accountsOf,
+  cards as cardsOf,
+  categories as categoriesOf,
+  listActors,
+} from '@abacus/application'
 import {
   ACCOUNT_SORTS,
   type AccountBehavior,
@@ -7,7 +12,6 @@ import {
   STALE_AFTER_DAYS,
   sortAccounts,
 } from '@abacus/application/vocabulary'
-import { listActors } from '@abacus/core/services/actors'
 import { holdingsValue } from '@abacus/core/services/investments'
 import { ArrowUpRightIcon, ChevronRightIcon, CreditCardIcon } from 'lucide-react'
 import Link from 'next/link'
@@ -97,9 +101,9 @@ export default async function AccountsPage({
   // above the figures holding a single menu that filters nothing.
   const sort = sorter('accounts', ACCOUNT_SORTS, DEFAULT_ACCOUNT_SORT, params)
 
-  const [accounts, actors, categories, cards] = await Promise.all([
+  const [accounts, { actors }, categories, cards] = await Promise.all([
     accountsOf(context, {}),
-    listActors(userId),
+    listActors(context, {}),
     categoriesOf(context, {}),
     cardsOf(context, {}),
   ])
