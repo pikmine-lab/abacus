@@ -222,12 +222,16 @@ async function linkedRows(n: number): Promise<string> {
   return userId
 }
 
-/** How many queries reach the database while `run` runs. */
+/**
+ * How many queries reach the database while `run` runs, without the one the
+ * driver sends of itself on each connection it opens, to know the array types:
+ * a connection opens when several queries overlap, whatever a tool reads.
+ */
 async function queriesDuring(run: () => Promise<unknown>): Promise<number> {
   const options = db().options as { debug?: unknown }
   let count = 0
-  options.debug = () => {
-    count++
+  options.debug = (_connection: number, query: string) => {
+    if (!query.includes('pg_catalog.pg_type')) count++
   }
   try {
     await run()
@@ -241,8 +245,6 @@ test('list_movements reads the same number of queries for ten times the linked r
   const few = await linkedRows(2)
   const many = await linkedRows(20)
   const listed = (userId: string) => queriesDuring(() => movements(userId))
-  // The driver reads the array types once per connection: a first call pays for it.
-  await listed(few)
   assert.equal(await listed(many), await listed(few))
 })
 
