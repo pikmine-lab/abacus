@@ -44,11 +44,16 @@ function SelectTrigger({
   )
 }
 
+/** What a panel focuses to keep the focus inside, never something the person chose. */
+const PANEL_FRAMES =
+  '[data-slot="sheet-content"], [data-slot="dialog-content"], [data-slot="alert-dialog-content"]'
+
 function SelectContent({
   className,
   children,
   position = 'item-aligned',
   align = 'center',
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
   return (
@@ -63,6 +68,15 @@ function SelectContent({
         )}
         position={position}
         align={align}
+        // Differs from the registry, for the reason given in popover.tsx: the
+        // focus goes back to the field only when nothing else has it. The frame
+        // of the panel around the field does not count: choosing rewrites the
+        // field, and the panel, seeing the focus lost at that moment, takes it.
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event)
+          const active = document.activeElement
+          if (active && active !== document.body && !active.matches(PANEL_FRAMES)) event.preventDefault()
+        }}
         {...props}
       >
         <SelectScrollUpButton />

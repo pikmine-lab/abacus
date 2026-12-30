@@ -30,19 +30,21 @@ after(async () => {
   await preparationDriver().shutdown?.()
 })
 
-/** Opens a panel that holds a currency and two dates. */
+/** Opens a panel that holds an account, a currency and two dates. */
 async function openPanel() {
   const { page } = session
   await page.goto(`${environment().webUrl}/recurring-expenses`)
   await page.getByRole('button', { name: 'Ajouter', exact: true }).click()
-  // The list of currencies hides the panel from assistive technologies while it is open.
+  // An open list hides the panel from assistive technologies.
   const panel = page.getByRole('dialog', { name: 'Nouvelle dépense récurrente', includeHidden: true })
   return {
     page,
+    account: panel.getByRole('combobox', { name: 'Compte prélevé', includeHidden: true }),
     currency: panel.getByRole('combobox', { name: 'Devise' }),
     firstDue: panel.getByRole('button', { name: 'Première échéance', includeHidden: true }),
     engagedUntil: panel.getByRole('button', { name: 'Engagé jusqu’au' }),
     popover: page.locator('[data-slot="popover-content"]'),
+    accounts: page.locator('[data-slot="select-content"]'),
   }
 }
 
@@ -51,7 +53,7 @@ const clickOnceClosed = (field: Locator) =>
   field.evaluate((button) => {
     const page = button.ownerDocument
     const observer = new page.defaultView.MutationObserver(() => {
-      if (page.querySelector('[data-slot="popover-content"]')) return
+      if (page.querySelector('[data-slot="popover-content"], [data-slot="select-content"]')) return
       observer.disconnect()
       button.click()
       // Set after the timer that gives the focus back, so it runs after it.
@@ -61,6 +63,12 @@ const clickOnceClosed = (field: Locator) =>
   })
 
 const settled = (page: Session['page']) => page.locator('[data-settled]').waitFor()
+
+/** Waits for the list to leave the page, then for the timer that gives the focus back. */
+async function closed(page: Session['page'], list: Locator) {
+  await list.waitFor({ state: 'detached' })
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)))
+}
 
 test('a calendar that has just closed leaves open the one opened next', async () => {
   const { page, firstDue, engagedUntil, popover } = await openPanel()
@@ -80,11 +88,38 @@ test('a list of currencies that has just closed leaves open the calendar opened 
   assert.equal(await firstDue.getAttribute('data-state'), 'open')
 })
 
+test('a list that has just closed leaves open the calendar opened next', async () => {
+  const { page, account, accounts, firstDue } = await openPanel()
+  await account.click()
+  await accounts.waitFor()
+  await clickOnceClosed(firstDue)
+  await accounts.getByRole('option', { name: 'Compte courant' }).click()
+  await settled(page)
+  assert.equal(await firstDue.getAttribute('data-state'), 'open')
+})
+
 test('a calendar closed on a chosen day gives the focus back to its field', async () => {
   const { page, firstDue, popover } = await openPanel()
   await firstDue.click()
   await popover.locator('[data-day="2026-06-04"] button').click()
-  await popover.waitFor({ state: 'detached' })
-  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)))
+  await closed(page, popover)
   assert.equal(await firstDue.and(page.locator(':focus')).count(), 1)
+})
+
+test('a list closed on a choice made with the mouse gives the focus back to its field', async () => {
+  const { page, account, accounts } = await openPanel()
+  await account.click()
+  await accounts.getByRole('option', { name: 'Compte courant' }).click()
+  await closed(page, accounts)
+  assert.equal(await account.and(page.locator(':focus')).count(), 1)
+})
+
+test('a list closed on a choice made with the keyboard gives the focus back to its field', async () => {
+  const { page, account, accounts } = await openPanel()
+  await account.focus()
+  await page.keyboard.press('Enter')
+  await accounts.getByRole('option', { name: 'Compte courant' }).and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('Enter')
+  await closed(page, accounts)
+  assert.equal(await account.and(page.locator(':focus')).count(), 1)
 })
