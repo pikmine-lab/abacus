@@ -212,9 +212,12 @@ export async function priceRateNeeds(
  * currency of its time. Gives the commitment before and after: what others owe
  * of it is checked against both by whoever knows it.
  *
- * Refuses with `commitment_not_found`, what a currency cannot be,
- * `financing_keeps_currency` and `bad_amount`. `rates` gives what
- * `priceRateNeeds` asked for.
+ * A financing has no price of its own: its schedule says what each installment
+ * costs, and is revised instead.
+ *
+ * Refuses with `commitment_not_found`, what a currency cannot be, on a financing
+ * `financing_keeps_currency` or `financing_price_is_its_schedule`, and
+ * `bad_amount`. `rates` gives what `priceRateNeeds` asked for.
  */
 export async function changeAmount(
   tx: Executor,
@@ -227,11 +230,16 @@ export async function changeAmount(
   const before = await holdCommitment(tx, userId, id, today)
   const changed = said.currency !== undefined && said.currency.toUpperCase() !== before.currency
   const currency = changed ? billingCurrency(said.currency, today, rates) : before.currency
-  if (changed && before.kind === 'financing')
-    throw new Refusal(
-      'financing_keeps_currency',
-      'A financing schedule is written in its currency: it does not change mid-plan',
-    )
+  if (before.kind === 'financing')
+    throw changed
+      ? new Refusal(
+          'financing_keeps_currency',
+          'A financing schedule is written in its currency: it does not change mid-plan',
+        )
+      : new Refusal(
+          'financing_price_is_its_schedule',
+          'What an installment costs is written in the schedule: revise the schedule',
+        )
   const amount = kept(toCents(said.amount))
   await recordPriceChanged(tx, id, { on: said.effectiveOn, amount, currency })
   return { before, after: await update(tx, userId, id, { amount, currency }, today) }

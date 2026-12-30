@@ -341,9 +341,12 @@ test('a price is worth a cent at least once rounded', async () => {
     await refuses('bad_amount', () => price(RENT, amount), amount)
 })
 
-test('the schedule of a financing keeps its currency', async () => {
-  await refuses('financing_keeps_currency', () => price(SOFA, '0', 'USD'))
-  await refuses('no_exchange_rate', () => price(SOFA, '0', 'ZZZ'))
+test('the price of a financing is its schedule, and so is its currency', async () => {
+  for (const amount of ['120', '100', '0'])
+    await refuses('financing_price_is_its_schedule', () => price(SOFA, amount), amount)
+  await refuses('financing_price_is_its_schedule', () => price(SOFA, '120', 'EUR'))
+  await refuses('financing_keeps_currency', () => price(SOFA, '120', 'USD'))
+  await refuses('no_exchange_rate', () => price(SOFA, '120', 'ZZZ'))
 })
 
 test('a commitment is cancelled once, on the day it says', async () => {
