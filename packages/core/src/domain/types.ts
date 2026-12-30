@@ -196,19 +196,6 @@ export type ClaimState = 'open' | 'settled' | 'written_off'
 /** What the movement list keeps of the advance mechanism: one claim state, or the refunds. */
 export type AdvanceFilter = ClaimState | 'refunds'
 
-/**
- * One cycle of a deferred card: the cut-off that closes it, the debit its
- * schedule expects, and the day the bank really debited it, once stated. Its
- * purchases are dated on it, and count in no balance until that day is stated.
- */
-export interface CardStatement {
-  id: string
-  cardId: string
-  cutOffOn: string
-  dueOn: string
-  debitedOn: string | null
-}
-
 /** When a card's purchases leave the account: one by one, or grouped on a later day. */
 export type DebitMode = 'immediate' | 'deferred'
 /** Where a scheduled day goes when it falls on a weekend. */
@@ -326,16 +313,6 @@ export interface CommitmentEvent {
   note: string | null
   /** account_changed only: the account it hits from that date on. */
   accountId: string | null
-}
-
-export interface BalanceCheck {
-  id: string
-  userId: string
-  accountId: string
-  checkedOn: string
-  declaredBalance: string
-  computedBalance: string
-  note: string | null
 }
 
 /**

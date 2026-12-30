@@ -1,14 +1,14 @@
-import { Refusal } from '@abacus/application'
+import { contextFor, createActor, listActors, Refusal } from '@abacus/application'
 import { auth } from '@abacus/auth'
 import type { PeriodUnit } from '@abacus/core/domain'
 import { DomainError } from '@abacus/core/domain/errors'
-import { createActor, resolveActor } from '@abacus/core/services/actors'
 import { revalidatePath } from 'next/cache'
 import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { getLocale, getTranslations } from 'next-intl/server'
 import { INTL_LOCALE } from '@/i18n/config'
 import type { Messages } from '@/i18n/messages/fr'
+import { returnPath } from '@/lib/return-path'
 
 /** Why a gesture was refused: a code that never changes with the wording, and what to say about it. */
 export interface Refused {
@@ -175,9 +175,9 @@ export async function checkRates(
  * against (the MCP flow, blind, stays strict with suggestions instead).
  */
 export async function actorIdFromName(userId: string, name: string): Promise<string> {
-  const { match } = await resolveActor(userId, name)
-  if (match) return match.id
-  return (await createActor(userId, { name })).id
+  const context = await contextFor(userId)
+  const [known] = (await listActors(context, { name })).actors
+  return (known ?? (await createActor(context, { name }))).id
 }
 
 /**
@@ -237,7 +237,7 @@ export function refreshAll() {
  * the same action serves the pages that share these forms.
  */
 export function errorRedirect(formData: FormData, message: string): never {
-  const back = str(formData, 'back') || '/recurring-expenses'
+  const back = returnPath(str(formData, 'back'), '/recurring-expenses')
   redirect(`${back}${back.includes('?') ? '&' : '?'}error=${encodeURIComponent(message)}`)
 }
 

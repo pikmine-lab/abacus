@@ -24,9 +24,11 @@ import type { Deployment } from './dokploy.ts'
 /**
  * What one step may take, its time in the queue included. More than the
  * healthcheck of mcp needs to give up (deploy/docker-compose.yml), and twice
- * this stays within the time limit of the CI job.
+ * this, READY_MS added, stays within the time limit of the CI job.
  */
 export const TIME_LIMIT_MS = 9 * 60_000
+/** What the web may take to be ready once started: more than its own attempts (apps/web/src/lib/startup.ts). */
+export const READY_MS = 2 * 60_000
 const POLL_MS = 5_000
 /** How long to insist when Dokploy does not take the whole command back. */
 const PUT_BACK_MS = 60_000
@@ -150,4 +152,38 @@ export async function deployInTwoSteps(o: {
       'mcp runs this release and the migrations are applied, the web may not have followed.',
     ),
   )
+}
+
+/**
+ * Waits for the web to say it is ready, and fails when it does not. Compose only
+ * knows that its container runs: what the server does when it starts may still
+ * fail, and it serves all the same.
+ *
+ * A release from before the page answers 404 for good. Rolling back to it is no
+ * failure, but nothing tells that 404 from the one the proxy answers while it
+ * has not found the web, so it is only believed in the end.
+ */
+export async function webIsReady(o: {
+  /** The HTTP status of /api/health. */
+  status: () => Promise<number>
+  release: string
+  log?: (line: string) => void
+  clock?: { now(): number; sleep(ms: number): Promise<unknown> }
+}): Promise<void> {
+  const { log = console.log, clock = { now: () => performance.now(), sleep } } = o
+  const deadline = clock.now() + READY_MS
+  while (true) {
+    const answer = await o.status().catch((error: Error) => error.message)
+    if (answer === 200) return log(`    ready     ${o.release}, the web`)
+    if (clock.now() >= deadline) {
+      if (answer === 404)
+        return log(`    unknown   ${o.release}, the web has no /api/health to say it is ready`)
+      throw new Error(
+        `${o.release}: the web answers ${typeof answer === 'number' ? `HTTP ${answer}` : answer} at /api/health. ` +
+          'mcp runs this release and the migrations are applied. The log of the web says what it could not do when it ' +
+          'started: restart it from Dokploy once that is fixed, then run this again.',
+      )
+    }
+    await clock.sleep(POLL_MS)
+  }
 }

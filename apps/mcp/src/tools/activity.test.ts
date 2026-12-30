@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { type Context, contextFor, Refusal } from '@abacus/application'
+import {
+  type Context,
+  contextFor,
+  createAccount,
+  createActor,
+  createCategory,
+  declareMovement,
+  Refusal,
+} from '@abacus/application'
 import { db } from '@abacus/core/db'
 import { today } from '@abacus/core/domain/period'
-import { createAccount } from '@abacus/core/services/accounts'
-import { createActor } from '@abacus/core/services/actors'
-import { createActivity, createCategory, setActivityAccounts } from '@abacus/core/services/catalog'
-import { declareMovement } from '@abacus/core/services/movements'
+import { createActivity, setActivityAccounts } from '@abacus/core/services/catalog'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { AuthInfo } from '@modelcontextprotocol/server'
 import { createMcpHandler } from '@modelcontextprotocol/server'
@@ -48,16 +53,17 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
  * only thing the AI on the other side ever sees.
  */
 async function activityWithOneRule(user: string) {
+  const person = await contextFor(user)
   const activity = await createActivity(user, { name: 'Freelance' })
   await db()`
     update activity set kind = 'business', started_on = '2026-01-01', revenue_basis = 'cash',
                         deductible_expenses = 'none', regime_label = 'Flat-rate'
     where id = ${activity.id}
   `
-  const account = await createAccount({ userId: user, name: 'Pro', behavior: 'payment' })
+  const account = await createAccount(person, { name: 'Pro', behavior: 'payment' })
   await setActivityAccounts(user, activity.id, [account.id])
-  const client = await createActor(user, { name: 'ACME', activityId: activity.id })
-  const social = await createCategory(user, 'Social contributions')
+  const client = await createActor(person, { name: 'ACME', activityId: activity.id })
+  const social = await createCategory(person, { name: 'Social contributions' })
   const sql = db()
   await sql`
     insert into levy (user_id, activity_id, name, kind, valid_from, base_measure, amount_form, rate,
@@ -66,10 +72,10 @@ async function activityWithOneRule(user: string) {
             'quarter', ${sql.json({ type: 'end_of_next_month' })}, ${social.id},
             'https://example.test/rule', '2026-01-02', 'extended_by_default')
   `
-  await declareMovement(user, {
+  await declareMovement(person, {
     happenedOn: '2026-02-10',
-    amount: 10000,
-    sourceActorId: client.id,
+    amount: '10000',
+    sourceActor: { id: client.id },
     targetAccountId: account.id,
   })
   return { activityId: activity.id, accountName: 'Pro' }
@@ -229,17 +235,21 @@ test('a quarter with nothing in it is confirmed filed at zero, and one with rece
 test('confirm_nil_returns answers the lines around one the application layer refuses', async () => {
   const user = await seedUser()
   await activityWithOneRule(user)
-  // Building the server reads the day once, then each line reads it once: the second line is
-  // refused, the way a migrated gesture refuses.
+  // Each line reads the day once: the second one is refused, the way a migrated gesture refuses.
   let reads = 0
-  const client = await clientFor(user, (context) => ({
-    ...context,
-    get today() {
-      if (++reads === 3) throw new Refusal('bad_currency', 'for developers')
-      return context.today
-    },
-  }))
-  reads = 0
+  const client = await clientFor(user, (context) => {
+    // The server is built at once with this context: however often that reads the day, it does not count.
+    queueMicrotask(() => {
+      reads = 0
+    })
+    return {
+      ...context,
+      get today() {
+        if (++reads === 2) throw new Refusal('bad_currency', 'for developers')
+        return context.today
+      },
+    }
+  })
 
   const reply = await call(client, 'confirm_nil_returns', {
     activity: 'Freelance',
@@ -260,8 +270,9 @@ test('confirm_nil_returns answers the lines around one the application layer ref
 
 test('an amount resting on a figure never stated says so, rather than reading zero', async () => {
   const user = await seedUser()
+  const person = await contextFor(user)
   const { activityId } = await activityWithOneRule(user)
-  const tax = await createCategory(user, 'Income tax')
+  const tax = await createCategory(person, { name: 'Income tax' })
   const sql = db()
   await sql`
     insert into levy (user_id, activity_id, name, kind, valid_from, base_measure, amount_form,

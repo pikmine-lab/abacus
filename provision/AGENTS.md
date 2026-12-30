@@ -14,7 +14,8 @@ fraîchement construit.
 - **Job `deploy` rouge** : le déploiement suivant, ou le même job relancé, le répare. Ne
   relancer que celui du dernier commit de `main` : un plus ancien remet ses images et annule
   le run en attente. Au premier temps, l'ancien web est resté en service. Le journal est dans
-  Dokploy, au nom du tag.
+  Dokploy, au nom du tag. Si c'est `/api/health` qui ne répond pas 200, redémarrer d'abord le
+  web depuis Dokploy : relancer le job ne le redémarre pas.
 - **Rollback** : relancer le provisionneur avec un tag antérieur
   (`IMAGE_TAG=sha-… node src/provision.ts` depuis `provision/`, tags visibles sur GHCR), hors
   d'un déploiement de `main` en cours. La base garde ses migrations.

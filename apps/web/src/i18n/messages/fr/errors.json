@@ -75,6 +75,7 @@
   "transfer_has_no_vat": "Un virement interne ne porte pas de TVA.",
   "vat_outside_amount": "La TVA est comprise dans le montant : elle ne peut pas le dépasser.",
   "vat_needs_registered_activity": "Seule une dépense d’une activité indépendante assujettie porte une TVA déductible.",
+  "bad_day": "Ce jour n’existe pas au calendrier.",
   "bad_month": "Ce mois est invalide.",
   "needless_eur_amount": "Le montant est déjà en euros : la contre-valeur ne s’applique pas.",
   "no_exchange_rate": "Aucun cours connu pour cette devise à cette date. Vérifie le code, ou saisis les euros débités.",
@@ -126,7 +127,7 @@
   "input_value_invalid": "Ce paramètre a besoin d’un nom et d’une valeur.",
   "threshold_not_found": "Ce seuil n’existe plus.",
   "threshold_value_invalid": "Un seuil a besoin d’un libellé, d’une valeur et de ce qui change au-delà.",
-  "bad_amount": "Le montant doit être supérieur à zéro.",
+  "bad_amount": "Le montant doit être supérieur à zéro et compter dix chiffres au plus avant la virgule.",
   "due_before_issue": "L’échéance ne peut pas précéder l’émission.",
   "withholding_exceeds_total": "La retenue ne peut pas dépasser le total dû (HT + TVA).",
   "invoice_not_found": "Cette facture n’existe plus.",
@@ -159,5 +160,13 @@
   "note_too_long": "Une note tient en 500 caractères au plus.",
   "unauthenticated": "Ta session est terminée : reconnecte-toi.",
   "invalid_input": "Cette valeur n’est pas acceptée.",
-  "invalid_time_zone": "Aucun fuseau horaire ne porte ce nom. Il s’écrit comme Europe/Paris."
+  "invalid_time_zone": "Aucun fuseau horaire ne porte ce nom. Il s’écrit comme Europe/Paris.",
+  "actor_unknown": "Aucun acteur ne porte ce nom.",
+  "transfer_is_never_ghost": "Un virement interne n’entre déjà dans aucune analyse : il ne se marque pas fantôme.",
+  "commitment_over": "Cet engagement est terminé : aucune échéance ne puisera plus dans cet argent.",
+  "reserve_is_income": "Seul un revenu peut être versé pour un engagement.",
+  "reserve_or_refund": "Un revenu rembourse une avance ou alimente la réserve d’un engagement, jamais les deux.",
+  "reserve_has_no_card": "L’argent versé pour un engagement arrive sur le compte, jamais sur la carte.",
+  "reserve_has_no_invoice": "Un revenu qui règle une facture n’alimente pas la réserve d’un engagement.",
+  "reserve_needs_expense": "Seuls un abonnement sortant ou un financement puisent dans une réserve."
 }

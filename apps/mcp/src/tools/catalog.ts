@@ -1,12 +1,11 @@
+import { accounts as accountsOf, type Context, categories as categoriesOf } from '@abacus/application'
 import type { Activity } from '@abacus/core/domain'
-import { listAccounts } from '@abacus/core/services/accounts'
 import {
   closeActivity,
   createActivity,
   editActivity,
   listActivities,
   listActivityAccounts,
-  listCategories,
   listCategoryExceptions,
   reopenActivity,
   setActivityAccounts,
@@ -15,7 +14,7 @@ import {
 import { applyRegime } from '@abacus/core/services/regimes'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
-import { requireAccountByName, requireActivityByName, requireCategoryByName } from '../resolve.ts'
+import { listsFor, requireAccountByName, requireActivityByName, requireCategoryByName } from '../resolve.ts'
 import { clearable, fail, isoDate, ok, run } from './shared.ts'
 
 /** A percentage the AI may clear by passing null. */
@@ -49,12 +48,13 @@ function describeActivity(act: Activity, exceptions: string[], accounts: string[
   }
 }
 
-export function registerCatalogTools(server: McpServer, userId: string): void {
+export function registerCatalogTools(server: McpServer, context: Context): void {
+  const { userId } = context
   /** The exception categories of one activity, by the names the user gave them. */
   async function exceptionNames(activityId: string): Promise<string[]> {
     const [exceptions, categories] = await Promise.all([
       listCategoryExceptions(userId),
-      listCategories(userId),
+      categoriesOf(context, {}),
     ])
     const categoryName = new Map(categories.map((c) => [c.id, c.name]))
     return exceptions
@@ -65,7 +65,7 @@ export function registerCatalogTools(server: McpServer, userId: string): void {
 
   /** The accounts one activity lives on, by the names the user gave them. */
   async function accountNames(activityId: string): Promise<string[]> {
-    const [links, accounts] = await Promise.all([listActivityAccounts(userId), listAccounts(userId)])
+    const [links, accounts] = await Promise.all([listActivityAccounts(userId), accountsOf(context, {})])
     const accountName = new Map(accounts.map((acc) => [acc.id, acc.name]))
     return links
       .filter((l) => l.activityId === activityId)
@@ -215,9 +215,9 @@ export function registerCatalogTools(server: McpServer, userId: string): void {
           const [activities, exceptions, categories, links, accounts] = await Promise.all([
             listActivities(userId),
             listCategoryExceptions(userId),
-            listCategories(userId),
+            categoriesOf(context, {}),
             listActivityAccounts(userId),
-            listAccounts(userId),
+            accountsOf(context, {}),
           ])
           const categoryName = new Map(categories.map((c) => [c.id, c.name]))
           const accountName = new Map(accounts.map((acc) => [acc.id, acc.name]))
@@ -253,8 +253,9 @@ export function registerCatalogTools(server: McpServer, userId: string): void {
         }
         // The accounts are addressed by name here and by id below, and an
         // unknown one fails the whole call rather than half of it.
+        const lists = listsFor(userId)
         const accountIds = a.accounts
-          ? await Promise.all(a.accounts.map(async (n) => (await requireAccountByName(userId, n)).id))
+          ? await Promise.all(a.accounts.map(async (n) => (await requireAccountByName(userId, n, lists)).id))
           : undefined
         if (a.action === 'create') {
           if (a.regime) return await createFromRegime(a.regime, a.name, a, accountIds)
@@ -290,7 +291,7 @@ export function registerCatalogTools(server: McpServer, userId: string): void {
         }
         if (!a.categories) return fail('set_exceptions requires categories: the full list, [] to clear it.')
         const ids = await Promise.all(
-          a.categories.map(async (c) => (await requireCategoryByName(userId, c)).id),
+          a.categories.map(async (c) => (await requireCategoryByName(userId, c, lists)).id),
         )
         await setActivityCategoryExceptions(userId, target.id, ids)
         return ok({ activityId: target.id, name: target.name, categoryExceptions: a.categories })

@@ -1,6 +1,4 @@
-import { createAccount } from '@abacus/core/services/accounts'
-import { createActor } from '@abacus/core/services/actors'
-import { createCategory } from '@abacus/core/services/catalog'
+import { contextFor, createAccount, createActor, createCategory } from '@abacus/application'
 import { HISTORY_START } from './calendar.ts'
 
 /**
@@ -9,25 +7,28 @@ import { HISTORY_START } from './calendar.ts'
  * own data.
  */
 export async function ledger(userId: string) {
+  const context = await contextFor(userId)
   const account = async (
     name: string,
     behavior: 'payment' | 'savings' | 'investment',
     institution: string,
-    openingBalance: number,
+    openingBalance: string,
   ) =>
-    (await createAccount({ userId, name, behavior, institution, openingBalance, openedOn: HISTORY_START })).id
+    (await createAccount(context, { name, behavior, institution, openingBalance, openedOn: HISTORY_START }))
+      .id
 
   const accounts = {
-    checking: await account('Compte courant', 'payment', 'Banque Démo', 2400),
-    savings: await account("Livret d'épargne", 'savings', 'Banque Démo', 8000),
-    business: await account('Compte pro', 'payment', 'Néobanque Démo', 1500),
-    pea: await account('PEA', 'investment', 'Courtier Démo', 0),
-    crypto: await account('Portefeuille crypto', 'investment', 'Plateforme Démo', 0),
-    lifeInsurance: await account('Assurance vie', 'investment', 'Assureur Démo', 0),
-    joint: await account('Ancien compte joint', 'payment', 'Banque Démo', 320),
+    checking: await account('Compte courant', 'payment', 'Banque Démo', '2400'),
+    savings: await account("Livret d'épargne", 'savings', 'Banque Démo', '8000'),
+    business: await account('Compte pro', 'payment', 'Néobanque Démo', '1500'),
+    pea: await account('PEA', 'investment', 'Courtier Démo', '0'),
+    crypto: await account('Portefeuille crypto', 'investment', 'Plateforme Démo', '0'),
+    lifeInsurance: await account('Assurance vie', 'investment', 'Assureur Démo', '0'),
+    joint: await account('Ancien compte joint', 'payment', 'Banque Démo', '320'),
   }
 
-  const category = async (name: string, group: string) => (await createCategory(userId, name, group)).id
+  const category = async (name: string, group: string) =>
+    (await createCategory(context, { name, groupLabel: group })).id
   const categories = {
     rent: await category('Loyer', 'Logement'),
     energy: await category('Énergie', 'Logement'),
@@ -54,7 +55,7 @@ export async function ledger(userId: string) {
   }
 
   const actor = async (name: string, aliases: string[] = []) =>
-    (await createActor(userId, { name, aliases })).id
+    (await createActor(context, { name, aliases })).id
   const actors = {
     employer: await actor('Atelier Lumen'),
     landlord: await actor('Agence Immobilière du Parc'),

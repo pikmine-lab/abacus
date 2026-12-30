@@ -1,3 +1,4 @@
+import { categoryOf } from '@abacus/ledger'
 import { db, type Executor } from '../db/client.ts'
 import { getAccount } from '../db/datasources/accounts.ts'
 import {
@@ -6,21 +7,17 @@ import {
   countActivityAccounts,
   countRegimeUses,
   getActivity,
-  getCategory,
   insertActivity,
-  insertCategory,
   listActivities as listActivitiesDs,
   listActivityAccounts as listActivityAccountsDs,
-  listCategories as listCategoriesDs,
   listCategoryExceptions as listCategoryExceptionsDs,
   replaceActivityAccounts,
   replaceCategoryExceptions,
   updateActivityRow,
-  updateCategoryRow,
 } from '../db/datasources/catalog.ts'
-import { DomainError, rethrowUnique } from '../domain/errors.ts'
+import { DomainError, rethrowUnique, throughModule } from '../domain/errors.ts'
 import { type SortChoice, type SortFields, sortBy } from '../domain/sort.ts'
-import type { Activity, ActivityKind, Category, DeductibleExpenses, RevenueBasis } from '../domain/types.ts'
+import type { Activity, ActivityKind, DeductibleExpenses, RevenueBasis } from '../domain/types.ts'
 import { currentDayOf } from './day.ts'
 
 /**
@@ -233,10 +230,7 @@ export async function setActivityCategoryExceptions(
   await sql.begin(async (tx) => {
     await requireActivity(tx, userId, id)
     const unique = [...new Set(categoryIds)]
-    for (const categoryId of unique) {
-      if (!(await getCategory(tx, userId, categoryId)))
-        throw new DomainError('category_not_found', `No category ${categoryId} for this user`)
-    }
+    for (const categoryId of unique) await throughModule(() => categoryOf(tx, userId, categoryId))
     await replaceCategoryExceptions(tx, id, unique)
   })
 }
@@ -293,72 +287,6 @@ export async function setActivityAccounts(userId: string, id: string, accountIds
 /** Every link of every activity of the user, for the screens that show them. */
 export async function listActivityAccounts(userId: string): Promise<ActivityAccount[]> {
   return await listActivityAccountsDs(db(), userId)
-}
-
-export async function createCategory(
-  userId: string,
-  name: string,
-  groupLabel?: string | null,
-): Promise<Category> {
-  try {
-    return await insertCategory(db(), userId, name, groupLabel)
-  } catch (e) {
-    rethrowUnique(e, 'category_exists', `A category already uses the name "${name}"`)
-  }
-}
-
-export async function listCategories(userId: string): Promise<Category[]> {
-  return await listCategoriesDs(db(), userId)
-}
-
-/** Fields a correction may touch; anything absent keeps its current value. */
-export interface CategoryEdit {
-  name?: string
-  groupLabel?: string | null
-}
-
-/** Same as an activity: the references are by id, so a rename propagates itself. */
-export async function editCategory(userId: string, id: string, input: CategoryEdit): Promise<Category> {
-  const patch: Record<string, unknown> = {}
-  if (input.name !== undefined) patch.name = input.name
-  if (input.groupLabel !== undefined) patch.groupLabel = input.groupLabel
-  const sql = db()
-  try {
-    const category =
-      Object.keys(patch).length > 0
-        ? await updateCategoryRow(sql, userId, id, patch)
-        : await getCategory(sql, userId, id)
-    if (!category) throw new DomainError('category_not_found', `No category ${id} for this user`)
-    return category
-  } catch (e) {
-    rethrowUnique(e, 'category_exists', `A category already uses the name "${input.name}"`)
-  }
-}
-
-/**
- * What the vocabulary lists offer to be ordered on. A category opens grouped,
- * the order it is read in when checking what is filed where; an activity has
- * its name and nothing else to rank on, and the criterion still exists so the
- * reversal does.
- */
-export type CategorySortField = 'name' | 'group'
-
-export const CATEGORY_SORTS: SortFields<CategorySortField> = { name: 'asc', group: 'asc' }
-
-export const DEFAULT_CATEGORY_SORT: SortChoice<CategorySortField> = { field: 'group', direction: 'asc' }
-
-export function sortCategories(
-  categories: Category[],
-  sort: SortChoice<CategorySortField> = DEFAULT_CATEGORY_SORT,
-): Category[] {
-  if (sort.field === 'name') return sortBy(categories, (c) => c.name, sort.direction)
-  // Grouped, then alphabetical inside a group: a group with a single category
-  // would otherwise land wherever the previous order left it.
-  return sortBy(
-    sortBy(categories, (c) => c.name, 'asc'),
-    (c) => c.groupLabel,
-    sort.direction,
-  )
 }
 
 export type NameSortField = 'name'

@@ -1,6 +1,6 @@
+import { contextFor, declareMovement } from '@abacus/application'
 import { createInvestmentPlan } from '@abacus/core/services/commitments'
 import { declareAsset, recordOperations, setManualPrice } from '@abacus/core/services/investments'
-import { declareMovement } from '@abacus/core/services/movements'
 import { addDays, dayOfMonthAgo, daysAgo, firstMonthlyDue, HISTORY_START, random } from './calendar.ts'
 import type { Ledger } from './ledger.ts'
 import { confirmEach, dueDates } from './schedule.ts'
@@ -56,6 +56,7 @@ const BITCOIN_PRICE = 80000
  */
 export async function investments(userId: string, { accounts }: Ledger) {
   const next = random(2026)
+  const person = await contextFor(userId)
   const near = (price: number, spread: number) =>
     Math.round(price * (1 + (next() - 0.5) * spread) * 1000) / 1000
 
@@ -65,12 +66,12 @@ export async function investments(userId: string, { accounts }: Ledger) {
   const bitcoin = await declareAsset(userId, { name: 'Bitcoin', instrument: BITCOIN })
   const scpi = await declareAsset(userId, { name: 'SCPI Patrimoine Démo', nature: 'real_estate' })
 
-  const transfer = (happenedOn: string, amount: number, targetAccountId: string) =>
-    declareMovement(userId, { happenedOn, amount, sourceAccountId: accounts.checking, targetAccountId })
+  const transfer = (happenedOn: string, amount: string, targetAccountId: string) =>
+    declareMovement(person, { happenedOn, amount, sourceAccountId: accounts.checking, targetAccountId })
 
   // The PEA opens with a lump sum, then the plan buys every month on the 6th.
   const opening = addDays(HISTORY_START, 10)
-  await transfer(opening, 1500, accounts.pea)
+  await transfer(opening, '1500', accounts.pea)
   const openingPrice = near(WORLD_PRICE, 0.08)
   const openingQuantity = Math.floor(1500 / openingPrice)
   await recordOperations(userId, [
@@ -104,7 +105,7 @@ export async function investments(userId: string, { accounts }: Ledger) {
 
   // A second fund on the PEA, bought once in the spring.
   const sp500Bought = dayOfMonthAgo(5, 12)
-  await transfer(sp500Bought, 350, accounts.pea)
+  await transfer(sp500Bought, '350', accounts.pea)
   const sp500Price = near(SP500_PRICE, 0.08)
   await recordOperations(userId, [
     {
@@ -118,7 +119,7 @@ export async function investments(userId: string, { accounts }: Ledger) {
   ])
 
   // Bitcoin: three buys over the year, a partial sale this summer.
-  await transfer(addDays(HISTORY_START, 25), 900, accounts.crypto)
+  await transfer(addDays(HISTORY_START, 25), '900', accounts.crypto)
   const buys = [addDays(HISTORY_START, 26), dayOfMonthAgo(8, 3), dayOfMonthAgo(5, 3)]
   await recordOperations(
     userId,
@@ -147,7 +148,7 @@ export async function investments(userId: string, { accounts }: Ledger) {
 
   // The SCPI: bought once, priced by hand twice, paying every quarter.
   const scpiBought = addDays(HISTORY_START, 14)
-  await transfer(scpiBought, 2400, accounts.lifeInsurance)
+  await transfer(scpiBought, '2400', accounts.lifeInsurance)
   await recordOperations(userId, [
     {
       accountId: accounts.lifeInsurance,
@@ -160,7 +161,7 @@ export async function investments(userId: string, { accounts }: Ledger) {
   ])
   // The same world ETF as the PEA's, as a unit-linked fund: one fund, two accounts.
   const worldInsured = dayOfMonthAgo(6, 3)
-  await transfer(worldInsured, 600, accounts.lifeInsurance)
+  await transfer(worldInsured, '600', accounts.lifeInsurance)
   const worldInsuredPrice = near(WORLD_PRICE, 0.08)
   await recordOperations(userId, [
     {

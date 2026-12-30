@@ -2,8 +2,6 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import type { DomainError } from '../src/domain/errors.ts'
 import { addPeriod, today } from '../src/domain/period.ts'
-import { createAccount } from '../src/services/accounts.ts'
-import { createActor } from '../src/services/actors.ts'
 import {
   cancelCommitment,
   changeAmount,
@@ -20,8 +18,9 @@ import {
   setJudgment,
   skipNextOccurrence,
 } from '../src/services/commitments.ts'
-import { correctMovement, deleteMovement, listMovements } from '../src/services/movements.ts'
+import { correctMovement, listMovements } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor, deleteMovement } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

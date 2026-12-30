@@ -1,25 +1,28 @@
-import { type Context, preferences } from '@abacus/application'
+import {
+  type Amount,
+  accounts as accountsOf,
+  type Context,
+  cards as cardsOf,
+  categories as categoriesOf,
+  correctMovement,
+  decimalText,
+  declareMovement,
+  deleteMovement,
+  listActors,
+  preferences,
+} from '@abacus/application'
 import { ADVANCE_FILTERS, claimState, type ShareInput, shareState } from '@abacus/core/domain/advance'
 import { DomainError } from '@abacus/core/domain/errors'
 import { resolveSort } from '@abacus/core/domain/sort'
-import { listAccounts } from '@abacus/core/services/accounts'
-import { listActors } from '@abacus/core/services/actors'
 import { closeShare, openClaims, removeShare, setShareSchedule } from '@abacus/core/services/advances'
-import { listCards } from '@abacus/core/services/cards'
-import { listActivities, listCategories } from '@abacus/core/services/catalog'
+import { listActivities } from '@abacus/core/services/catalog'
 import { listCommitments } from '@abacus/core/services/commitments'
 import { listInvoices } from '@abacus/core/services/invoices'
-import {
-  correctMovement,
-  DEFAULT_MOVEMENT_SORT,
-  declareMovement,
-  deleteMovement,
-  listMovements,
-  MOVEMENT_SORTS,
-} from '@abacus/core/services/movements'
+import { DEFAULT_MOVEMENT_SORT, listMovements, MOVEMENT_SORTS } from '@abacus/core/services/movements'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import {
+  listsFor,
   requireAccountByName,
   requireActivityByName,
   requireActorByName,
@@ -60,16 +63,23 @@ export async function sharesOf(
   return shares
 }
 
+/** An amount as the application layer takes it: the exact text of the number given. */
+const amountText = (value: number | undefined) => (value === undefined ? undefined : decimalText(value))
+
+/** What was paid in another currency, as the tools say it: "99 USD". */
+const paidAbroad = ({ amount, currency }: Amount) => `${Number(amount)} ${currency}`
+
 /**
  * Every open claim, told in full: who owes, what is left, what it was
  * advanced on, where a refund lands, and what the debtor's plan says today.
  * The AI reading this never has to look up who or where.
  */
-export async function advancesView({ userId, today }: Context) {
-  const [claims, actors, accounts] = await Promise.all([
+export async function advancesView(context: Context) {
+  const { userId, today } = context
+  const [claims, { actors }, accounts] = await Promise.all([
     openClaims(userId, today),
-    listActors(userId),
-    listAccounts(userId),
+    listActors(context, {}),
+    accountsOf(context, {}),
   ])
   const actorName = new Map(actors.map((a) => [a.id, a.name]))
   const accountName = new Map(accounts.map((a) => [a.id, a.name]))
@@ -242,62 +252,63 @@ export function registerMovementTools(server: McpServer, context: Context): void
       }),
     },
     async ({ movements, createUnknownActors }) => {
+      // Someone unknown is refused here, with the names close to theirs, unless
+      // the caller said they are new: the gesture then creates them.
+      const actorCalled = async (name: string) =>
+        createUnknownActors
+          ? { name, create: true }
+          : { id: (await requireActorByName(userId, name)).actor.id }
+      const lists = listsFor(userId)
       const results: unknown[] = []
       for (const [index, m] of movements.entries()) {
         try {
-          const account = await requireAccountByName(userId, m.account)
-          let sourceAccountId: string | undefined
-          let targetAccountId: string | undefined
-          let sourceActorId: string | undefined
-          let targetActorId: string | undefined
-          let createdActor: string | undefined
+          const account = (await requireAccountByName(userId, m.account, lists)).id
+          let ends: Pick<
+            Parameters<typeof declareMovement>[1],
+            'sourceAccountId' | 'sourceActor' | 'targetAccountId' | 'targetActor'
+          >
           if (m.type === 'transfer') {
             if (!m.toAccount)
               throw new DomainError('bad_target', 'A transfer requires toAccount (the receiving account).')
             if (m.actor)
               throw new DomainError('bad_target', 'A transfer goes through no actor: drop the actor field.')
-            sourceAccountId = account.id
-            targetAccountId = (await requireAccountByName(userId, m.toAccount)).id
+            ends = {
+              sourceAccountId: account,
+              targetAccountId: (await requireAccountByName(userId, m.toAccount, lists)).id,
+            }
           } else {
             if (!m.actor)
               throw new DomainError('bad_target', `A ${m.type} requires actor (the external counterparty).`)
-            const { actor, created } = await requireActorByName(userId, m.actor, {
-              createIfUnknown: createUnknownActors,
-            })
-            if (created) createdActor = actor.name
-            if (m.type === 'expense') {
-              sourceAccountId = account.id
-              targetActorId = actor.id
-            } else {
-              sourceActorId = actor.id
-              targetAccountId = account.id
-            }
+            const actor = await actorCalled(m.actor)
+            ends =
+              m.type === 'expense'
+                ? { sourceAccountId: account, targetActor: actor }
+                : { sourceActor: actor, targetAccountId: account }
           }
-          const categoryId = m.category ? (await requireCategoryByName(userId, m.category)).id : undefined
+          const categoryId = m.category
+            ? (await requireCategoryByName(userId, m.category, lists)).id
+            : undefined
           const activityId =
             m.activity === undefined
               ? undefined
               : m.activity === null
                 ? null
                 : (await requireActivityByName(userId, m.activity)).id
-          const refundShares = m.expectedRefunds
-            ? await sharesOf(userId, m.expectedRefunds, createUnknownActors)
-            : undefined
-          const movement = await declareMovement(userId, {
+          const refundShares = []
+          for (const { from, amount } of m.expectedRefunds ?? [])
+            refundShares.push({ debtor: await actorCalled(from), amount: decimalText(amount) })
+          const { movement, createdActors } = await declareMovement(context, {
             happenedOn: m.date,
-            amount: m.amount,
+            amount: decimalText(m.amount),
             currency: m.currency,
-            eurAmount: m.eurAmount,
-            sourceAccountId,
-            sourceActorId,
-            targetAccountId,
-            targetActorId,
+            eurAmount: amountText(m.eurAmount),
+            ...ends,
             categoryId,
             activityId,
             note: m.note,
             accrualMonth: m.month,
             ghost: m.ghost,
-            refundShares,
+            refundShares: m.expectedRefunds && refundShares,
             refundedNow: m.alreadyRefunded,
             refundsMovementId: m.refundsMovementId,
             refundsShareId: m.claimId,
@@ -305,9 +316,11 @@ export function registerMovementTools(server: McpServer, context: Context): void
               ? (await requireCommitment(userId, m.forCommitment)).id
               : undefined,
             invoiceId: m.invoice ? (await requireInvoice(userId, m.invoice)).id : undefined,
-            vatAmount: m.vatAmount,
-            cardId: m.card ? (await requireCardByName(userId, m.card)).id : undefined,
+            vatAmount: amountText(m.vatAmount),
+            cardId: m.card ? (await requireCardByName(userId, m.card, lists)).id : undefined,
           })
+          const counterparty = movement.sourceActorId ?? movement.targetActorId
+          const createdActor = createdActors.find(({ id }) => id === counterparty)?.name
           results.push({
             index,
             ok: true,
@@ -316,15 +329,12 @@ export function registerMovementTools(server: McpServer, context: Context): void
             // A deferred card moved it to its debit day: say so, it is what the balance reads.
             ...(movement.purchasedOn ? { purchasedOn: movement.purchasedOn } : {}),
             ...(movement.awaitingDebit ? { expectedDebitOn: movement.happenedOn, awaitingDebit: true } : {}),
-            ...(movement.accrualMonth ? { month: movement.accrualMonth.slice(0, 7) } : {}),
+            ...(movement.accrualMonth ? { month: movement.accrualMonth } : {}),
             ...(movement.ghost ? { ghost: true } : {}),
-            ...(movement.vatAmount !== null ? { vatAmount: Number(movement.vatAmount) } : {}),
+            ...(movement.vat ? { vatAmount: Number(movement.vat.amount) } : {}),
             // Echo the conversion so the user can hear what was written.
-            ...(movement.originalCurrency
-              ? {
-                  paid: `${Number(movement.originalAmount)} ${movement.originalCurrency}`,
-                  eurAmount: Number(movement.amount),
-                }
+            ...(movement.original
+              ? { paid: paidAbroad(movement.original), eurAmount: Number(movement.amount.amount) }
               : {}),
             ...(createdActor ? { createdActor } : {}),
           })
@@ -417,13 +427,13 @@ export function registerMovementTools(server: McpServer, context: Context): void
         // Read in one query each, whatever the number of rows.
         const invoiceIds = [...new Set(movements.flatMap((m) => (m.invoiceId ? [m.invoiceId] : [])))]
         const expenseIds = [...new Set(tiedOnlyByTheExpense.map((m) => m.refundsMovementId!))]
-        const [accounts, actors, categories, activities, cards, commitments, invoices, expenses] =
+        const [accounts, { actors }, categories, activities, cards, commitments, invoices, expenses] =
           await Promise.all([
-            listAccounts(userId),
-            listActors(userId),
-            listCategories(userId),
+            accountsOf(context, {}),
+            listActors(context, {}),
+            categoriesOf(context, {}),
             listActivities(userId),
-            listCards(userId),
+            cardsOf(context, {}),
             // Ended ones included: an old occurrence still belongs to its commitment.
             listCommitments(userId, false),
             invoiceIds.length > 0 ? listInvoices(userId, { ids: invoiceIds }) : [],
@@ -716,27 +726,42 @@ export function registerMovementTools(server: McpServer, context: Context): void
     async (f) =>
       run(async () => {
         if (f.action === 'delete') {
-          await deleteMovement(userId, f.movement)
+          await deleteMovement(context, { id: f.movement })
           return ok({ movementId: f.movement, deleted: true })
         }
-        const endpoints: Record<string, string | null> = {}
+        const lists = listsFor(userId)
+        let ends: Pick<
+          Parameters<typeof correctMovement>[1],
+          'sourceAccountId' | 'sourceActor' | 'targetAccountId' | 'targetActor'
+        > = {}
         if (f.type) {
           if (!f.account) return fail('correct with a type requires account.')
-          const account = (await requireAccountByName(userId, f.account)).id
+          const account = (await requireAccountByName(userId, f.account, lists)).id
           if (f.type === 'transfer') {
             if (!f.toAccount) return fail('correct to a transfer requires toAccount.')
-            endpoints.sourceAccountId = account
-            endpoints.targetAccountId = (await requireAccountByName(userId, f.toAccount)).id
-            endpoints.sourceActorId = null
-            endpoints.targetActorId = null
+            ends = {
+              sourceAccountId: account,
+              targetAccountId: (await requireAccountByName(userId, f.toAccount, lists)).id,
+              sourceActor: null,
+              targetActor: null,
+            }
           } else {
             if (!f.actor) return fail(`correct to an ${f.type} requires actor.`)
-            const actor = (await requireActorByName(userId, f.actor)).actor.id
-            const expense = f.type === 'expense'
-            endpoints.sourceAccountId = expense ? account : null
-            endpoints.targetActorId = expense ? actor : null
-            endpoints.sourceActorId = expense ? null : actor
-            endpoints.targetAccountId = expense ? null : account
+            const actor = { id: (await requireActorByName(userId, f.actor)).actor.id }
+            ends =
+              f.type === 'expense'
+                ? {
+                    sourceAccountId: account,
+                    targetActor: actor,
+                    sourceActor: null,
+                    targetAccountId: null,
+                  }
+                : {
+                    sourceActor: actor,
+                    targetAccountId: account,
+                    sourceAccountId: null,
+                    targetActor: null,
+                  }
           }
         }
         const category = clearable(f.category)
@@ -746,43 +771,45 @@ export function registerMovementTools(server: McpServer, context: Context): void
         const invoice = clearable(f.invoice)
         const card = clearable(f.card)
         const reserve = clearable(f.forCommitment)
-        const movement = await correctMovement(userId, f.movement, {
+        const expected = []
+        if (f.expectedRefunds !== 'none')
+          for (const { from, amount } of f.expectedRefunds ?? [])
+            expected.push({
+              debtor: { id: (await requireActorByName(userId, from)).actor.id },
+              amount: decimalText(amount),
+            })
+        const { movement } = await correctMovement(context, {
+          id: f.movement,
           happenedOn: f.date,
-          amount: f.amount,
+          amount: amountText(f.amount),
           currency: f.currency,
-          eurAmount: f.eurAmount,
-          ...endpoints,
-          categoryId: category ? (await requireCategoryByName(userId, category)).id : category,
+          eurAmount: amountText(f.eurAmount),
+          ...ends,
+          categoryId: category ? (await requireCategoryByName(userId, category, lists)).id : category,
           activityId: activity ? (await requireActivityByName(userId, activity)).id : activity,
           note: clearable(f.note),
-          accrualMonth: clearable(f.month),
+          // An empty month is no month, as "none" is.
+          accrualMonth: f.month === '' ? null : clearable(f.month),
           ghost: f.ghost,
-          refundShares:
-            f.expectedRefunds === undefined
-              ? undefined
-              : f.expectedRefunds === 'none'
-                ? null
-                : await sharesOf(userId, f.expectedRefunds),
+          refundShares: f.expectedRefunds === 'none' ? null : f.expectedRefunds && expected,
           // "none" on either side unlinks: an income pays back one share or none.
           refundsMovementId: advanced,
           refundsShareId: claim,
           reservesCommitmentId: reserve ? (await requireCommitment(userId, reserve)).id : reserve,
           invoiceId: invoice ? (await requireInvoice(userId, invoice)).id : invoice,
-          vatAmount: f.vatAmount,
-          cardId: card ? (await requireCardByName(userId, card)).id : card,
+          vatAmount: f.vatAmount === null ? null : amountText(f.vatAmount),
+          cardId: card ? (await requireCardByName(userId, card, lists)).id : card,
         })
         return ok({
           movementId: movement.id,
           date: movement.happenedOn,
           ...(movement.purchasedOn ? { purchasedOn: movement.purchasedOn } : {}),
-          ...(movement.accrualMonth ? { month: movement.accrualMonth.slice(0, 7) } : {}),
+          ...(movement.accrualMonth ? { month: movement.accrualMonth } : {}),
           ...(movement.ghost ? { ghost: true } : {}),
-          amount: Number(movement.amount),
+          amount: Number(movement.amount.amount),
           kind: movement.kind,
-          ...(movement.vatAmount !== null ? { vatAmount: Number(movement.vatAmount) } : {}),
-          ...(movement.originalCurrency
-            ? { paid: `${Number(movement.originalAmount)} ${movement.originalCurrency}` }
-            : {}),
+          ...(movement.vat ? { vatAmount: Number(movement.vat.amount) } : {}),
+          ...(movement.original ? { paid: paidAbroad(movement.original) } : {}),
         })
       }),
   )

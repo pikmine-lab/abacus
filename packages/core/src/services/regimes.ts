@@ -1,6 +1,6 @@
+import { findOrCreateCategory } from '@abacus/ledger'
 import { db } from '../db/client.ts'
-import { insertCategory, listCategories as listCategoriesDs } from '../db/datasources/catalog.ts'
-import { DomainError, rethrowUnique } from '../domain/errors.ts'
+import { DomainError, rethrowUnique, throughModule } from '../domain/errors.ts'
 import {
   type Answers,
   excluded,
@@ -417,18 +417,11 @@ export async function applyRegime(userId: string, input: ApplyRegime): Promise<A
         ...preview.activity,
         accountIds: input.accountIds,
       })
-      // The categories the model files its payments under, created once each
-      // and reused when the user already keeps one by that name: a rule
-      // without one would never see itself paid.
-      const byName = new Map((await listCategoriesDs(tx, userId)).map((c) => [c.name.toLowerCase(), c.id]))
-      const categoryId = async (name: string | undefined): Promise<string | undefined> => {
-        if (!name) return undefined
-        const known = byName.get(name.toLowerCase())
-        if (known) return known
-        const created = await insertCategory(tx, userId, name, null)
-        byName.set(name.toLowerCase(), created.id)
-        return created.id
-      }
+      // The category a rule files its payments under is created once and reused
+      // when the user already keeps one by that name: a rule without one would
+      // never see itself paid.
+      const categoryId = async (name: string | undefined): Promise<string | undefined> =>
+        name ? (await throughModule(() => findOrCreateCategory(tx, userId, name))).id : undefined
 
       const levies: Levy[] = []
       for (const entry of preview.levies) {

@@ -1,4 +1,4 @@
-import { listAccounts } from '@abacus/core/services/accounts'
+import { accounts as accountsOf } from '@abacus/application'
 import {
   assetHistory,
   DEFAULT_OPERATION_SORT,
@@ -31,7 +31,8 @@ export default async function AssetPage({
   params: Promise<{ assetId: string }>
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const { userId, today } = await requestContext()
+  const context = await requestContext()
+  const { userId, today } = context
   const t = await getTranslations('investments')
   const format = await getFormat()
   const { assetId } = await params
@@ -52,7 +53,7 @@ export default async function AssetPage({
     // Ordered whole, then narrowed to this asset: nothing is cut here, so the
     // order the SQL settled survives the filter.
     listOperations(userId, { sort: operationSort.current }),
-    listAccounts(userId),
+    accountsOf(context, {}),
   ])
   const position = held.find((p) => p.assetId === assetId) ?? null
   const mine = operations.filter((o) => o.assetId === assetId)

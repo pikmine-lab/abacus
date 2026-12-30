@@ -1,22 +1,22 @@
-import { resolveSort } from '@abacus/core/domain/sort'
 import {
-  ACCOUNT_SORTS,
+  accounts as accountsOf,
+  type Context,
   closeAccount,
   createAccount,
-  DEFAULT_ACCOUNT_SORT,
+  decimalText,
   editAccount,
-  listAccounts,
   reopenAccount,
-  sortAccounts,
-} from '@abacus/core/services/accounts'
-import { latestCheck } from '@abacus/core/services/balanceChecks'
+} from '@abacus/application'
+import { ACCOUNT_SORTS, DEFAULT_ACCOUNT_SORT, sortAccounts } from '@abacus/application/vocabulary'
+import { resolveSort } from '@abacus/core/domain/sort'
 import { listActivities, listActivityAccounts } from '@abacus/core/services/catalog'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import { requireAccountByName } from '../resolve.ts'
 import { clearable, fail, isoDate, ok, orderedBy, run, sortDirection } from './shared.ts'
 
-export function registerAccountTools(server: McpServer, userId: string): void {
+export function registerAccountTools(server: McpServer, context: Context): void {
+  const { userId } = context
   server.registerTool(
     'manage_accounts',
     {
@@ -60,7 +60,7 @@ export function registerAccountTools(server: McpServer, userId: string): void {
         if (a.action === 'list') {
           const sort = resolveSort(ACCOUNT_SORTS, DEFAULT_ACCOUNT_SORT, a.sortBy, a.direction)
           const [accounts, activities, links] = await Promise.all([
-            listAccounts(userId),
+            accountsOf(context, {}),
             listActivities(userId),
             listActivityAccounts(userId),
           ])
@@ -76,12 +76,10 @@ export function registerAccountTools(server: McpServer, userId: string): void {
           // The day each one was last pointed comes along: it is what "checked"
           // ranks on, and an order whose criterion the answer does not show
           // could not be checked by whoever reads it.
-          const checked = await Promise.all(
-            accounts.map(async (account) => ({
-              account,
-              lastCheckedOn: (await latestCheck(userId, account.id))?.check.checkedOn ?? null,
-            })),
-          )
+          const checked = accounts.map((account) => ({
+            account: { ...account, balance: account.balance.amount },
+            lastCheckedOn: account.lastCheck?.checkedOn ?? null,
+          }))
           return ok({
             order: orderedBy(sort),
             accounts: sortAccounts(checked, sort).map(({ account: acc, lastCheckedOn }) => {
@@ -92,7 +90,7 @@ export function registerAccountTools(server: McpServer, userId: string): void {
                 institution: acc.institution ?? undefined,
                 activities: living.length > 0 ? living : undefined,
                 balance: Number(acc.balance),
-                openingBalance: Number(acc.openingBalance) || undefined,
+                openingBalance: Number(acc.openingBalance.amount) || undefined,
                 openedOn: acc.openedOn ?? undefined,
                 closedOn: acc.closedOn ?? undefined,
                 lastCheckedOn: lastCheckedOn ?? 'never checked',
@@ -100,26 +98,27 @@ export function registerAccountTools(server: McpServer, userId: string): void {
             }),
           })
         }
+        const openingBalance = a.openingBalance === undefined ? undefined : decimalText(a.openingBalance)
         if (!a.name) return fail(`${a.action} requires name.`)
         if (a.action === 'create') {
           if (!a.behavior) return fail('create requires behavior (payment, savings or investment).')
-          const account = await createAccount({
-            userId,
+          const account = await createAccount(context, {
             name: a.name,
             behavior: a.behavior,
-            institution: a.institution ?? null,
-            openingBalance: a.openingBalance,
+            institution: a.institution || null,
+            openingBalance,
             openedOn: a.openedOn ?? null,
           })
           return ok({ accountId: account.id, name: account.name })
         }
         const account = await requireAccountByName(userId, a.name)
         if (a.action === 'update') {
-          const updated = await editAccount(userId, account.id, {
+          const updated = await editAccount(context, {
+            id: account.id,
             name: a.newName,
-            institution: clearable(a.institution),
+            institution: a.institution === '' ? null : clearable(a.institution),
             behavior: a.behavior,
-            openingBalance: a.openingBalance,
+            openingBalance,
             openedOn: a.openedOn,
           })
           return ok({
@@ -127,15 +126,15 @@ export function registerAccountTools(server: McpServer, userId: string): void {
             name: updated.name,
             behavior: updated.behavior,
             institution: updated.institution ?? undefined,
-            openingBalance: Number(updated.openingBalance) || undefined,
+            openingBalance: Number(updated.openingBalance.amount) || undefined,
             openedOn: updated.openedOn ?? undefined,
           })
         }
         if (a.action === 'reopen') {
-          const reopened = await reopenAccount(userId, account.id)
+          const reopened = await reopenAccount(context, { id: account.id })
           return ok({ accountId: reopened.id, name: reopened.name, closedOn: null })
         }
-        const closed = await closeAccount(userId, account.id, a.closedOn)
+        const closed = await closeAccount(context, { id: account.id, closedOn: a.closedOn })
         return ok({ accountId: closed.id, closedOn: closed.closedOn })
       }),
   )

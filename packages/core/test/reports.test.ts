@@ -1,12 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { createAccount } from '../src/services/accounts.ts'
-import { createActor } from '../src/services/actors.ts'
-import { createActivity, createCategory } from '../src/services/catalog.ts'
+import { createActivity } from '../src/services/catalog.ts'
 import { createLevy } from '../src/services/levies.ts'
-import { declareMovement } from '../src/services/movements.ts'
 import {
-  firstDeclaredDay,
   flowLeaves,
   flowMovements,
   flowTotals,
@@ -17,6 +13,7 @@ import {
   spendingByCategoryGroup,
 } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor, createCategory, declareMovement } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
@@ -212,21 +209,6 @@ test('a group breakdown folds every category carrying it into one mass, and unfo
       },
     ],
   )
-})
-
-test('the first declared day is null until something is declared', async () => {
-  const user = await seedUser()
-  assert.equal(await firstDeclaredDay(user), null)
-
-  const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
-  const shop = await createActor(user, { name: 'Shop' })
-  await declareMovement(user, {
-    happenedOn: '2026-02-14',
-    amount: 12,
-    sourceAccountId: account.id,
-    targetActorId: shop.id,
-  })
-  assert.equal(await firstDeclaredDay(user), '2026-02-14')
 })
 
 /**

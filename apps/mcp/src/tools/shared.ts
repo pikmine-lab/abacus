@@ -1,6 +1,6 @@
 import { Refusal, type RefusalCode } from '@abacus/application'
+import { NOTE_MAX_LENGTH } from '@abacus/application/vocabulary'
 import { DomainError } from '@abacus/core/domain/errors'
-import { NOTE_MAX_LENGTH } from '@abacus/core/domain/note'
 import type { SortChoice } from '@abacus/core/domain/sort'
 import * as z from 'zod'
 import { GUIDANCE, REFUSALS } from '../refusals.ts'
@@ -29,11 +29,20 @@ export function clearable(value: string | undefined): string | null | undefined 
 }
 
 /**
+ * The refusals of the register that are read as the ledger words them: it names
+ * the day and the card, which is what corrects the call.
+ */
+const SAID_WITH_THEIR_DAY: ReadonlySet<RefusalCode> = new Set<RefusalCode>([
+  'statement_debit_ahead',
+  'statement_debit_before_cut_off',
+])
+
+/**
  * What the AI reads for a refusal, whichever layer it comes from. A batch puts
  * it on the line that was refused. Anything else is a bug, and is thrown again.
  */
 export function lineError(e: unknown): string {
-  if (e instanceof Refusal) return REFUSALS[e.code]
+  if (e instanceof Refusal) return SAID_WITH_THEIR_DAY.has(e.code) ? e.message : REFUSALS[e.code]
   if (e instanceof DomainError) return GUIDANCE[e.code] ?? e.message
   throw e
 }

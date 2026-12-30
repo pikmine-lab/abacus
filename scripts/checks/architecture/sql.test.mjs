@@ -82,3 +82,50 @@ test('a query handed to unsafe is one too', () => {
   )
   assert.equal(queriesOf('db().unsafe(script)').length, 1)
 })
+
+test('a table comes with the other name the query gives it, a clause of its WITH as well', () => {
+  const sources = (query) =>
+    queriesOf(`sql\`${query}\``).flatMap((found) => found.sources.map(({ name, alias }) => [name, alias]))
+  assert.deepEqual(
+    sources('with x as (select 1 from a.t) select 1 from x r join b.u as "Own" on true left join v on true'),
+    [
+      ['t', undefined],
+      ['x', 'r'],
+      ['u', 'Own'],
+      ['v', undefined],
+    ],
+  )
+  assert.deepEqual(sources('update t set x = 1'), [['t', undefined]])
+  assert.deepEqual(sources('insert into t values (1)'), [['t', undefined]])
+})
+
+test('a column comes with what it is read on, and * stands for all of them', () => {
+  const [{ columns }] = queriesOf('sql`\nselect m.note, "Own", r.*\nfrom a.t m`')
+  assert.deepEqual(
+    columns.filter(({ line }) => line === 2),
+    [
+      { qualifier: undefined, name: 'select', line: 2 },
+      { qualifier: 'm', name: 'note', line: 2 },
+      { qualifier: undefined, name: 'Own', line: 2 },
+      { qualifier: 'r', name: '*', line: 2 },
+    ],
+  )
+})
+
+test('a query that takes or writes whole rows is told from one that names its columns', () => {
+  const hole = '$' + '{row}'
+  const whole = (query) => queriesOf(`sql\`${query}\``)[0].whole
+  for (const query of [
+    'select * from t',
+    'delete from t returning *',
+    `insert into t ${hole}`,
+    `update t set ${hole}`,
+  ])
+    assert.equal(whole(query), true, query)
+  for (const query of [
+    'select count(*), 2 * x from t',
+    `insert into t (x) values (${hole})`,
+    'select m.* from t m',
+  ])
+    assert.equal(whole(query), false, query)
+})

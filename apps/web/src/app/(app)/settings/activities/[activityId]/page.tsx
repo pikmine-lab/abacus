@@ -1,4 +1,5 @@
-import { listActivities, listCategories } from '@abacus/core/services/catalog'
+import { categories as categoriesOf } from '@abacus/application'
+import { listActivities } from '@abacus/core/services/catalog'
 import { listInputs, listLevies, listThresholds } from '@abacus/core/services/levies'
 import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
@@ -42,7 +43,8 @@ export default async function ActivitySettingsPage({
   params: Promise<{ activityId: string }>
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const { userId, today: now } = await requestContext()
+  const context = await requestContext()
+  const { userId, today: now } = context
   const { activityId } = await params
   const query = await searchParams
   const t = await getTranslations('regime.page')
@@ -69,7 +71,7 @@ export default async function ActivitySettingsPage({
     listLevies(userId, activity.id),
     listInputs(userId, activity.id),
     listThresholds(userId, activity.id),
-    listCategories(userId),
+    categoriesOf(context, {}),
   ])
   const names = levies.map((levy) => ({ id: levy.id, name: levy.name }))
 

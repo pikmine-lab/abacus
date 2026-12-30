@@ -6,6 +6,9 @@ import { join } from 'node:path'
 /** Tests, drivers and what a tool writes: no check looks there. */
 export const OUT_OF_SCOPE = /(^|\/)(node_modules|\.next|coverage|test|driver)\/|\.test\.[cm]?[jt]sx?$/
 
+/** A script the checks read. */
+export const isSource = (path) => /\.[cm]?[jt]sx?$/.test(path) && !OUT_OF_SCOPE.test(path)
+
 export const readJson = (root, path) => JSON.parse(readFileSync(join(root, path), 'utf8'))
 
 export const foldersOf = (root, parent) =>
@@ -18,7 +21,7 @@ export function sourcesIn(root, folder) {
   if (!existsSync(join(root, folder))) return []
   return readdirSync(join(root, folder), { recursive: true })
     .map((file) => `${folder}/${file}`)
-    .filter((path) => /\.[cm]?[jt]sx?$/.test(path) && !OUT_OF_SCOPE.test(path))
+    .filter(isSource)
     .sort()
 }
 

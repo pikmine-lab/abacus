@@ -1,9 +1,14 @@
-import type { Account, Activity, Actor, Asset, Card, Category, Commitment } from '@abacus/core/domain'
+import {
+  accounts as accountsOf,
+  cards as cardsOf,
+  categories as categoriesOf,
+  contextFor,
+  createActor,
+  listActors,
+} from '@abacus/application'
+import type { Activity, Asset, Commitment } from '@abacus/core/domain'
 import { DomainError } from '@abacus/core/domain/errors'
-import { listAccounts } from '@abacus/core/services/accounts'
-import { createActor, resolveActor } from '@abacus/core/services/actors'
-import { listCards } from '@abacus/core/services/cards'
-import { listActivities, listCategories } from '@abacus/core/services/catalog'
+import { listActivities } from '@abacus/core/services/catalog'
 import { listCommitments } from '@abacus/core/services/commitments'
 import { listAssets } from '@abacus/core/services/investments'
 import { type InvoiceView, listInvoices } from '@abacus/core/services/invoices'
@@ -20,8 +25,33 @@ function byName<T extends { name: string }>(items: T[], name: string): T | undef
   return items.find((i) => i.name.toLowerCase() === wanted)
 }
 
-export async function requireAccountByName(userId: string, name: string): Promise<Account> {
-  const accounts = await listAccounts(userId)
+function once<T>(read: () => Promise<T>): () => Promise<T> {
+  let answer: Promise<T> | undefined
+  return () => {
+    answer ??= read()
+    return answer
+  }
+}
+
+/**
+ * The lists the names of one tool call are looked up in, each read when a name
+ * first needs it and kept for the others: the accounts come with their balances
+ * and the cards with their statements, too much to compute again for each line
+ * of a batch. Made inside a call that names several, never kept from one call
+ * to the next. A call that creates an account, a card or a category and then
+ * names it would need them read again; an actor is looked up afresh each time.
+ */
+export function listsFor(userId: string) {
+  const context = once(() => contextFor(userId))
+  return {
+    accounts: once(async () => accountsOf(await context(), {})),
+    cards: once(async () => cardsOf(await context(), {})),
+    categories: once(async () => categoriesOf(await context(), {})),
+  }
+}
+
+export async function requireAccountByName(userId: string, name: string, lists = listsFor(userId)) {
+  const accounts = await lists.accounts()
   const account = byName(accounts, name)
   if (!account)
     throw new DomainError(
@@ -31,8 +61,8 @@ export async function requireAccountByName(userId: string, name: string): Promis
   return account
 }
 
-export async function requireCardByName(userId: string, name: string): Promise<Card> {
-  const cards = await listCards(userId)
+export async function requireCardByName(userId: string, name: string, lists = listsFor(userId)) {
+  const cards = await lists.cards()
   const card = byName(cards, name)
   if (!card)
     throw new DomainError(
@@ -42,8 +72,8 @@ export async function requireCardByName(userId: string, name: string): Promise<C
   return card
 }
 
-export async function requireCategoryByName(userId: string, name: string): Promise<Category> {
-  const categories = await listCategories(userId)
+export async function requireCategoryByName(userId: string, name: string, lists = listsFor(userId)) {
+  const categories = await lists.categories()
   const category = byName(categories, name)
   if (!category)
     throw new DomainError(
@@ -73,13 +103,16 @@ export async function requireActorByName(
   userId: string,
   name: string,
   opts: { createIfUnknown?: boolean } = {},
-): Promise<{ actor: Actor; created: boolean }> {
-  const resolution = await resolveActor(userId, name)
-  if (resolution.match) return { actor: resolution.match, created: false }
-  if (opts.createIfUnknown) {
-    return { actor: await createActor(userId, { name: name.trim() }), created: true }
-  }
-  const close = resolution.suggestions.map((s) => s.name)
+): Promise<{ actor: Awaited<ReturnType<typeof createActor>>; created: boolean }> {
+  const context = await contextFor(userId)
+  // What no actor can be called designates nobody, and is answered as any unknown name.
+  const { actors, close: nearest } = listActors.input.safeParse({ name }).success
+    ? await listActors(context, { name })
+    : { actors: [], close: [] }
+  const [known] = actors
+  if (known) return { actor: known, created: false }
+  if (opts.createIfUnknown) return { actor: await createActor(context, { name }), created: true }
+  const close = nearest.map((actor) => actor.name)
   throw new DomainError(
     'actor_unknown',
     close.length > 0

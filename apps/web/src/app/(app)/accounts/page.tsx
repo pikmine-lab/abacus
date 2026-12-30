@@ -1,17 +1,17 @@
-import type { AccountBehavior } from '@abacus/core/domain'
-import { isValidOn } from '@abacus/core/domain/card'
-import { addPeriod, endOfMonth } from '@abacus/core/domain/period'
-import type { AccountSortField } from '@abacus/core/services/accounts'
+import {
+  accounts as accountsOf,
+  cards as cardsOf,
+  categories as categoriesOf,
+  listActors,
+} from '@abacus/application'
 import {
   ACCOUNT_SORTS,
+  type AccountBehavior,
+  type AccountSortField,
   DEFAULT_ACCOUNT_SORT,
-  listAccounts,
+  STALE_AFTER_DAYS,
   sortAccounts,
-} from '@abacus/core/services/accounts'
-import { listActors } from '@abacus/core/services/actors'
-import { type BalanceCheckEntry, listChecks } from '@abacus/core/services/balanceChecks'
-import { type CardWithStatements, listCards } from '@abacus/core/services/cards'
-import { listCategories } from '@abacus/core/services/catalog'
+} from '@abacus/application/vocabulary'
 import { holdingsValue } from '@abacus/core/services/investments'
 import { ArrowUpRightIcon, ChevronRightIcon, CreditCardIcon } from 'lucide-react'
 import Link from 'next/link'
@@ -20,7 +20,6 @@ import { getTranslations } from 'next-intl/server'
 import { AccountFold } from '@/components/account-fold'
 import { AccountRowActions, PendingCheck } from '@/components/account-row-actions'
 import { AmountInput } from '@/components/amount-input'
-import type { CheckEntry } from '@/components/balance-check-history'
 import { BankCard } from '@/components/bank-card'
 import { CardActions } from '@/components/card-forms'
 import { CheckRail, CheckRailAxis } from '@/components/check-rail'
@@ -30,11 +29,12 @@ import { ActionForm, DateField, Field, FormSelect, SubmitButton, TextField } fro
 import { EmptyLine, PageBody, PageHeader } from '@/components/page-shell'
 import { SortMenu } from '@/components/sort'
 import { createAccountAction } from '@/lib/actions/accounts'
+import { checkPage } from '@/lib/balance-checks'
 import { useFormat } from '@/lib/format'
 import { getFormat } from '@/lib/format-server'
 import { requestContext } from '@/lib/request-context'
 import { sorter } from '@/lib/sort'
-import { cn, daysBetween } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 
 export const dynamic = 'force-dynamic'
 
@@ -42,8 +42,6 @@ export async function generateMetadata() {
   const t = await getTranslations('shell.screens')
   return { title: t('accounts') }
 }
-
-const STALE_CHECK_DAYS = 45
 
 const ORDER: AccountBehavior[] = ['payment', 'savings', 'investment']
 
@@ -66,25 +64,13 @@ const MENU_CELL = 'col-start-3 row-start-1 @xl:col-start-4'
  */
 const SORT_FIELDS: AccountSortField[] = ['name', 'balance', 'checked']
 
-/** What the correction panel needs of a check, and nothing more. */
-function checkEntries(entries: BalanceCheckEntry[]): CheckEntry[] {
-  return entries.map((entry) => ({
-    id: entry.check.id,
-    checkedOn: entry.check.checkedOn,
-    declared: Number(entry.check.declaredBalance),
-    computed: Number(entry.check.computedBalance),
-    gap: entry.gap,
-    settled: entry.adjustmentId !== null,
-    note: entry.check.note,
-  }))
-}
-
 export default async function AccountsPage({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const { userId, today: now } = await requestContext()
+  const context = await requestContext()
+  const { userId, today: now } = context
   const [t, screens, format] = await Promise.all([
     getTranslations('accounts'),
     getTranslations('shell.screens'),
@@ -115,26 +101,27 @@ export default async function AccountsPage({
   // above the figures holding a single menu that filters nothing.
   const sort = sorter('accounts', ACCOUNT_SORTS, DEFAULT_ACCOUNT_SORT, params)
 
-  const [accounts, actors, categories, cards] = await Promise.all([
-    listAccounts(userId),
-    listActors(userId),
-    listCategories(userId),
-    listCards(userId),
+  const [accounts, { actors }, categories, cards] = await Promise.all([
+    accountsOf(context, {}),
+    listActors(context, {}),
+    categoriesOf(context, {}),
+    cardsOf(context, {}),
   ])
   // A gap is settled against an actor, and filed like any other movement.
   const settleOptions = {
     actors: actors.map((a) => ({ id: a.id, name: a.name })),
     categories: categories.map((c) => ({ id: c.id, name: c.name })),
   }
-  // The whole pointing history per account: the row shows the latest, and its
-  // panel repairs any of them.
-  const histories = await Promise.all(accounts.map((a) => listChecks(userId, a.id, 100)))
+  // The pointing history of each account: the row draws the latest checks, and
+  // its panel repairs any of them, the older ones read when it asks for them.
+  const histories = await Promise.all(accounts.map((a) => checkPage(context, a.id)))
   const state = sortAccounts(
     accounts.map((account, i) => ({
-      account,
+      account: { ...account, balance: account.balance.amount },
       checks: histories[i]!,
-      check: histories[i]![0] ?? null,
-      lastCheckedOn: histories[i]![0]?.check.checkedOn ?? null,
+      check: account.lastCheck,
+      openGap: Number(account.lastCheck?.openGap.amount ?? 0),
+      lastCheckedOn: account.lastCheck?.checkedOn ?? null,
     })),
     sort.current,
   )
@@ -158,12 +145,12 @@ export default async function AccountsPage({
     .map((s) => ({ id: s.account.id, name: s.account.name }))
   // What waits on a check: an open gap first, since it says an entry is
   // missing; then the accounts never pointed, then the oldest checks.
-  const age = (s: (typeof open)[number]) =>
-    s.check ? daysBetween(s.check.check.checkedOn, now) : Number.MAX_SAFE_INTEGER
-  const hasGap = (s: (typeof open)[number]) => (s.check && s.check.openGap !== 0 ? 0 : 1)
+  const checkedOn = (s: (typeof open)[number]) => s.lastCheckedOn ?? ''
   const toCheck = open
-    .filter((s) => hasGap(s) === 0 || age(s) > STALE_CHECK_DAYS)
-    .sort((a, b) => hasGap(a) - hasGap(b) || age(b) - age(a))
+    .filter((s) => s.openGap !== 0 || s.account.stale)
+    .sort(
+      (a, b) => Number(b.openGap !== 0) - Number(a.openGap !== 0) || checkedOn(a).localeCompare(checkedOn(b)),
+    )
 
   const newAccountForm = (
     <EntrySheet
@@ -206,11 +193,11 @@ export default async function AccountsPage({
       name={account.name}
       institution={account.institution ?? ''}
       behavior={account.behavior}
-      openingBalance={account.openingBalance}
+      openingBalance={account.openingBalance.amount}
       openedOn={account.openedOn}
       computedBalance={Number(account.balance)}
       closed={isClosed}
-      checks={checkEntries(checks)}
+      checks={checks}
       settleOptions={settleOptions}
       newCard={
         account.behavior === 'payment' && !isClosed ? { accounts: cardAccounts, today: now } : undefined
@@ -245,25 +232,25 @@ export default async function AccountsPage({
               />
               {toCheck.length > 0 && (
                 <ActionCard label={t('toCheck.label')}>
-                  {toCheck.map(({ account, check, checks }) => (
+                  {toCheck.map(({ account, check, openGap, checks }) => (
                     <PendingCheck
                       key={account.id}
                       accountId={account.id}
                       name={account.name}
                       computedBalance={Number(account.balance)}
-                      checks={checkEntries(checks)}
+                      checks={checks}
                       settleOptions={settleOptions}
-                      gap={!!check && check.openGap !== 0}
+                      gap={openGap !== 0}
                       today={now}
                       detail={
                         !check
                           ? t('toCheck.neverChecked')
-                          : check.openGap !== 0
+                          : openGap !== 0
                             ? t('toCheck.gapOn', {
-                                amount: format.eur(Math.abs(check.openGap), 2),
-                                date: format.date(check.check.checkedOn),
+                                amount: format.eur(Math.abs(openGap), 2),
+                                date: format.date(check.checkedOn),
                               })
-                            : t('toCheck.checkedOn', { date: format.date(check.check.checkedOn) })
+                            : t('toCheck.checkedOn', { date: format.date(check.checkedOn) })
                       }
                     />
                   ))}
@@ -286,7 +273,7 @@ export default async function AccountsPage({
                         // A card debits a current account and is listed under it.
                         const own = cards.filter((c) => c.accountId === account.id)
                         // A debit to state is work to do: it never waits behind a fold.
-                        const toValidate = own.some((c) => c.pending.some((st) => st.dueOn <= now))
+                        const toValidate = own.some((c) => c.pending.some((st) => st.toValidate))
                         const line = (
                           <div key={account.id} className={COLUMNS}>
                             <div className={cn(NAME_CELL, 'flex min-w-0 flex-col gap-0.5')}>
@@ -314,9 +301,9 @@ export default async function AccountsPage({
                             <div data-keeps-fold className={RAIL_CELL}>
                               <CheckRail
                                 name={account.name}
-                                checks={checkEntries(checks)}
+                                checks={checks.checks}
                                 today={now}
-                                staleDays={STALE_CHECK_DAYS}
+                                staleDays={STALE_AFTER_DAYS}
                               />
                             </div>
                             <span className={cn(BALANCE_CELL, 'font-mono text-[14px] font-semibold tabular')}>
@@ -416,7 +403,7 @@ function AccountList({
         </div>
         {axis && (
           <div className={RAIL_CELL}>
-            <CheckRailAxis staleDays={STALE_CHECK_DAYS} />
+            <CheckRailAxis staleDays={STALE_AFTER_DAYS} />
           </div>
         )}
         {sort && (
@@ -442,7 +429,7 @@ function CardGrid({
   accountName,
   now,
 }: {
-  cards: CardWithStatements[]
+  cards: Awaited<ReturnType<typeof cardsOf>>
   /** The open current accounts, the only ones a card is declared on. */
   accounts: { id: string; name: string }[]
   accountName: string
@@ -450,15 +437,13 @@ function CardGrid({
 }) {
   const t = useTranslations('accounts.card')
   const format = useFormat()
-  const soon = endOfMonth(addPeriod(now, 'month', 1))
   // "le 25", or "en fin de mois" for the 31st, which is how a bank says it.
   const day = (d: number) => (d === 31 ? t('monthEnd') : t('day', { day: d }))
   return (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-x-6 gap-y-5 pt-1">
       {cards.map((card) => {
-        const expired = !isValidOn(card, now)
+        const { expired, expiring } = card
         const deferred = card.debitMode === 'deferred'
-        const expiring = !expired && endOfMonth(card.expiryMonth) <= soon
         return (
           <div key={card.id} className="flex flex-col gap-2.5">
             {/* A card leads to its page, as a position does: what it paid lives there. */}
@@ -479,8 +464,6 @@ function CardGrid({
             <div className="flex items-start gap-2">
               <div className="flex min-w-0 flex-1 flex-col gap-1 text-[11.5px]">
                 {card.pending.map((st) => {
-                  const closed = st.cutOffOn < now
-                  const due = st.dueOn <= now
                   return (
                     // The amount first, then where its cycle stands: two lines,
                     // so neither wraps into the other on a card's width.
@@ -490,14 +473,14 @@ function CardGrid({
                       className="group -mx-1.5 flex flex-col rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-secondary/40"
                     >
                       <span className="flex items-center gap-1 font-mono text-[12.5px] text-foreground tabular">
-                        −{format.eur(Number(st.amount), 2)}
+                        −{format.eur(Number(st.amount.amount), 2)}
                         <ArrowUpRightIcon className="size-3.5 text-faint group-hover:text-primary" />
                       </span>
                       <span>
-                        {closed
+                        {st.closed
                           ? t('debitExpected', { date: format.date(st.dueOn) })
                           : t('runningUntil', { date: format.date(st.cutOffOn) })}
-                        {due && <span className="text-primary"> · {t('toValidate')}</span>}
+                        {st.toValidate && <span className="text-primary"> · {t('toValidate')}</span>}
                       </span>
                     </Link>
                   )

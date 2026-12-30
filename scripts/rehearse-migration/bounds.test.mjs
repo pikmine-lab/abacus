@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import * as application from '../../packages/application/src/index.ts'
+import { BOUNDS, isRefused, NOT_STORED } from './bounds.mjs'
+
+const { entries } = application
+
+/** What a field holds, whether it may be left out or cleared. */
+function inner(schema) {
+  return schema.def.innerType ? inner(schema.def.innerType) : schema
+}
+
+const isIdOrFlag = (schema) => inner(schema).def.format === 'uuid' || inner(schema).type === 'boolean'
+
+/** Every field a gesture of the ledger takes, as `<entry>.<field>`, but identifiers and flags. */
+const taken = entries
+  .filter(({ kind, entryName }) => kind === 'gesture' && !entryName.startsWith('preferences.'))
+  .flatMap(({ entryName, input }) =>
+    Object.entries(input.shape)
+      .filter(([, schema]) => !isIdOrFlag(schema))
+      .map(([field]) => `${entryName}.${field}`),
+  )
+
+const bound = (column) => BOUNDS.find((one) => `${one.table}.${one.column}` === column)
+
+test('every field a gesture bounds is compared with the column that keeps it, or says why not', () => {
+  const known = [...BOUNDS.flatMap(({ fields }) => fields), ...Object.keys(NOT_STORED)]
+  assert.deepEqual([...new Set(known)].sort(), [...taken].sort())
+})
+
+test('a name is refused when it is blank or over 200 characters, wherever one is kept', () => {
+  const names = [
+    'ledger.account.name',
+    'ledger.account.institution',
+    'ledger.actor.name',
+    'ledger.actor_alias.alias',
+    'ledger.card.name',
+    'ledger.category.name',
+    'ledger.category.group_label',
+  ]
+  for (const column of names) {
+    assert.equal(isRefused(application, bound(column), ' Banque '), false, column)
+    assert.equal(isRefused(application, bound(column), 'x'.repeat(200)), false, column)
+    for (const value of ['', '   ', 'x'.repeat(201)])
+      assert.equal(isRefused(application, bound(column), value), true, column)
+  }
+})
+
+test('a note is refused over 10,000 characters, that of a balance check over 500', () => {
+  for (const [column, most] of [
+    ['ledger.movement.note', 10_000],
+    ['ledger.actor.note', 10_000],
+    ['ledger.balance_check.note', 500],
+  ]) {
+    assert.equal(isRefused(application, bound(column), 'x'.repeat(most)), false, column)
+    assert.equal(isRefused(application, bound(column), 'x'.repeat(most + 1)), true, column)
+  }
+})
+
+test('an amount, a rate, a day and shares are read as the database gives them', () => {
+  const amount = bound('ledger.movement.amount')
+  assert.equal(isRefused(application, amount, '9999999999.99'), false)
+  assert.equal(isRefused(application, amount, '0.00'), true)
+  assert.equal(isRefused(application, bound('ledger.account.opening_balance'), '-12.00'), false)
+
+  const rate = bound('ledger.actor.invoice_vat_rate')
+  assert.equal(isRefused(application, rate, '20.00'), false)
+  assert.equal(isRefused(application, rate, '100.01'), true)
+
+  const day = bound('ledger.movement.happened_on')
+  assert.equal(isRefused(application, day, '2026-02-28'), false)
+  assert.equal(isRefused(application, day, '20260-02-28'), true)
+
+  const shares = bound('advance_share.amount')
+  const share = { debtor: { id: 'a0000000-0000-4000-8000-000000000001' }, amount: '10.00' }
+  assert.equal(isRefused(application, shares, [share]), false)
+  assert.equal(isRefused(application, shares, [{ ...share, amount: '0.00' }]), true)
+  assert.equal(isRefused(application, shares, Array(101).fill(share)), true)
+})

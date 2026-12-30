@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { commands, type Dokploy, deployInTwoSteps, TIME_LIMIT_MS, unfinished } from './deploy.ts'
+import {
+  commands,
+  type Dokploy,
+  deployInTwoSteps,
+  READY_MS,
+  TIME_LIMIT_MS,
+  unfinished,
+  webIsReady,
+} from './deploy.ts'
 import type { Deployment } from './dokploy.ts'
 
 const APP = 'compose-abacus'
@@ -236,6 +244,47 @@ describe('a deployment in two steps', () => {
     const dokploy = new FakeDokploy()
     dokploy.failingReads = Number.POSITIVE_INFINITY
     await assert.rejects(deploy(dokploy), /fetch failed/)
+  })
+})
+
+describe('the web once it is deployed', () => {
+  /** Reads what the web answers in turn, the last answer for good. */
+  async function read(...answers: (number | Error)[]) {
+    let now = 0
+    const lines: string[] = []
+    const clock = {
+      now: () => now,
+      sleep: async (ms: number) => {
+        now += ms
+      },
+    }
+    const status = async () => {
+      const answer = (answers.length > 1 ? answers.shift() : answers[0]) as number | Error
+      if (answer instanceof Error) throw answer
+      return answer
+    }
+    await webIsReady({ status, release: 'sha-0000002', clock, log: (line) => lines.push(line) })
+    return { took: now, lines }
+  }
+
+  it('is waited for while it starts, then while it says it is not ready', async () => {
+    const { took } = await read(new Error('fetch failed'), 404, 502, 503, 503, 200)
+    assert.ok(took < READY_MS)
+  })
+
+  it('fails the deployment when it is still not ready in the end', async () => {
+    await assert.rejects(read(503), /sha-0000002: the web answers HTTP 503.*mcp runs this release/s)
+  })
+
+  it('fails the deployment when it never answers', async () => {
+    await assert.rejects(read(new Error('fetch failed')), /the web answers fetch failed/)
+  })
+
+  // Rolled back to a release from before the page, the web serves and has nothing to say.
+  it('does not fail a release that has no such page', async () => {
+    const { took, lines } = await read(404)
+    assert.ok(took >= READY_MS)
+    assert.match(lines.join(), /has no \/api\/health/)
   })
 })
 

@@ -1,10 +1,9 @@
+import { firstDeclaredDay as firstDeclaredDayOf } from '@abacus/ledger'
 import { db } from '../db/client.ts'
 import { listCategories as listCategoriesDs } from '../db/datasources/catalog.ts'
 import {
-  type BalancePoint,
   type BreakdownGroup,
   type BreakdownRow,
-  balanceSeries as balanceSeriesDs,
   categoriesWithin as categoriesWithinDs,
   type FlowCut,
   type FlowKind,
@@ -13,7 +12,6 @@ import {
   type FlowRest,
   type FlowScope,
   type FlowTotals,
-  firstDeclaredDay as firstDeclaredDayDs,
   flowMovements as flowMovementsDs,
   flowTotals as flowTotalsDs,
   type MonthlyFlow,
@@ -24,7 +22,6 @@ import {
 import type { Reading } from '../domain/types.ts'
 
 export type {
-  BalancePoint,
   BreakdownGroup,
   BreakdownRow,
   FlowCut,
@@ -212,15 +209,6 @@ export async function flowLeaves(
   return await flowMovementsDs(db(), userId, from, to, kind, reading, {}, limit, per)
 }
 
-export async function balanceSeries(
-  userId: string,
-  from: string,
-  to: string,
-  accountId?: string,
-): Promise<BalancePoint[]> {
-  return await balanceSeriesDs(db(), userId, from, to, accountId)
-}
-
 export async function flowTotals(
   userId: string,
   from: string,
@@ -240,5 +228,5 @@ export async function monthlyFlows(
 }
 
 export async function firstDeclaredDay(userId: string): Promise<string | null> {
-  return await firstDeclaredDayDs(db(), userId)
+  return await firstDeclaredDayOf(db(), userId)
 }

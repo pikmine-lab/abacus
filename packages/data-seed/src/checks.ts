@@ -1,8 +1,10 @@
 import {
+  contextFor,
   correctBalanceCheck,
-  createAdjustment,
+  decimalText,
   recordBalanceCheck,
-} from '@abacus/core/services/balanceChecks'
+  settleCheckGap,
+} from '@abacus/application'
 import { dayOfMonthAgo, daysAgo } from './calendar.ts'
 import type { Ledger } from './ledger.ts'
 
@@ -14,18 +16,25 @@ import type { Ledger } from './ledger.ts'
  * a check read somewhere else than in the banking app does.
  */
 export async function checks(userId: string, { accounts, actors }: Ledger): Promise<void> {
+  const person = await contextFor(userId)
   // The declared balance is the computed one plus the gap wanted. What a check
   // computes depends on the account (the cash only, on an investment account),
   // so the check computes it itself, then is corrected to the figure "read".
-  const check = async (accountId: string, on: string, gap = 0, note?: string) => {
-    const { check } = await recordBalanceCheck(userId, accountId, 0, on, note)
-    const declaredBalance = Math.round((Number(check.computedBalance) + gap) * 100) / 100
-    return await correctBalanceCheck(userId, check.id, { declaredBalance })
+  const check = async (accountId: string, checkedOn: string, gap = 0, note?: string) => {
+    const { id, computedBalance } = await recordBalanceCheck(person, {
+      accountId,
+      declaredBalance: '0',
+      checkedOn,
+      note,
+    })
+    const declaredBalance = Math.round((Number(computedBalance.amount) + gap) * 100) / 100
+    await correctBalanceCheck(person, { id, declaredBalance: decimalText(declaredBalance) })
+    return id
   }
 
-  const settled = await check(accounts.checking, dayOfMonthAgo(2, 27), -23.5)
-  await createAdjustment(userId, settled.check.id, {
-    actorId: actors.unknown,
+  await settleCheckGap(person, {
+    checkId: await check(accounts.checking, dayOfMonthAgo(2, 27), -23.5),
+    actor: { id: actors.unknown },
     note: 'Retrait non déclaré',
   })
   await check(accounts.checking, daysAgo(2))

@@ -1,6 +1,9 @@
 import type { Activity, Category } from '../../domain/types.ts'
 import { compact, type Executor } from '../client.ts'
 
+/** The ledger's own reading, for the reports that still take it from here. */
+export { listCategories } from '@abacus/ledger'
+
 /** Absent fields take the column defaults, which are the defaults of the domain. */
 export interface NewActivityRow {
   userId: string
@@ -133,29 +136,9 @@ export async function replaceCategoryExceptions(
   `
 }
 
-export async function insertCategory(
-  tx: Executor,
-  userId: string,
-  name: string,
-  groupLabel?: string | null,
-): Promise<Category> {
-  const [category] = await tx<Category[]>`
-    insert into category (user_id, name, group_label)
-    values (${userId}, ${name}, ${groupLabel ?? null})
-    returning *
-  `
-  return category!
-}
-
 export async function getCategory(tx: Executor, userId: string, id: string): Promise<Category | undefined> {
   const [category] = await tx<Category[]>`select * from category where user_id = ${userId} and id = ${id}`
   return category
-}
-
-export async function listCategories(tx: Executor, userId: string): Promise<Category[]> {
-  return await tx<
-    Category[]
-  >`select * from category where user_id = ${userId} order by group_label nulls last, name`
 }
 
 export async function updateActivityRow(
@@ -170,16 +153,4 @@ export async function updateActivityRow(
     returning *
   `
   return activity
-}
-
-export async function updateCategoryRow(
-  tx: Executor,
-  userId: string,
-  id: string,
-  patch: Record<string, unknown>,
-): Promise<Category | undefined> {
-  const [category] = await tx<Category[]>`
-    update category set ${tx(patch)} where user_id = ${userId} and id = ${id} returning *
-  `
-  return category
 }

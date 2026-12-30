@@ -23,7 +23,7 @@ import {
 } from '@abacus/core/services/investments'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
-import { requireAccountByName, requireAssetByName } from '../resolve.ts'
+import { listsFor, requireAccountByName, requireAssetByName } from '../resolve.ts'
 import {
   clearable,
   fail,
@@ -235,9 +235,10 @@ export function registerInvestmentTools(server: McpServer, context: Context): vo
     },
     async (a) =>
       run(async () => {
+        const lists = listsFor(userId)
         const resolved = await Promise.all(
           a.operations.map(async (o) => {
-            const account = await requireAccountByName(userId, o.account)
+            const account = await requireAccountByName(userId, o.account, lists)
             const asset = o.asset ? await requireAssetByName(userId, o.asset) : undefined
             return {
               accountId: account.id,

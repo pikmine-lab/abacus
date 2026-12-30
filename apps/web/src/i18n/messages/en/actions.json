@@ -8,9 +8,6 @@
     "percentage": "Between 0 and 100.",
     "dayOfMonth": "Between 1 and 31."
   },
-  "movement": {
-    "counterpartyMissing": "Enter the counterparty (merchant, client, organization)."
-  },
   "schedule": {
     "installmentIncomplete": "Each installment needs a date and an amount greater than zero."
   },

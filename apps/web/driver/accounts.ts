@@ -318,7 +318,15 @@ export function accountsSteps({ page, visit, pickDate, settle }: WebContext): Pa
     },
     async readBalanceChecks(account) {
       const sheet = await openChecks(account)
+      await sheet.waitFor()
       const menus = sheet.getByRole('button', { name: /^Actions sur le pointage du / })
+      // The older checks come a page at a time, as a person asks for them.
+      const more = sheet.getByRole('button', { name: 'Afficher plus', exact: true })
+      while (await more.isVisible()) {
+        const shown = await menus.count()
+        await more.click()
+        await menus.nth(shown).waitFor()
+      }
       const checks: Awaited<ReturnType<Steps['readBalanceChecks']>> = []
       for (const menu of await menus.all()) {
         const row = menu.locator('xpath=..')

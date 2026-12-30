@@ -1,5 +1,5 @@
 import type { RefusalCode } from '@abacus/application'
-import { NOTE_MAX_LENGTH } from '@abacus/core/domain/note'
+import { NOTE_MAX_LENGTH } from '@abacus/application/vocabulary'
 
 /**
  * What the AI reads when abacus refuses, one text per code: the only place the
@@ -19,119 +19,199 @@ export const REFUSALS: Readonly<Record<RefusalCode, string>> = {
   rate_not_read:
     'What this works on kept changing while its exchange rate was being read, so nothing was written. Read it again before retrying (list_commitments, list_movements or list_invoices): the next occurrence may no longer be the one the user meant. The rate itself is not in question, so do not ask them for euros.',
   bad_amount:
-    'An amount is always positive, and one in a foreign currency must be worth at least one euro cent once converted. Check the amount and its currency.',
+    'An amount is always positive, worth at least one euro cent once converted and rounded, and has ten digits at most before its decimals. Check the amount and its currency.',
+  bad_day:
+    'That day is not in the calendar. A day is written YYYY-MM-DD (2026-08-31) and has to exist: February has no 31st. Ask the user for the right one rather than guessing it.',
   bad_month:
     'A month is written YYYY-MM (2026-08). Pass the month the movement is about, not a description of it.',
   note_too_long: `A note holds ${NOTE_MAX_LENGTH} characters at most`,
   advance_needs_amount:
     'Each share in expectedRefunds says how much that person owes back. Ask the user for it if it was not stated, rather than assuming an even split or the whole expense.',
   advance_amount_invalid: 'The amount expected back must be a positive number of euros.',
-}
-
-/** Actionable guidance for domain errors raised below the MCP layer. */
-export const GUIDANCE: Record<string, string> = {
+  account_not_found:
+    'No such account for this user. Get the current names from manage_accounts with action list, and create it there if it was never declared.',
+  account_exists:
+    'An account already uses that name. Reuse it, or pick another: two accounts cannot share one.',
   account_closed:
     'This account is closed at that date, so nothing is declared on it afterwards and no activity starts living on it. Check the movement date or the targeted account; reopen it with manage_accounts if it was closed by mistake.',
+  account_has_operations:
+    'This account holds investment operations, which only an investment account can hold: its behavior cannot change. Everything else about it still corrects.',
+  opening_needs_its_day:
+    'An opening balance needs the day the account opened: that is the day it starts counting',
+  actor_not_found:
+    'No such actor for this user. Get the current names from manage_actors with action list: one that was merged answers to the name of the actor that was kept.',
+  actor_unknown:
+    'No actor has that name, not even as an alias. Look for a close one with manage_actors, action list, and record this name as an alias of it; if it really is someone new, retry with createUnknownActors: true.',
+  actor_exists:
+    'This name or alias already resolves to an existing actor: reuse it instead of creating a duplicate.',
+  alias_taken: 'This alias already resolves to an actor: pick another one or merge the actors.',
+  merge_self: 'An actor cannot be merged into itself.',
+  merge_shares_overlap:
+    'Both actors owe a share of the same advance, so merging them would make one person owe twice on it. Ask the user what that person owes in total, restate it as one share, then merge.',
+  category_not_found:
+    'No such category for this user. Get the current names from manage_categories with action list, and create it there if needed; never guess a close one.',
+  category_exists: 'A category already uses that name. Reuse it instead of creating a variant of it.',
+  card_not_found:
+    'No such card for this user. Get the current names from manage_cards with action list, or leave card out when the account was debited directly.',
+  card_exists: 'A card already uses that name: pick another one, or update the existing card.',
+  card_in_use:
+    'Something was paid with this card, so it stays: its account cannot change and it cannot be deleted. A card on another account is a new card (manage_cards create); an old one simply keeps its expiry.',
+  card_needs_payment_account:
+    'A card debits a current account (behavior payment), never a savings or an investment one: name the current account the card belongs to.',
+  card_expired:
+    'The card had expired on that date. If it was renewed, update its expiry with manage_cards (update, expiry) and retry; otherwise the purchase was paid with another card or debited directly. A subscription or a financing billed to it changes card with update_commitment.',
+  card_other_account:
+    'That card debits another account: pass the account the card debits (manage_cards list shows it), or leave card out if this account was debited directly.',
+  bad_card_day: "That is not a day of the month: give 1 to 31 (31 is the month's end)",
+  bad_card_shift: 'That is not a weekend rule: none, previous or next',
+  deferred_needs_schedule:
+    'A deferred-debit card needs its whole schedule: cutOffDay, cutOffShift, debitDay and debitShift. Ask the user what their bank states, never guess it.',
+  schedule_on_immediate:
+    'An immediate-debit card debits each purchase on its day: drop cutOffDay, cutOffShift, debitDay and debitShift, or declare the card deferred.',
+  statement_not_found:
+    'No such card statement for this user. Get the current ones from manage_card_statements with action list: a statement goes once no purchase sits on it.',
+  statement_debit_ahead: 'That day has not come yet: a statement is validated once the bank has debited it',
+  statement_debit_before_cut_off:
+    'A statement cannot be debited before the day that closes its cycle. Check the day with the user.',
+  movement_not_found:
+    'No such movement for this user. Get a current id from list_movements: an id from an earlier answer may already be gone.',
+  refunded_movement:
+    'Another movement refunds this one, so deleting it would leave that refund pointing at nothing. Delete the refund first, or correct this movement instead.',
+  bad_source: 'A movement needs exactly one source: an owned account or an external actor, never both.',
+  bad_target: 'A movement needs exactly one target: an owned account or an external actor, never both.',
+  no_owned_account:
+    "A movement must touch at least one of the user's own accounts. Actor-to-actor is not something this app records.",
+  transfer_stays_eur:
+    'A transfer between two owned accounts moves euros: declare it in euros, without a currency.',
+  needless_eur_amount:
+    'eurAmount only goes with a foreign currency: the amount is already in euros, so drop one of the two.',
   transfer_has_no_category:
     'An internal transfer never carries a category: drop it, categories only apply to expenses and incomes.',
   transfer_has_no_accrual:
     'An internal transfer enters no period total, so it is about no month: drop month. Only an expense or an income can be attached to another month.',
+  transfer_has_no_card:
+    'A card pays a merchant or is credited a merchant refund: it never moves money between two owned accounts. Drop card on a transfer.',
   transfer_is_never_ghost:
     'An internal transfer already counts in no analysis: drop ghost. Only an expense or an income can be left out of one.',
   transfer_has_no_vat:
     'An internal transfer carries no VAT, as it carries no category: drop vatAmount. Money moving between two owned accounts buys nothing.',
-  transfer_has_no_card:
-    'A card pays a merchant or is credited a merchant refund: it never moves money between two owned accounts. Drop card on a transfer.',
-  refund_has_no_card:
-    'Whoever owed an advance pays it back to the account, never to the card that paid it: drop card on this refund.',
-  card_other_account:
-    'That card debits another account: pass the account the card debits (manage_cards list shows it), or leave card out if this account was debited directly.',
-  card_expired:
-    'The card had expired on that date. If it was renewed, update its expiry with manage_cards (update, expiry) and retry; otherwise the purchase was paid with another card or debited directly. A subscription or a financing billed to it changes card with update_commitment.',
-  card_needs_payment_account:
-    'A card debits a current account (behavior payment), never a savings or an investment one: name the current account the card belongs to.',
-  schedule_on_immediate:
-    'An immediate-debit card debits each purchase on its day: drop cutOffDay, cutOffShift, debitDay and debitShift, or declare the card deferred.',
-  deferred_needs_schedule:
-    'A deferred-debit card needs its whole schedule: cutOffDay, cutOffShift, debitDay and debitShift. Ask the user what their bank states, never guess it.',
-  card_in_use:
-    'Something was paid with this card, so it stays: its account cannot change and it cannot be deleted. A card on another account is a new card (manage_cards create); an old one simply keeps its expiry.',
-  card_exists: 'A card already uses that name: pick another one, or update the existing card.',
-  card_needs_expense:
-    'Only an expense is billed to a card, an outgoing subscription or a financing: a revenue is not paid by card, and a placement is a transfer between two accounts.',
-  vat_outside_amount:
-    'The VAT is inside the amount, not on top of it, so vatAmount cannot exceed it. Pass the amount actually paid, VAT included, and the VAT part of it.',
+  check_not_found:
+    'No such balance check for this user. Get a current id from manage_balance_checks with action list.',
+  check_already_settled:
+    'An adjustment already settles this check. Correct or delete that movement with fix_movement, or correct the check itself with manage_balance_checks.',
+  no_gap: 'This balance check has no gap: nothing to settle.',
+  activity_not_found:
+    'No such activity for this user. Get the current names from manage_activities with action list, and create it there if intended.',
+  activity_closed:
+    'This activity is closed at that date: a movement or an invoice dated after the closure belongs to the activity that followed it, one dated before still records here. Check the date, name the right activity (or activity: "none"), or reopen it with manage_activities if it was closed by mistake.',
+  bad_rate: 'A rate is a percentage between 0 and 100.',
   vat_needs_registered_activity:
     'Only a movement of a VAT-registered business activity states the VAT inside it: anywhere else no return would ever reclaim it. Name that activity, or drop vatAmount.',
-  bad_month: REFUSALS.bad_month,
+  vat_outside_amount:
+    'The VAT is inside the amount, not on top of it, so vatAmount cannot exceed it. Pass the amount actually paid, VAT included, and the VAT part of it.',
+  commitment_not_found: 'No such commitment for this user. Get the current ones from list_commitments.',
+  commitment_over:
+    'This commitment is over (cancelled, or a financing paid off): nothing will draw on this money any more. Declare it as a plain income, or ask the user which running commitment it was for.',
+  reserve_is_income:
+    "Only an income is received for a commitment: money from someone into one of the user's accounts. Declare it as an income, or drop forCommitment.",
+  reserve_or_refund:
+    "An income either pays back a claim (refundsMovementId, claimId) or feeds a commitment's reserve (forCommitment), never both: ask the user which one it is. Money someone owed is a claim; money given ahead to cover the coming occurrences is a reserve.",
+  reserve_has_no_card: 'Money received for a commitment lands on an account, never on a card: drop the card.',
+  reserve_has_no_invoice:
+    "An income paying an invoice is earned by the activity: it does not feed a commitment's reserve. Drop forCommitment or the invoice.",
+  reserve_needs_expense:
+    'Only an outgoing subscription or a financing has occurrences to draw on a reserve: a recurring income or a scheduled placement does not. Check the commitment with list_commitments.',
+  invoice_not_found: 'No such invoice for this user. Get the current ones from list_invoices.',
+  invoice_needs_income:
+    'Only an income (client → account) pays an invoice: an expense or a transfer cannot be linked to one.',
+  invoice_other_client:
+    'An invoice is paid by the client it was issued to, and this income comes from someone else. Check the actor, or the invoice.',
+  invoice_other_activity:
+    "An income paying an invoice belongs to the invoice's activity: drop activity, it is taken from the invoice.",
+  invoice_cancelled:
+    'This invoice is cancelled, so nothing is owed on it and no income pays it. Cancelled by mistake: declare it again with declare_invoices.',
+  invoice_currency_mismatch:
+    "An income paying an invoice is declared in the invoice's currency: pass that currency (and eurAmount when the bank statement shows the euros).",
+  invoice_overpaid:
+    'This income exceeds what is left to receive on the invoice. A partial payment is fine; more than the remainder is another invoice or a typo. list_invoices says the remainder.',
+  claim_not_found:
+    'No such claim for this user. Get a current claimId from list_outstanding_advances, or from the claims of an expense in list_movements.',
+  claim_is_a_rule:
+    'This is the share a commitment copies onto every occurrence, not a claim of its own: refund, write off or plan the claim of one occurrence instead, from list_outstanding_advances.',
   not_an_advance:
     'alreadyRefunded only goes with expectedRefunds: say who owes what of the expense, and their refunds are written with it.',
-  advance_needs_amount: REFUSALS.advance_needs_amount,
   advance_needs_actor: 'Each share in expectedRefunds names the actor who owes it (from).',
-  advance_amount_invalid: REFUSALS.advance_amount_invalid,
-  advance_amount_too_large:
-    'The shares owed back cannot add up to more than what was paid: the expense, the price of one occurrence, the total of a financing, or each of its instalments, counting what a claim on the total takes of it. Lower a share, or check the amounts with the user.',
   advance_is_expense:
     'Only an expense can be advanced for someone: a transfer between owned accounts or an income cannot be owed back. On a commitment, only an outgoing subscription or a financing can be partly paid back. A refund pays back an expense, never an income.',
-  share_debtor_repeated:
-    'The same actor appears twice among the shares: what one person owes on one thing is one share. Add the two amounts up into one.',
-  refund_share_above_price:
-    'The subscription carries shares paid back on each occurrence, and the new price would be below them. Lower them first with update_commitment (expectedRefunds), or drop them, then change the price.',
-  refund_share_keeps_currency:
-    'The shares paid back on each occurrence are stated in the current billing currency. Drop or restate them with update_commitment before changing the currency, then set them again in the new one.',
+  advance_amount_too_large:
+    'The shares owed back cannot add up to more than what was paid: the expense, the price of one occurrence, the total of a financing, or each of its instalments, counting what a claim on the total takes of it. Lower a share, or check the amounts with the user.',
   advance_has_refund:
     'A refund is already linked to a share this would drop. Drop that share by name with manage_claims remove, after telling the user its refunds become plain incomes, or keep the share in the list.',
   advance_below_refunds:
     'A share would be lower than what that person already paid back. Raise it, or correct the refund movement instead.',
   advance_settled:
     'This claim is already refunded in full: there is nothing left to bring back. Check list_outstanding_advances.',
+  share_debtor_repeated:
+    'The same actor appears twice among the shares: what one person owes on one thing is one share. Add the two amounts up into one.',
+  share_has_schedule:
+    'This claim has a repayment plan adding up to its amount. Restate the plan for the new amount with manage_claims plan, or drop it with drop_plan, then change the amount.',
   refund_is_income:
     "Only an income pays an advance back: money from the debtor into one of the user's accounts. Declare it as an income, or drop the refund link.",
+  refund_has_no_card:
+    'Whoever owed an advance pays it back to the account, never to the card that paid it: drop card on this refund.',
   refund_other_debtor:
     'A refund comes from the person whose share it pays back, and this income comes from someone else. Link it to the expense with refundsMovementId instead: it then pays the share of the actor it comes from, created if they owed nothing on it yet.',
   refund_above_share:
     'This refund would bring back more than the person owes on that share. Raise their share first (fix_movement expectedRefunds), or declare the excess as another income.',
-  claim_not_found:
-    'No such claim for this user. Get a current claimId from list_outstanding_advances, or from the claims of an expense in list_movements.',
-  claim_is_a_rule:
-    'This is the share a commitment copies onto every occurrence, not a claim of its own: refund, write off or plan the claim of one occurrence instead, from list_outstanding_advances.',
+}
+
+/**
+ * Refusals of the register whose own message is what the AI reads when they
+ * come from packages/core or from a name resolution (resolve.ts): it says what
+ * was looked for and what exists, which unblocks the call where the text above
+ * could only send it looking.
+ */
+const SAID_BY_THEIR_MESSAGE: ReadonlySet<string> = new Set<RefusalCode>([
+  'bad_amount',
+  'note_too_long',
+  'account_not_found',
+  'opening_needs_its_day',
+  'actor_not_found',
+  'actor_unknown',
+  'category_not_found',
+  'card_not_found',
+  'bad_card_day',
+  'bad_card_shift',
+  'statement_not_found',
+  'statement_debit_ahead',
+  'statement_debit_before_cut_off',
+  'activity_not_found',
+  'commitment_not_found',
+  'invoice_not_found',
+])
+
+/**
+ * Actionable guidance for the refusals that are still raised as domain errors.
+ * One that is in the register reads its text there, and has none here.
+ */
+export const GUIDANCE: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(Object.entries(REFUSALS).filter(([code]) => !SAID_BY_THEIR_MESSAGE.has(code))),
+  card_needs_expense:
+    'Only an expense is billed to a card, an outgoing subscription or a financing: a revenue is not paid by card, and a placement is a transfer between two accounts.',
+  refund_share_above_price:
+    'The subscription carries shares paid back on each occurrence, and the new price would be below them. Lower them first with update_commitment (expectedRefunds), or drop them, then change the price.',
+  refund_share_keeps_currency:
+    'The shares paid back on each occurrence are stated in the current billing currency. Drop or restate them with update_commitment before changing the currency, then set them again in the new one.',
   claim_needs_financing:
     'Only a financing has a total to owe: on a subscription, every share is a part of each occurrence. Drop onTotal.',
   claim_needs_eur:
     'A claim on the total of a financing is in euros, and this plan is in another currency: share it per instalment instead (drop onTotal).',
-  share_has_schedule:
-    'This claim has a repayment plan adding up to its amount. Restate the plan for the new amount with manage_claims plan, or drop it with drop_plan, then change the amount.',
-  merge_shares_overlap:
-    'Both actors owe a share of the same advance, so merging them would make one person owe twice on it. Ask the user what that person owes in total, restate it as one share, then merge.',
   bad_count: 'A plan has a whole, positive number of payments.',
-  reserve_is_income:
-    "Only an income is received for a commitment: money from someone into one of the user's accounts. Declare it as an income, or drop forCommitment.",
-  reserve_or_refund:
-    "An income either pays back a claim (refundsMovementId, claimId) or feeds a commitment's reserve (forCommitment), never both: ask the user which one it is. Money someone owed is a claim; money given ahead to cover the coming occurrences is a reserve.",
-  reserve_has_no_invoice:
-    "An income paying an invoice is earned by the activity: it does not feed a commitment's reserve. Drop forCommitment or the invoice.",
-  reserve_needs_expense:
-    'Only an outgoing subscription or a financing has occurrences to draw on a reserve: a recurring income or a scheduled placement does not. Check the commitment with list_commitments.',
-  reserve_has_no_card: 'Money received for a commitment lands on an account, never on a card: drop the card.',
-  commitment_over:
-    'This commitment is over (cancelled, or a financing paid off): nothing will draw on this money any more. Declare it as a plain income, or ask the user which running commitment it was for.',
-  transfer_stays_eur:
-    'A transfer between two owned accounts moves euros: declare it in euros, without a currency.',
-  needless_eur_amount:
-    'eurAmount only goes with a foreign currency: the amount is already in euros, so drop one of the two.',
-  no_exchange_rate: REFUSALS.no_exchange_rate,
-  rate_not_read: REFUSALS.rate_not_read,
-  bad_currency: REFUSALS.bad_currency,
   financing_keeps_currency:
     'A financing plan is written in its currency for its whole life. To change it, the honest way is to close this financing and declare the new plan.',
   financing_settled: 'Every installment of this financing is already paid: it is settled.',
   cancelled: 'This commitment is cancelled: there is no occurrence left to confirm.',
   already_cancelled: 'This commitment is already cancelled.',
-  no_gap: 'This balance check has no gap: nothing to settle.',
-  actor_exists:
-    'This name or alias already resolves to an existing actor: reuse it instead of creating a duplicate.',
-  alias_taken: 'This alias already resolves to an actor: pick another one or merge the actors.',
-  merge_self: 'An actor cannot be merged into itself.',
   actor_has_no_activity:
     'This actor has no activity, so there is nothing to reattach its history to: attach one with update first.',
   not_a_subscription: 'Only subscriptions carry a judgment (essential / reducible / to_cancel).',
@@ -143,10 +223,6 @@ export const GUIDANCE: Record<string, string> = {
     'Only a scheduled placement feeds an investment account and buys an asset: asset and targetAccount do not apply to this commitment.',
   asset_has_plans:
     'A scheduled placement buys this asset, so forgetting it would leave the plan with nothing to buy. Cancel the placement first (manage_investment_plan), or keep the asset.',
-  movement_not_found:
-    'No such movement for this user. Get a current id from list_movements: an id from an earlier answer may already be gone.',
-  refunded_movement:
-    'Another movement refunds this one, so deleting it would leave that refund pointing at nothing. Delete the refund first, or correct this movement instead.',
   financing_needs_amount: 'A financing needs its total amount (totalAmount) over N installments.',
   schedule_length_mismatch:
     'The schedule you passed has a different number of installments than installmentsTotal: make them match.',
@@ -164,19 +240,8 @@ export const GUIDANCE: Record<string, string> = {
     'No installment with that id in this financing. Call manage_financing_schedule with action show to get the current ids: they change when a line is dropped.',
   installment_repeated:
     'The same installment id appears twice in the revision. Each line of the plan is one installment: use one entry per installment, and omit the id to add a new one.',
-  bad_source: 'A movement needs exactly one source: an owned account or an external actor, never both.',
-  bad_target: 'A movement needs exactly one target: an owned account or an external actor, never both.',
-  no_owned_account:
-    "A movement must touch at least one of the user's own accounts. Actor-to-actor is not something this app records.",
-  account_exists:
-    'An account already uses that name. Reuse it, or pick another: two accounts cannot share one.',
-  account_has_operations:
-    'This account holds investment operations, which only an investment account can hold: its behavior cannot change. Everything else about it still corrects.',
-  category_exists: 'A category already uses that name. Reuse it instead of creating a variant of it.',
   activity_exists:
     'An activity already uses that name. Reuse it: activities partition the finances, duplicates defeat that.',
-  activity_closed:
-    'This activity is closed at that date: a movement or an invoice dated after the closure belongs to the activity that followed it, one dated before still records here. Check the date, name the right activity (or activity: "none"), or reopen it with manage_activities if it was closed by mistake.',
   activity_regime_fixed:
     'This activity carries rules or invoices, so its kind and revenue basis are fixed: an activity never changes regime. Close it on its last day (manage_activities, action close) and create the next one with the new settings.',
   activity_has_accounts:
@@ -196,11 +261,6 @@ export const GUIDANCE: Record<string, string> = {
     'The model reads an answer that has not been given. Keep walking browse_regimes (action questions) with the answers so far until it says done, and pass all of them: a rate or a threshold of this model is chosen by that answer.',
   regime_model_excluded:
     'The answers given rule this model out. Call browse_regimes (action questions) with them: it answers with the models they still allow.',
-  bad_rate: 'A rate is a percentage between 0 and 100.',
-  check_not_found:
-    'No such balance check for this user. Get a current id from manage_balance_checks with action list.',
-  check_already_settled:
-    'An adjustment already settles this check. Correct or delete that movement with fix_movement, or correct the check itself with manage_balance_checks.',
   not_an_investment_account:
     'Only an investment account carries operations, so only one can be bought inside or fed by a scheduled placement. Money reaching or leaving that account is a plain movement (declare_movements); what happens inside it is an operation. Check the account name, or declare it with behavior investment.',
   oversold:
@@ -257,18 +317,6 @@ export const GUIDANCE: Record<string, string> = {
     'Two rules read each other in a circle (one assessed on the amount of the other, and back). Break the loop: one of them must be assessed on a measure.',
   // asset_not_found stays out on purpose, like the other name resolutions: the
   // resolver's own message lists what is held, which is what unblocks the call.
-  invoice_needs_income:
-    'Only an income (client → account) pays an invoice: an expense or a transfer cannot be linked to one.',
-  invoice_other_client:
-    'An invoice is paid by the client it was issued to, and this income comes from someone else. Check the actor, or the invoice.',
-  invoice_other_activity:
-    "An income paying an invoice belongs to the invoice's activity: drop activity, it is taken from the invoice.",
-  invoice_cancelled:
-    'This invoice is cancelled, so nothing is owed on it and no income pays it. Cancelled by mistake: declare it again with declare_invoices.',
-  invoice_currency_mismatch:
-    "An income paying an invoice is declared in the invoice's currency: pass that currency (and eurAmount when the bank statement shows the euros).",
-  invoice_overpaid:
-    'This income exceeds what is left to receive on the invoice. A partial payment is fine; more than the remainder is another invoice or a typo. list_invoices says the remainder.',
   invoice_settled:
     'This invoice is already paid in full: nothing is left to receive. Another payment from this client is another invoice, or an income without one.',
   invoice_has_payments:

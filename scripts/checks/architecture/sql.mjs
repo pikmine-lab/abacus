@@ -12,15 +12,25 @@ import { API } from 'typescript/sync'
 
 let compiler
 
-/**
- * The queries of a source file, each with its line, whether it goes through
- * `unsafe`, and the tables it names: { schema?, name, line }.
- */
-export function queriesOf(source, file = 'query.ts') {
+/** The tree of a source file. */
+export function parse(source, file) {
   compiler ??= new API()
   const parsed = compiler.createSourceFile(file, source)
   parsed.dispose()
+  return parsed.sourceFile
+}
 
+/**
+ * The queries of a source file, each with:
+ * - `line`, and `unsafe`, whether it goes through that function;
+ * - `tables`, the tables it names: { schema?, name, line };
+ * - `sources`, what it reads or writes, the clauses of its WITH included:
+ *   { name, alias? };
+ * - `columns`, every name it holds that may be a column: { qualifier?, name,
+ *   line }, `*` for all those of `qualifier`;
+ * - `whole`, whether it takes or writes rows without naming their columns.
+ */
+export function queriesOf(source, file = 'query.ts') {
   const queries = []
   const visit = (node) => {
     if (node.kind === SyntaxKind.TaggedTemplateExpression) queries.push(textOf(node.template, source))
@@ -28,19 +38,40 @@ export function queriesOf(source, file = 'query.ts') {
       queries.push({ ...textOf(node.arguments[0] ?? node.expression, source), unsafe: true })
     node.forEachChild(visit)
   }
-  parsed.sourceFile.forEachChild(visit)
+  parse(source, file).forEachChild(visit)
 
   const read = queries.map(({ text, start, unsafe = false }) => ({ start, unsafe, tokens: tokensOf(text) }))
   // A clause named in one template may be used from a fragment written in another.
   const clauses = new Set(read.flatMap(({ tokens }) => clausesOf(tokens)))
   const lineAt = (offset) => source.slice(0, offset).split('\n').length
-  return read.map(({ start, unsafe, tokens }) => ({
-    line: lineAt(start),
-    unsafe,
-    tables: tablesOf(tokens)
-      .filter(({ schema, name }) => schema || !clauses.has(name))
-      .map(({ schema, name, at }) => ({ schema, name, line: lineAt(start + at) })),
-  }))
+  return read.map(({ start, unsafe, tokens }) => {
+    const sources = tablesOf(tokens)
+    return {
+      line: lineAt(start),
+      unsafe,
+      tables: sources
+        .filter(({ schema, name }) => schema || !clauses.has(name))
+        .map(({ schema, name, at }) => ({ schema, name, line: lineAt(start + at) })),
+      sources: sources.map(({ name, alias }) => ({ name, alias })),
+      columns: tokens
+        .filter(({ isName, word }) => isName && word !== '$')
+        .map(({ word, at }) => {
+          const parts = partsOf(word)
+          return { qualifier: parts.at(-2), name: parts.at(-1), line: lineAt(start + at) }
+        }),
+      whole: tokens.some(isWhole),
+    }
+  })
+}
+
+/** The parts of a name, `schema.table` or `alias.column`, without their quotes. */
+const partsOf = (word) => word.split('.').map((part) => part.trim().replaceAll('"', ''))
+
+/** `select *` or `returning *`, and what is written from an object: `set ${…}`, `insert into t ${…}`. */
+const isWhole = ({ word }, i, tokens) => {
+  const before = tokens[i - 1]?.word
+  if (word === '*') return ['select', 'returning', 'distinct', 'all', ','].includes(before)
+  return word === '$' && (before === 'set' || tokens[i - 2]?.word === 'into')
 }
 
 /** The last name of what is called: sql.unsafe, sql['unsafe'], or unsafe taken out of it. */
@@ -110,6 +141,11 @@ const LIST_ENDS = new Set(
   ),
 )
 
+/** What may follow a table that has no alias, besides LIST_ENDS. */
+const NOT_AN_ALIAS = new Set(
+  'on using join left right inner full cross natural values select default overriding as do $'.split(' '),
+)
+
 function tablesOf(tokens) {
   const tables = []
 
@@ -118,8 +154,15 @@ function tablesOf(tokens) {
     while (['only', 'lateral', 'table'].includes(tokens[i]?.word)) i++
     const token = tokens[i]
     if (!token?.isName || (mayBeFunction && tokens[i + 1]?.word === '(')) return
-    const parts = token.word.split('.').map((part) => part.trim().replaceAll('"', ''))
-    tables.push({ schema: parts.at(-2), name: parts.at(-1), at: token.at })
+    const parts = partsOf(token.word)
+    const next = tokens[tokens[i + 1]?.word === 'as' ? i + 2 : i + 1]
+    const alias = next?.isName && !LIST_ENDS.has(next.word) && !NOT_AN_ALIAS.has(next.word)
+    tables.push({
+      schema: parts.at(-2),
+      name: parts.at(-1),
+      alias: alias ? partsOf(next.word)[0] : undefined,
+      at: token.at,
+    })
   }
   /** Those of a list, the joins in between read on their own. */
   const list = (i) => {

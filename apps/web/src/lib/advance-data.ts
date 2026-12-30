@@ -1,5 +1,5 @@
+import { type Context, listActors } from '@abacus/application'
 import type { Movement } from '@abacus/core/domain'
-import { actorNames } from '@abacus/core/services/actors'
 import { describeShares, linkCandidates, type OpenClaim, openClaims } from '@abacus/core/services/advances'
 import { listCommitments } from '@abacus/core/services/commitments'
 import { getTranslations } from 'next-intl/server'
@@ -138,19 +138,15 @@ export async function linkChoices(
  * valued as `linkChoices` values them on the same side.
  */
 export async function searchLinkChoices(
-  userId: string,
+  context: Context,
   side: 'expense' | 'income',
   search: string,
 ): Promise<LinkChoice[]> {
-  const found = await linkCandidates(userId, side, search)
-  const actorName = await actorNames(
-    userId,
-    found.flatMap((m) => {
-      const id = side === 'income' ? m.sourceActorId : m.targetActorId
-      return id ? [id] : []
-    }),
-  )
-  return await movementChoices(side, found, actorName)
+  const [found, { actors }] = await Promise.all([
+    linkCandidates(context.userId, side, search),
+    listActors(context, {}),
+  ])
+  return await movementChoices(side, found, new Map(actors.map((a) => [a.id, a.name])))
 }
 
 export { openClaims }

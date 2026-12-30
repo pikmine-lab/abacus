@@ -81,7 +81,7 @@ async function storedRate(sql: Executor, from: Currency, on: CalendarDate): Prom
 
 function dayOf(on: string): CalendarDate {
   const day = parseCalendarDate(on)
-  if (!day) throw new Refusal('invalid_input', `"${on}" is not a day of the calendar, written YYYY-MM-DD`)
+  if (!day) throw new Refusal('bad_day', `"${on}" is not a day of the calendar, written YYYY-MM-DD`)
   return day
 }
 

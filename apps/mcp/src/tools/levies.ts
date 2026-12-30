@@ -1,4 +1,4 @@
-import type { Context } from '@abacus/application'
+import { type Context, categories as categoriesOf } from '@abacus/application'
 import type { LevyModifier, Threshold } from '@abacus/core/domain'
 import { DomainError } from '@abacus/core/domain/errors'
 import {
@@ -9,7 +9,6 @@ import {
   regularizationParamsSchema,
   skipPeriodsSchema,
 } from '@abacus/core/domain/levy'
-import { listCategories } from '@abacus/core/services/catalog'
 import {
   addModifier,
   closeLevy,
@@ -435,7 +434,8 @@ export function registerLevyTools(server: McpServer, context: Context): void {
       run(async () => {
         const activity = await requireActivityByName(userId, a.activity)
         const names = async () => new Map((await listLevies(userId, activity.id)).map((l) => [l.id, l.name]))
-        const categoryNames = async () => new Map((await listCategories(userId)).map((c) => [c.id, c.name]))
+        const categoryNames = async () =>
+          new Map((await categoriesOf(context, {})).map((c) => [c.id, c.name]))
         const resolveLevyName = async (ref: string) => (await requireLevy(context, activity.id, ref)).id
 
         if (a.action === 'list') {

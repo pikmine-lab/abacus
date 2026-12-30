@@ -1,17 +1,20 @@
-import { listAccounts } from '@abacus/core/services/accounts'
 import {
+  accounts as accountsOf,
+  balanceChecks,
+  type Context,
   correctBalanceCheck,
-  createAdjustment,
+  decimalText,
   deleteBalanceCheck,
-  listChecks,
   recordBalanceCheck,
-} from '@abacus/core/services/balanceChecks'
+  settleCheckGap,
+} from '@abacus/application'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import { requireAccountByName, requireActorByName, requireCategoryByName } from '../resolve.ts'
 import { clearable, fail, freeNote, isoDate, ok, run } from './shared.ts'
 
-export function registerBalanceCheckTools(server: McpServer, userId: string): void {
+export function registerBalanceCheckTools(server: McpServer, context: Context): void {
+  const { userId } = context
   server.registerTool(
     'record_balance_check',
     {
@@ -27,18 +30,24 @@ export function registerBalanceCheckTools(server: McpServer, userId: string): vo
     async ({ account, balance, date, note }) =>
       run(async () => {
         const acc = await requireAccountByName(userId, account)
-        const result = await recordBalanceCheck(userId, acc.id, balance, date, note)
+        const check = await recordBalanceCheck(context, {
+          accountId: acc.id,
+          declaredBalance: decimalText(balance),
+          checkedOn: date,
+          note,
+        })
+        const gap = Number(check.gap.amount)
         const guidance =
-          result.gap === 0
+          gap === 0
             ? 'No gap: the declared movements match reality.'
-            : result.gap < 0
-              ? `${Math.abs(result.gap)} € of outflows are missing. Ask the user what was forgotten, declare it, then check again; otherwise settle in bulk with settle_check_gap (checkId below).`
-              : `${result.gap} € of inflows are missing. Same approach: declare what is missing, or settle with settle_check_gap.`
+            : gap < 0
+              ? `${Math.abs(gap)} € of outflows are missing. Ask the user what was forgotten, declare it, then check again; otherwise settle in bulk with settle_check_gap (checkId below).`
+              : `${gap} € of inflows are missing. Same approach: declare what is missing, or settle with settle_check_gap.`
         return ok({
-          checkId: result.check.id,
-          declared: Number(result.check.declaredBalance),
-          computed: Number(result.check.computedBalance),
-          gap: result.gap,
+          checkId: check.id,
+          declared: Number(check.declaredBalance.amount),
+          computed: Number(check.computedBalance.amount),
+          gap,
           guidance,
         })
       }),
@@ -65,8 +74,9 @@ export function registerBalanceCheckTools(server: McpServer, userId: string): vo
     async ({ checkId, actor, category, note, ghost }) =>
       run(async () => {
         const actorRow = (await requireActorByName(userId, actor)).actor
-        const movement = await createAdjustment(userId, checkId, {
-          actorId: actorRow.id,
+        const { movement } = await settleCheckGap(context, {
+          checkId,
+          actor: { id: actorRow.id },
           categoryId: category ? (await requireCategoryByName(userId, category)).id : undefined,
           note,
           ghost,
@@ -74,7 +84,7 @@ export function registerBalanceCheckTools(server: McpServer, userId: string): vo
         return ok({
           movementId: movement.id,
           kind: movement.kind,
-          amount: Number(movement.amount),
+          amount: Number(movement.amount.amount),
           ...(movement.ghost ? { ghost: true } : {}),
         })
       }),
@@ -84,7 +94,7 @@ export function registerBalanceCheckTools(server: McpServer, userId: string): vo
     'manage_balance_checks',
     {
       description:
-        'Reads and repairs the checks already recorded. Actions: list (per account or all, most recent first, with the gap and the adjustment that settled it), correct (the balance was misread, or read on another day), delete (the check should never have been recorded). Correcting is re-checking: the computed side is recalculated from the history as it stands now, for the date given, so the gap says what a check recorded today would say. The adjustment that settled the old gap follows on its own: realigned on the new gap, removed when nothing is left to settle. Deleting a check removes its adjustment too. Recording a fresh check is record_balance_check, settling a gap is settle_check_gap.',
+        'Reads and repairs the checks already recorded. Actions: list (per account or all, most recent first, with the gap and the adjustment that settled it), correct (the balance was misread, or read on another day), delete (the check should never have been recorded). Correcting is re-checking: the computed side is recalculated from the history as it stands now, for the date given, so the gap says what a check recorded today would say. The adjustment that settled the old gap follows on its own: realigned on the new gap, removed when nothing is left to settle. Deleting a check removes its adjustment too. Recording a fresh check is record_balance_check, settling a gap is settle_check_gap. When older checks remain, list ends with next: pass it back as after to read them.',
       inputSchema: z.object({
         action: z.enum(['list', 'correct', 'delete']),
         account: z.string().optional().describe('list: restrict to one account, by name'),
@@ -99,35 +109,46 @@ export function registerBalanceCheckTools(server: McpServer, userId: string): vo
         date: isoDate.optional().describe('correct: the day the balance was actually read'),
         note: freeNote.optional().describe('correct: free note, or "none" to clear it'),
         limit: z.number().int().min(1).max(200).optional().describe('list: default 50'),
+        after: z
+          .string()
+          .optional()
+          .describe('list: the next of the previous page, to read the older checks'),
       }),
     },
     async (a) =>
       run(async () => {
         if (a.action === 'list') {
           const accountId = a.account ? (await requireAccountByName(userId, a.account)).id : undefined
-          const accounts = await listAccounts(userId)
+          const accounts = await accountsOf(context, {})
           const accountName = new Map(accounts.map((acc) => [acc.id, acc.name]))
-          const entries = await listChecks(userId, accountId, a.limit)
-          return ok(
-            entries.map((e) => ({
-              checkId: e.check.id,
-              account: accountName.get(e.check.accountId),
-              on: e.check.checkedOn,
-              declared: Number(e.check.declaredBalance),
-              computed: Number(e.check.computedBalance),
-              gap: e.gap,
-              settledByMovement: e.adjustmentId ?? undefined,
-              note: e.check.note ?? undefined,
+          const { checks, next } = await balanceChecks(context, {
+            accountId,
+            limit: a.limit ?? 50,
+            after: a.after,
+          })
+          const listed = ok(
+            checks.map((c) => ({
+              checkId: c.id,
+              account: accountName.get(c.accountId),
+              on: c.checkedOn,
+              declared: Number(c.declaredBalance.amount),
+              computed: Number(c.computedBalance.amount),
+              gap: Number(c.gap.amount),
+              settledByMovement: c.adjustmentId ?? undefined,
+              note: c.note ?? undefined,
             })),
           )
+          // Beside the list, which stays the plain array its readers know.
+          return next ? { content: [...listed.content, ...ok({ next }).content] } : listed
         }
         if (!a.check) return fail(`${a.action} requires check: the id, from action list.`)
         if (a.action === 'delete') {
-          await deleteBalanceCheck(userId, a.check)
+          await deleteBalanceCheck(context, { id: a.check })
           return ok({ checkId: a.check, deleted: true, note: 'Its adjustment, if any, went with it.' })
         }
-        const corrected = await correctBalanceCheck(userId, a.check, {
-          declaredBalance: a.balance,
+        const { check, adjustment } = await correctBalanceCheck(context, {
+          id: a.check,
+          declaredBalance: a.balance === undefined ? undefined : decimalText(a.balance),
           checkedOn: a.date,
           note: clearable(a.note),
         })
@@ -137,12 +158,12 @@ export function registerBalanceCheckTools(server: McpServer, userId: string): vo
           none: 'No adjustment settles this check.',
         }
         return ok({
-          checkId: corrected.check.id,
-          on: corrected.check.checkedOn,
-          declared: Number(corrected.check.declaredBalance),
-          computed: Number(corrected.check.computedBalance),
-          gap: corrected.gap,
-          adjustment: ADJUSTMENT[corrected.adjustment],
+          checkId: check.id,
+          on: check.checkedOn,
+          declared: Number(check.declaredBalance.amount),
+          computed: Number(check.computedBalance.amount),
+          gap: Number(check.gap.amount),
+          adjustment: ADJUSTMENT[adjustment],
         })
       }),
   )

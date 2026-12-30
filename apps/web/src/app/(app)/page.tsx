@@ -1,5 +1,5 @@
+import { accounts as accountsOf, cards as cardsOf, dailyBalance, wealthChange } from '@abacus/application'
 import type { ThresholdMeasure } from '@abacus/core/domain'
-import { listAccounts } from '@abacus/core/services/accounts'
 import {
   type ActivityAlert,
   activityAlerts,
@@ -7,8 +7,6 @@ import {
   isThresholdAlert,
 } from '@abacus/core/services/activityAlerts'
 import { openClaims } from '@abacus/core/services/advances'
-import { latestCheck } from '@abacus/core/services/balanceChecks'
-import { listCards } from '@abacus/core/services/cards'
 import {
   listCommitmentsWithProgress,
   monthlyEquivalentEur,
@@ -16,13 +14,7 @@ import {
 } from '@abacus/core/services/commitments'
 import { holdingsValue } from '@abacus/core/services/investments'
 import type { BreakdownRow } from '@abacus/core/services/reports'
-import {
-  balanceSeries,
-  firstDeclaredDay,
-  flowTotals,
-  monthlyFlows,
-  spendingBreakdown,
-} from '@abacus/core/services/reports'
+import { firstDeclaredDay, flowTotals, monthlyFlows, spendingBreakdown } from '@abacus/core/services/reports'
 import { CircleAlertIcon } from 'lucide-react'
 import Link from 'next/link'
 import type { useTranslations } from 'next-intl'
@@ -38,10 +30,9 @@ import { SpendingDonut } from '@/components/spending-donut'
 import { Badge } from '@/components/ui/badge'
 import type { Format } from '@/lib/format'
 import { getFormat } from '@/lib/format-server'
-import { previousWindow, resolvePeriod, seriesFrom } from '@/lib/period'
+import { previousWindow, resolvePeriod } from '@/lib/period'
 import { currentReading } from '@/lib/reading'
 import { requestContext } from '@/lib/request-context'
-import { daysBetween } from '@/lib/utils'
 
 export const dynamic = 'force-dynamic'
 
@@ -54,9 +45,6 @@ const JUDGMENT_VARIANT = {
 /** The words the alert lines are written with. */
 type AlertWords = ReturnType<typeof useTranslations<'home.alerts'>>
 type PercentWords = ReturnType<typeof useTranslations<'analysis.words'>>
-
-/** A check older than this is worth pointing at: the declarative model drifts. */
-const STALE_CHECK_DAYS = 45
 
 export default async function OverviewPage({
   searchParams,
@@ -93,7 +81,7 @@ export default async function OverviewPage({
     alerts,
     cards,
   ] = await Promise.all([
-    listAccounts(userId),
+    accountsOf(context, {}),
     firstDeclaredDay(userId),
     flowTotals(userId, period.from, period.to, reading),
     previous ? flowTotals(userId, previous.from, previous.to, reading) : null,
@@ -106,7 +94,7 @@ export default async function OverviewPage({
     openClaims(userId),
     listCommitmentsWithProgress(userId),
     activityAlerts(userId, now),
-    listCards(userId),
+    cardsOf(context, {}),
   ])
 
   const active = commitments.filter((c) => !c.cancelledOn)
@@ -153,25 +141,25 @@ export default async function OverviewPage({
     )
   }
 
-  const checks = await Promise.all(accounts.map((a) => latestCheck(userId, a.id)))
   // An investment account's balance is its cash, so the holdings have to be
   // added in: without them the total is wrong the moment a placement moves,
   // which is what this whole feature was for.
   const holdings = await holdingsValue(userId)
-  const wealth = accounts.reduce((sum, a) => sum + Number(a.balance), 0) + holdings.value
+  const wealth = accounts.reduce((sum, a) => sum + Number(a.balance.amount), 0) + holdings.value
   // See the accounts page: negative cash on an investment account is an
   // undeclared contribution, and the total is short by exactly that.
   const missingContributions = accounts
-    .filter((a) => a.behavior === 'investment' && Number(a.balance) < 0)
-    .reduce((sum, a) => sum - Number(a.balance), 0)
+    .filter((a) => a.behavior === 'investment' && Number(a.balance.amount) < 0)
+    .reduce((sum, a) => sum - Number(a.balance.amount), 0)
 
-  const series = await balanceSeries(userId, seriesFrom(period, firstDay), period.to)
-  const dayTotals = new Map<string, number>()
-  for (const point of series)
-    dayTotals.set(point.day, (dayTotals.get(point.day) ?? 0) + Number(point.balance))
-  const days = [...dayTotals.keys()].sort()
-  const wealthStart = dayTotals.get(days[0]!) ?? 0
-  const wealthEnd = dayTotals.get(days[days.length - 1]!) ?? wealth
+  const series = await dailyBalance(context, { from: period.from, to: period.to, declaredOnly: true })
+  // Not what the curves gained: they lose the money a purchase invests, which
+  // the person still owns.
+  const [firstPoint, lastPoint] = [series[0], series.at(-1)]
+  const gained =
+    firstPoint && lastPoint && firstPoint.day !== lastPoint.day
+      ? await wealthChange(context, { from: firstPoint.day, to: lastPoint.day })
+      : null
 
   const expenseNet = Number(totals.expenseNet)
   const expenseGross = Number(totals.expenseGross)
@@ -188,17 +176,12 @@ export default async function OverviewPage({
   // A statement whose debit is expected by now waits for its day to be stated,
   // which is done on the card's page: one line per card, leading there.
   const statementsDue = cards
-    .map((card) => ({ card, waiting: card.pending.filter((s) => s.dueOn <= now) }))
+    .map((card) => ({ card, waiting: card.pending.filter((s) => s.toValidate) }))
     .filter(({ waiting }) => waiting.length > 0)
   const claims = advances.reduce((sum, a) => sum + a.remaining, 0)
 
-  const staleChecks = accounts
-    .map((account, i) => ({ account, check: checks[i] }))
-    .filter(({ account, check }) => {
-      if (account.closedOn) return false
-      if (!check) return true
-      return check.openGap !== 0 || daysBetween(check.check.checkedOn, now) > STALE_CHECK_DAYS
-    })
+  const openGap = ({ lastCheck }: (typeof accounts)[number]) => Number(lastCheck?.openGap.amount ?? 0)
+  const staleChecks = accounts.filter((a) => !a.closedOn && (a.stale || openGap(a) !== 0))
 
   const monthlyRows = monthly.map((m) => ({
     month: m.month,
@@ -237,7 +220,7 @@ export default async function OverviewPage({
             label={t('wealth.label')}
             value={wealth}
             href="/accounts?from=overview"
-            delta={days.length > 1 ? { value: Math.round(wealthEnd - wealthStart), label: '' } : undefined}
+            delta={gained ? { value: Math.round(Number(gained.amount)), label: '' } : undefined}
             note={wealthNote}
           />
           <Block
@@ -248,7 +231,11 @@ export default async function OverviewPage({
           >
             <BalanceChart
               lines={accounts.filter((a) => !a.closedOn).map((a) => ({ id: a.id, name: a.name }))}
-              rows={series.map((r) => ({ day: r.day, lineId: r.accountId, balance: Number(r.balance) }))}
+              rows={series.map((r) => ({
+                day: r.day,
+                lineId: r.accountId,
+                balance: Number(r.balance.amount),
+              }))}
               today={now}
             />
           </Block>
@@ -332,7 +319,7 @@ export default async function OverviewPage({
                 title={t('todo.statements', { count: waiting.length, card: card.name })}
                 detail={t('todo.statementsDetail', {
                   amount: format.eur(
-                    waiting.reduce((sum, s) => sum + Number(s.amount), 0),
+                    waiting.reduce((sum, s) => sum + Number(s.amount.amount), 0),
                     2,
                   ),
                   date: format.date(waiting[0]!.dueOn),
@@ -346,13 +333,16 @@ export default async function OverviewPage({
                 title={t('todo.checks', { count: staleChecks.length })}
                 detail={staleChecks
                   .slice(0, 3)
-                  .map(({ account, check }) =>
-                    check
-                      ? check.openGap !== 0
-                        ? t('todo.checkGap', { account: account.name, amount: format.eur(check.openGap, 2) })
+                  .map((account) =>
+                    account.lastCheck
+                      ? openGap(account) !== 0
+                        ? t('todo.checkGap', {
+                            account: account.name,
+                            amount: format.eur(openGap(account), 2),
+                          })
                         : t('todo.checkedAgo', {
                             account: account.name,
-                            when: format.freshness(check.check.checkedOn, now),
+                            when: format.freshness(account.lastCheck.checkedOn, now),
                           })
                       : t('todo.neverChecked', { account: account.name }),
                   )

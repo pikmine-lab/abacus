@@ -1,7 +1,10 @@
-import { listAccounts } from '@abacus/core/services/accounts'
-import { listActors } from '@abacus/core/services/actors'
-import { listCards } from '@abacus/core/services/cards'
-import { listActivities, listCategories } from '@abacus/core/services/catalog'
+import {
+  accounts as accountsOf,
+  cards as cardsOf,
+  categories as categoriesOf,
+  listActors,
+} from '@abacus/application'
+import { listActivities } from '@abacus/core/services/catalog'
 import {
   COMMITMENT_SORTS,
   type CommitmentSortField,
@@ -46,7 +49,8 @@ export default async function RecurringExpensesPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const { userId, today: now } = await requestContext()
+  const context = await requestContext()
+  const { userId, today: now } = context
   const params = await searchParams
   const { error } = params
   const t = await getTranslations('recurring')
@@ -70,16 +74,16 @@ export default async function RecurringExpensesPage({
   const subscriptionSort = sorter('subscriptions', COMMITMENT_SORTS, DEFAULT_COMMITMENT_SORT, params)
   const financingSort = sorter('financings', COMMITMENT_SORTS, DEFAULT_FINANCING_SORT, params)
 
-  const [commitments, pending, accounts, actors, categories, activities, cards] = await Promise.all([
+  const [commitments, pending, accounts, { actors }, categories, activities, cards] = await Promise.all([
     // Ended ones included, cancelled or paid off: a subscription's history is
     // the point of the event log, and "what did I cut this year" is a real question.
     listCommitmentsWithProgress(userId, false),
     pendingOccurrences(userId),
-    listAccounts(userId),
-    listActors(userId),
-    listCategories(userId),
+    accountsOf(context, {}),
+    listActors(context, {}),
+    categoriesOf(context, {}),
     listActivities(userId),
-    listCards(userId),
+    cardsOf(context, {}),
   ])
 
   // A scheduled placement leaves an account like a subscription does, and it is

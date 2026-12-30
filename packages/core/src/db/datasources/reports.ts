@@ -1,6 +1,5 @@
 import type { Reading } from '../../domain/types.ts'
 import type { Executor } from '../client.ts'
-import { debitedOnly } from './cards.ts'
 
 /**
  * The period clause of an analysis, in the reading it was asked for.
@@ -125,81 +124,6 @@ function ledger(tx: Executor, userId: string, from: string, to: string, reading:
       left join activity_net a on a.window_start = c.window_start and a.activity_id = c.activity_id
     )
   `
-}
-
-export interface BalancePoint {
-  day: string
-  accountId: string
-  balance: string
-}
-
-/**
- * Daily balance of every open account over a period: what the account already
- * held on its opening day, plus the running sum of all movements up to each
- * day. One query; the chart layer does no arithmetic.
- *
- * The window is honoured exactly as asked, days before the account opened
- * included (it holds nothing there, which is what an opening says). Choosing a
- * sensible `from` is the caller's job: see `firstDeclaredDay`.
- *
- * No reading to pick here, and there never will be one: a balance is the money
- * on the account on that day, so it sums settlement days and nothing else.
- *
- * Given an account, only its own balance is built.
- */
-export async function balanceSeries(
-  tx: Executor,
-  userId: string,
-  from: string,
-  to: string,
-  accountId?: string,
-): Promise<BalancePoint[]> {
-  return await tx<BalancePoint[]>`
-    with days as (
-      select generate_series(${from}::date, ${to}::date, interval '1 day')::date as day
-    ),
-    flows as (
-      select f.account_id, f.happened_on, sum(f.delta) as delta
-      -- A deferred card's purchase moves no balance until its debit is stated.
-      from (
-        select m.source_account_id as account_id, m.happened_on, -m.amount as delta
-        from movement m where m.user_id = ${userId} and m.source_account_id is not null and ${debitedOnly(tx, 'm')}
-        union all
-        select m.target_account_id, m.happened_on, m.amount
-        from movement m where m.user_id = ${userId} and m.target_account_id is not null and ${debitedOnly(tx, 'm')}
-      ) f
-      group by f.account_id, f.happened_on
-    )
-    select d.day, a.id as account_id,
-           (case when a.opened_on <= d.day then a.opening_balance else 0 end
-            + coalesce(sum(fl.delta) filter (where fl.happened_on <= d.day), 0))::numeric(14,2) as balance
-    from days d
-    cross join account a
-    left join flows fl on fl.account_id = a.id
-    where a.user_id = ${userId} and a.closed_on is null ${accountId ? tx`and a.id = ${accountId}` : tx``}
-    group by d.day, a.id
-    order by d.day
-  `
-}
-
-/**
- * Day the declared history starts, or null when nothing is declared. Views
- * that offer an open-ended period ("everything") clamp their window to it, so
- * a series does not start at the epoch.
- *
- * An account taken over with what it already held starts on its opening day,
- * before any movement: cutting the window at the first movement would hide the
- * plateau the opening draws, which is the whole account until then. An opening
- * of zero draws no plateau, so it does not stretch the window.
- */
-export async function firstDeclaredDay(tx: Executor, userId: string): Promise<string | null> {
-  const [row] = await tx<{ day: string | null }[]>`
-    select least(
-      (select min(happened_on) from movement where user_id = ${userId}),
-      (select min(opened_on) from account where user_id = ${userId} and opening_balance <> 0)
-    ) as day
-  `
-  return row?.day ?? null
 }
 
 export type BreakdownGroup = 'category' | 'actor' | 'activity' | 'categoryGroup'

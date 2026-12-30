@@ -1,3 +1,6 @@
+import { accountEntries } from './entries/accounts.ts'
+import { actorEntries } from './entries/actors.ts'
+import { movementEntries } from './entries/movements.ts'
 import type { Entry } from './entry.ts'
 import { setLanguage } from './gestures/preferences.language.ts'
 import { setRankingView } from './gestures/preferences.ranking-view.ts'
@@ -10,7 +13,7 @@ import { preferences } from './queries/preferences.ts'
 /**
  * What a person can do and read, one entry per gesture and per query: the only
  * way in for the web app and the MCP server. The log comes with it, for what
- * an interface does around an entry.
+ * an interface does around an entry, and so does what both run when they start.
  */
 export type { Preferences } from '@abacus/identity'
 export {
@@ -23,6 +26,9 @@ export {
   type TimeZone,
 } from '@abacus/platform'
 export { contextFor } from './context.ts'
+export * from './entries/accounts.ts'
+export * from './entries/actors.ts'
+export * from './entries/movements.ts'
 export {
   type Access,
   type Context,
@@ -32,6 +38,7 @@ export {
   type Scope,
 } from './entry.ts'
 export type { Amount } from './fields.ts'
+export { catchUpCashEntries } from './maintenance/cash-entries.ts'
 export type { InstrumentVenue } from './queries/instrument.venues.ts'
 export type { InstrumentHit } from './queries/instruments.search.ts'
 export {
@@ -53,4 +60,7 @@ export const entries: readonly Entry[] = [
   setTimeZone,
   searchInstruments,
   instrumentVenues,
+  ...accountEntries,
+  ...movementEntries,
+  ...actorEntries,
 ]

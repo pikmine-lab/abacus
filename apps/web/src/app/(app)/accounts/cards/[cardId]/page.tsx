@@ -1,10 +1,12 @@
+import {
+  accounts as accountsOf,
+  cardStatements,
+  cards as cardsOf,
+  categories as categoriesOf,
+  listActors,
+} from '@abacus/application'
 import type { Movement } from '@abacus/core/domain'
-import { isValidOn } from '@abacus/core/domain/card'
-import { addPeriod, endOfMonth } from '@abacus/core/domain/period'
-import { listAccounts } from '@abacus/core/services/accounts'
-import { listActors } from '@abacus/core/services/actors'
-import { cardStatements, listCards } from '@abacus/core/services/cards'
-import { listActivities, listCategories } from '@abacus/core/services/catalog'
+import { listActivities } from '@abacus/core/services/catalog'
 import { listCommitmentsWithProgress, monthlyEquivalentEur } from '@abacus/core/services/commitments'
 import { listMovements } from '@abacus/core/services/movements'
 import { notFound } from 'next/navigation'
@@ -30,29 +32,31 @@ export const dynamic = 'force-dynamic'
  * the page, since they are what a renewed card has to be given again.
  */
 export default async function CardPage({ params }: { params: Promise<{ cardId: string }> }) {
-  const { userId, today: now } = await requestContext()
+  const context = await requestContext()
+  const { userId, today: now } = context
   const { cardId } = await params
   const [t, format] = await Promise.all([getTranslations('accounts'), getFormat()])
   // "le 25", or "en fin de mois" for the 31st, which is how a bank says it.
   const day = (d: number) => (d === 31 ? t('card.monthEnd') : t('card.day', { day: d }))
 
-  const cards = await listCards(userId)
+  const cards = await cardsOf(context, {})
   const card = cards.find((c) => c.id === cardId)
   // An id that designates nothing for this user is a 404, never someone
   // else's card: the lookup is scoped to them before anything is read.
   if (!card) notFound()
   const deferred = card.debitMode === 'deferred'
 
-  const [accounts, actors, categories, activities, movements, statements, commitments] = await Promise.all([
-    listAccounts(userId),
-    listActors(userId),
-    listCategories(userId),
-    listActivities(userId),
-    // Capped until movements paginate (#31).
-    listMovements(userId, { cardId, limit: 1000 }),
-    deferred ? cardStatements(userId, cardId) : Promise.resolve([]),
-    listCommitmentsWithProgress(userId),
-  ])
+  const [accounts, { actors }, categories, activities, movements, { statements }, commitments] =
+    await Promise.all([
+      accountsOf(context, {}),
+      listActors(context, {}),
+      categoriesOf(context, {}),
+      listActivities(userId),
+      // Capped until movements paginate (#31).
+      listMovements(userId, { cardId, limit: 1000 }),
+      deferred ? cardStatements(context, { cardId }) : Promise.resolve({ statements: [] }),
+      listCommitmentsWithProgress(userId),
+    ])
   const account = accounts.find((a) => a.id === card.accountId)
   const actorName = new Map(actors.map((a) => [a.id, a.name]))
   const categoryName = new Map(categories.map((c) => [c.id, c.name]))
@@ -65,17 +69,9 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
   const billed = commitments.filter((c) => c.cardId === cardId)
 
   const purchaseDay = (m: Movement) => m.purchasedOn ?? m.happenedOn
-  const signed = (m: Movement) => (m.kind === 'income' ? -Number(m.amount) : Number(m.amount))
-  // What it paid this month, by the day of each purchase: the question a card
-  // is asked about, whatever day the bank debits it.
   const month = now.slice(0, 7)
-  const paidThisMonth = movements
-    .filter((m) => purchaseDay(m).startsWith(month))
-    .reduce((sum, m) => sum + signed(m), 0)
-  const owed = card.pending.reduce((sum, s) => sum + Number(s.amount), 0)
   const nextDebit = card.pending[0]
-  const expired = !isValidOn(card, now)
-  const expiring = !expired && endOfMonth(card.expiryMonth) <= endOfMonth(addPeriod(now, 'month', 1))
+  const { expired, expiring } = card
 
   const row = (m: Movement) => {
     const income = m.kind === 'income'
@@ -167,7 +163,7 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
               <Figure
                 hero
                 label={t('cardPage.toDebit')}
-                value={owed}
+                value={Number(card.owed.amount)}
                 decimals={2}
                 // The total spans every statement still owed: the note dates the
                 // first debit, and says it is only part of the total when it is.
@@ -176,7 +172,7 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
                   nextDebit &&
                   (card.pending.length > 1
                     ? t('cardPage.partOfTotal', {
-                        amount: format.eur(Number(nextDebit.amount), 2),
+                        amount: format.eur(Number(nextDebit.amount.amount), 2),
                         date: format.date(nextDebit.dueOn),
                       })
                     : t('card.debitExpected', { date: format.date(nextDebit.dueOn) }))
@@ -186,7 +182,7 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
             <Figure
               hero={!deferred}
               label={t('cardPage.paidIn', { month: format.dateAs(`${month}-01`, { month: 'long' }) })}
-              value={paidThisMonth}
+              value={Number(card.paidThisMonth.amount)}
               decimals={2}
               note={t('cardPage.byPurchaseDate')}
             />
@@ -200,7 +196,7 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
             ) : (
               <div className="flex flex-col divide-y divide-border/70 border-b border-border">
                 {statements.map((statement) => {
-                  const closed = statement.cutOffOn < now
+                  const { closed } = statement
                   const purchases = movements
                     .filter((m) => m.cardStatementId === statement.id)
                     .sort((a, b) => purchaseDay(b).localeCompare(purchaseDay(a)))
@@ -210,7 +206,7 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
                     ? t('cardPage.debitedOn', { date: format.date(statement.debitedOn) })
                     : !closed
                       ? null
-                      : statement.dueOn <= now
+                      : statement.toValidate
                         ? t('cardPage.debitExpectedToValidate', { date: format.date(statement.dueOn) })
                         : t('card.debitExpected', { date: format.date(statement.dueOn) })
                   return (
@@ -234,7 +230,7 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
                       figures={
                         <>
                           <span className="font-mono text-[14px] font-semibold tabular">
-                            −{format.eur(Number(statement.amount), 2)}
+                            −{format.eur(Number(statement.amount.amount), 2)}
                           </span>
                           {closed && (
                             <ValidateStatement
@@ -244,11 +240,11 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
                                 cutOffOn: statement.cutOffOn,
                                 dueOn: statement.dueOn,
                                 debitedOn: statement.debitedOn,
-                                amount: Number(statement.amount),
+                                amount: Number(statement.amount.amount),
                                 purchases: statement.purchases,
                               }}
                               today={now}
-                              urgent={!statement.debitedOn && statement.dueOn <= now}
+                              urgent={statement.toValidate}
                             />
                           )}
                         </>

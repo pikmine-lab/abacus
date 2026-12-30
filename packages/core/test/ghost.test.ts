@@ -1,18 +1,9 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import type { DomainError } from '../src/domain/errors.ts'
-import { createAccount } from '../src/services/accounts.ts'
-import { createActor } from '../src/services/actors.ts'
-import { createAdjustment, recordBalanceCheck } from '../src/services/balanceChecks.ts'
-import {
-  correctMovement,
-  declareMovement,
-  listMovements,
-  refundShare,
-  selectionTotals,
-} from '../src/services/movements.ts'
-import { balanceSeries, flowTotals, monthlyFlows, spendingBreakdown } from '../src/services/reports.ts'
+import { correctMovement, listMovements, refundShare, selectionTotals } from '../src/services/movements.ts'
+import { flowTotals, monthlyFlows, spendingBreakdown } from '../src/services/reports.ts'
 import { seedUser, setupDb, shareOf, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor, declareMovement } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
@@ -58,113 +49,6 @@ test('a ghost movement enters no analysis, in either reading', async () => {
     const [month] = await monthlyFlows(user, '2026-08-01', '2026-08-31', reading)
     assert.equal(month!.income, '0.00', reading)
   }
-})
-
-test('a ghost movement is still money on the account, so the check sees it', async () => {
-  const user = await seedUser()
-  const { account, insurer } = await fixture(user)
-
-  await declareMovement(user, {
-    happenedOn: '2026-08-12',
-    amount: 3200,
-    sourceActorId: insurer.id,
-    targetAccountId: account.id,
-    ghost: true,
-  })
-
-  const series = await balanceSeries(user, '2026-08-12', '2026-08-12')
-  assert.equal(series.find((p) => p.accountId === account.id)!.balance, '3200.00')
-  // The bank says 3200 too: a check that skipped ghosts would report a gap
-  // here, and would miss a genuinely forgotten entry elsewhere.
-  const check = await recordBalanceCheck(user, account.id, 3200, '2026-08-12')
-  assert.equal(check.gap, 0)
-})
-
-test('an internal transfer cannot be a ghost, and drops the flag when it becomes one', async () => {
-  const user = await seedUser()
-  const { account, savings, shop } = await fixture(user)
-
-  await assert.rejects(
-    declareMovement(user, {
-      happenedOn: '2026-08-12',
-      amount: 500,
-      sourceAccountId: account.id,
-      targetAccountId: savings.id,
-      ghost: true,
-    }),
-    (e: DomainError) => e.code === 'transfer_is_never_ghost',
-  )
-
-  // Declared as an expense by mistake: the flag goes with the nature it had.
-  const movement = await declareMovement(user, {
-    happenedOn: '2026-08-12',
-    amount: 500,
-    sourceAccountId: account.id,
-    targetActorId: shop.id,
-    ghost: true,
-  })
-  const fixed = await correctMovement(user, movement.id, {
-    sourceAccountId: account.id,
-    targetAccountId: savings.id,
-    sourceActorId: null,
-    targetActorId: null,
-  })
-  assert.equal(fixed.kind, 'transfer')
-  assert.equal(fixed.ghost, false)
-})
-
-test('a movement is marked and unmarked after the fact, and a date fix keeps the mark', async () => {
-  const user = await seedUser()
-  const { account, insurer } = await fixture(user)
-
-  const movement = await declareMovement(user, {
-    happenedOn: '2026-08-12',
-    amount: 3200,
-    sourceActorId: insurer.id,
-    targetAccountId: account.id,
-  })
-  assert.equal(movement.ghost, false)
-  assert.equal((await flowTotals(user, '2026-08-01', '2026-08-31')).income, '3200.00')
-
-  const hidden = await correctMovement(user, movement.id, { ghost: true })
-  assert.equal(hidden.ghost, true)
-  assert.equal((await flowTotals(user, '2026-08-01', '2026-08-31')).income, '0.00')
-
-  // Correcting something else keeps what was stated on purpose.
-  const moved = await correctMovement(user, movement.id, { happenedOn: '2026-08-14' })
-  assert.equal(moved.ghost, true)
-
-  const back = await correctMovement(user, movement.id, { ghost: false })
-  assert.equal(back.ghost, false)
-  assert.equal((await flowTotals(user, '2026-08-01', '2026-08-31')).income, '3200.00')
-})
-
-test('a balance adjustment counts in the analysis unless it is declared a ghost', async () => {
-  const user = await seedUser()
-  const { account, shop } = await fixture(user)
-  const unknown = await createActor(user, { name: 'Unknown' })
-
-  await declareMovement(user, {
-    happenedOn: '2026-08-01',
-    amount: 100,
-    sourceAccountId: account.id,
-    targetActorId: shop.id,
-  })
-  // The bank is 50 lower than the books: outflows are missing.
-  const check = await recordBalanceCheck(user, account.id, -150, '2026-08-20')
-  assert.equal(check.gap, -50)
-
-  const counted = await createAdjustment(user, check.check.id, { actorId: unknown.id })
-  assert.equal(counted.ghost, false)
-  assert.equal((await flowTotals(user, '2026-08-01', '2026-08-31')).expenseGross, '150.00')
-
-  // The same gap again, told as a regularisation that explains nothing.
-  const second = await recordBalanceCheck(user, account.id, -200, '2026-08-25')
-  const ghost = await createAdjustment(user, second.check.id, { actorId: unknown.id, ghost: true })
-  assert.equal(ghost.ghost, true)
-  assert.equal((await flowTotals(user, '2026-08-01', '2026-08-31')).expenseGross, '150.00')
-  // And the account still says what the bank says.
-  assert.equal((await recordBalanceCheck(user, account.id, -200, '2026-08-26')).gap, 0)
 })
 
 test('the movement list still shows a ghost, its totals no longer count it', async () => {

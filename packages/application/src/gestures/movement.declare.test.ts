@@ -1,0 +1,566 @@
+import assert from 'node:assert/strict'
+import { after, afterEach, beforeEach, mock, test } from 'node:test'
+import { closeActivity, createActivity, setActivityAccounts } from '@abacus/core/services/catalog'
+import { listMovements } from '@abacus/core/services/movements'
+import { flowTotals } from '@abacus/core/services/reports'
+import { closeDb, db, inTransaction } from '@abacus/platform'
+import { assertTestDatabase } from '@abacus/test-harness/database'
+import {
+  accounts,
+  type Context,
+  cardStatements,
+  contextFor,
+  createAccount,
+  createActor,
+  createCard,
+  dailyBalance,
+  declareMovement,
+  listActors,
+  Refusal,
+  type RefusalCode,
+  recordBalanceCheck,
+  setTimeZone,
+  validateStatement,
+} from '../index.ts'
+
+assertTestDatabase(process.env.DATABASE_URL ?? 'postgresql://unset/')
+
+const empty = () =>
+  inTransaction(async (tx) => {
+    // Emptying auth_user names every table it empties.
+    await tx`set local client_min_messages = warning`
+    await tx`truncate auth_user cascade`
+  })
+
+let person: Context
+let stranger: Context
+let userId: string
+
+beforeEach(async () => {
+  await empty()
+  for (const id of ['first', 'second'])
+    await db()`
+      insert into auth_user (id, name, email, "emailVerified") values (${id}, ${id}, ${`${id}@test.local`}, true)
+    `
+  person = await contextFor('first')
+  stranger = await contextFor('second')
+  userId = person.userId
+})
+afterEach(() => mock.timers.reset())
+after(async () => {
+  await empty()
+  await closeDb()
+})
+
+const refusal = (code: RefusalCode) => (error: unknown) => error instanceof Refusal && error.code === code
+
+const accountOf = (name: string, behavior: 'payment' | 'savings' = 'payment') =>
+  createAccount(person, { name, behavior })
+
+/** Declares, and gives the movement alone. */
+const declared = async (input: Parameters<typeof declareMovement>[1]) =>
+  (await declareMovement(person, input)).movement
+
+/** Who the person knows, by name. */
+const known = async () => (await listActors(person, {})).actors.map(({ name }) => name).sort()
+
+/** An account opened on 1000 euros, its card cut off on the 25th and debited on the last working day. */
+async function deferredCard() {
+  const checking = await createAccount(person, {
+    name: 'Checking',
+    behavior: 'payment',
+    openingBalance: '1000',
+    openedOn: '2026-01-01',
+  })
+  const card = await createCard(person, {
+    name: 'Gold',
+    accountId: checking.id,
+    expiryMonth: '2029-09',
+    debitMode: 'deferred',
+    statementDay: 25,
+    statementShift: 'none',
+    debitDay: 31,
+    debitShift: 'previous',
+  })
+  const shop = await createActor(person, { name: 'Shop' })
+  return { checking, card, shop }
+}
+
+test('a movement is given back whole, with the actors it created', async () => {
+  const checking = await accountOf('Checking')
+  const { movement, createdActors } = await declareMovement(person, {
+    happenedOn: '2026-02-01',
+    amount: '12.345',
+    sourceAccountId: checking.id,
+    targetActor: { name: ' Bakery ', create: true },
+    accrualMonth: '2026-01',
+    note: 'bread',
+  })
+  const [bakery] = (await listActors(person, {})).actors
+  assert.deepEqual(movement, {
+    id: movement.id,
+    kind: 'expense',
+    happenedOn: '2026-02-01',
+    purchasedOn: null,
+    awaitingDebit: false,
+    amount: { amount: '12.35', currency: 'EUR' },
+    original: null,
+    vat: null,
+    sourceAccountId: checking.id,
+    sourceActorId: null,
+    targetAccountId: null,
+    targetActorId: bakery?.id,
+    categoryId: null,
+    cardId: null,
+    note: 'bread',
+    accrualMonth: '2026-01',
+    ghost: false,
+    activityId: null,
+    invoiceId: null,
+    commitmentId: null,
+    reservesCommitmentId: null,
+    refundsShareId: null,
+    balanceCheckId: null,
+  })
+  assert.deepEqual(createdActors, [{ id: bakery?.id, name: 'Bakery' }])
+})
+
+test('only a name nobody answers to creates an actor, once however often it is said', async () => {
+  const checking = await accountOf('Checking')
+  const shop = await createActor(person, { name: 'Shop' })
+  const { movement, createdActors } = await declareMovement(person, {
+    happenedOn: '2026-02-01',
+    amount: '90',
+    sourceAccountId: checking.id,
+    targetActor: { name: 'SHOP', create: true },
+    refundShares: [
+      { debtor: { name: 'Alex', create: true }, amount: '30' },
+      { debtor: { name: 'Sam', create: true }, amount: '30' },
+    ],
+  })
+  assert.equal(movement.targetActorId, shop.id)
+  assert.deepEqual(
+    createdActors.map(({ name }) => name),
+    ['Alex', 'Sam'],
+  )
+
+  const again = await declareMovement(person, {
+    happenedOn: '2026-02-02',
+    amount: '90',
+    sourceAccountId: checking.id,
+    targetActor: { name: 'Kim', create: true },
+    refundShares: [{ debtor: { name: 'kim', create: true }, amount: '30' }],
+  })
+  assert.deepEqual(
+    again.createdActors.map(({ id, name }) => ({ id, name })),
+    [{ id: again.movement.targetActorId, name: 'Kim' }],
+  )
+  assert.deepEqual(await known(), ['Alex', 'Kim', 'Sam', 'Shop'])
+})
+
+test('a refused declaration leaves no movement, and none of the actors it had created', async () => {
+  const checking = await accountOf('Checking')
+  const expense = { happenedOn: '2026-02-01', amount: '30', sourceAccountId: checking.id }
+  const shop = { name: 'Shop', create: true }
+  const refused = (input: Partial<Parameters<typeof declareMovement>[1]>, code: RefusalCode) =>
+    assert.rejects(declareMovement(person, { ...expense, targetActor: shop, ...input }), refusal(code), code)
+
+  // By the ledger, once the counterparty exists.
+  await refused({ categoryId: checking.id }, 'category_not_found')
+  // By packages/core, once the debtors exist too.
+  await refused(
+    { refundShares: [{ debtor: { name: 'Alex', create: true }, amount: '31' }] },
+    'advance_amount_too_large',
+  )
+  // By the second name, once the first exists.
+  await refused(
+    { refundShares: [{ debtor: { name: 'Alex', create: false }, amount: '10' }] },
+    'actor_unknown',
+  )
+
+  assert.deepEqual(await known(), [])
+  assert.deepEqual(await listMovements(userId), [])
+})
+
+test('a refused link leaves no statement on the card either', async () => {
+  const { checking, card, shop } = await deferredCard()
+  await assert.rejects(
+    declared({
+      happenedOn: '2026-03-10',
+      amount: '120',
+      sourceAccountId: checking.id,
+      targetActor: { id: shop.id },
+      cardId: card.id,
+      vatAmount: '20',
+    }),
+    refusal('vat_needs_registered_activity'),
+  )
+  assert.deepEqual((await cardStatements(person, { cardId: card.id })).statements, [])
+})
+
+test('what cannot be read is refused by its own code, and nothing is written', async () => {
+  const checking = await accountOf('Checking')
+  const expense = {
+    happenedOn: '2026-02-01',
+    amount: '30',
+    sourceAccountId: checking.id,
+    targetActor: { name: 'Shop', create: true },
+  }
+  const unreadable: [Partial<Parameters<typeof declareMovement>[1]>, RefusalCode][] = [
+    [{ happenedOn: '2026-02-31' }, 'bad_day'],
+    [{ sourceAccountId: 'checking' }, 'invalid_input'],
+    [{ targetActor: { name: ' ', create: true } }, 'invalid_input'],
+    [{ amount: 'a lot' }, 'bad_amount'],
+    [{ amount: '0' }, 'bad_amount'],
+    [{ amount: '-3' }, 'bad_amount'],
+    [{ amount: '12345678901' }, 'bad_amount'],
+    // Read, then nothing is left of them once rounded, or too much.
+    [{ amount: '0.001' }, 'bad_amount'],
+    [{ amount: '9999999999.999' }, 'bad_amount'],
+    [{ currency: 'DOLLARS' }, 'bad_currency'],
+    [{ vatAmount: 'some' }, 'vat_outside_amount'],
+    [{ accrualMonth: '2026-13' }, 'bad_month'],
+  ]
+  for (const [input, code] of unreadable)
+    await assert.rejects(
+      declareMovement(person, { ...expense, ...input }),
+      refusal(code),
+      JSON.stringify(input),
+    )
+  assert.deepEqual(await known(), [])
+  assert.deepEqual(await listMovements(userId), [])
+})
+
+test('nothing of someone else can be named', async () => {
+  const checking = await accountOf('Checking')
+  const theirs = await createActor(stranger, { name: 'Theirs' })
+  const expense = { happenedOn: '2026-02-01', amount: '30', sourceAccountId: checking.id }
+
+  await assert.rejects(
+    declareMovement(person, { ...expense, targetActor: { id: theirs.id } }),
+    refusal('actor_not_found'),
+  )
+  await assert.rejects(
+    declareMovement(stranger, { ...expense, targetActor: { id: theirs.id } }),
+    refusal('account_not_found'),
+  )
+  // The same name is someone else for each of them.
+  const { createdActors } = await declareMovement(person, {
+    ...expense,
+    targetActor: { name: 'Theirs', create: true },
+  })
+  assert.equal(createdActors.length, 1)
+  assert.notEqual(createdActors[0]?.id, theirs.id)
+})
+
+test('a movement said to be about no month counts in the month of its day', async () => {
+  const checking = await accountOf('Checking')
+  const movement = await declared({
+    happenedOn: '2026-02-01',
+    amount: '30',
+    sourceAccountId: checking.id,
+    targetActor: { name: 'Shop', create: true },
+    accrualMonth: null,
+  })
+  assert.equal(movement.accrualMonth, null)
+})
+
+test('inherits the activity from the external actor at write time, overridable', async () => {
+  const checking = await accountOf('Checking')
+  const freelance = await createActivity(userId, { name: 'Freelance' })
+  const client = await createActor(person, { name: 'ACME', activityId: freelance.id })
+
+  const inherited = await declared({
+    happenedOn: '2026-02-01',
+    amount: '1200',
+    sourceActor: { id: client.id },
+    targetAccountId: checking.id,
+  })
+  const overridden = await declared({
+    happenedOn: '2026-02-02',
+    amount: '50',
+    sourceActor: { id: client.id },
+    targetAccountId: checking.id,
+    activityId: null,
+  })
+
+  assert.equal(inherited.activityId, freelance.id)
+  assert.equal(overridden.activityId, null)
+})
+
+test('inherits the activity from the account when the actor carries none', async () => {
+  const activity = await createActivity(userId, { name: 'Conseil', kind: 'business' })
+  const pro = await accountOf('Pro')
+  await setActivityAccounts(userId, activity.id, [pro.id])
+  const personal = await accountOf('Perso')
+  const supplier = await createActor(person, { name: 'Fournisseur' })
+  const client = await createActor(person, { name: 'Client', activityId: activity.id })
+
+  // The account an expense left and the account an income reached each pass
+  // their activity on; the actor still wins when it carries one.
+  const expense = await declared({
+    happenedOn: '2026-03-01',
+    amount: '40',
+    sourceAccountId: pro.id,
+    targetActor: { id: supplier.id },
+  })
+  const income = await declared({
+    happenedOn: '2026-03-02',
+    amount: '900',
+    sourceActor: { id: supplier.id },
+    targetAccountId: pro.id,
+  })
+  const fromPersonal = await declared({
+    happenedOn: '2026-03-03',
+    amount: '900',
+    sourceActor: { id: client.id },
+    targetAccountId: personal.id,
+  })
+  assert.equal(expense.activityId, activity.id)
+  assert.equal(income.activityId, activity.id)
+  assert.equal(fromPersonal.activityId, activity.id)
+
+  // Paying oneself is a transfer between the activity's account and a personal
+  // one: it belongs to neither side, so it inherits nothing.
+  const draw = await declared({
+    happenedOn: '2026-03-04',
+    amount: '500',
+    sourceAccountId: pro.id,
+    targetAccountId: personal.id,
+  })
+  assert.equal(draw.activityId, null)
+
+  // And an explicit null still means "none", against both inheritances.
+  const excluded = await declared({
+    happenedOn: '2026-03-05',
+    amount: '15',
+    sourceAccountId: pro.id,
+    targetActor: { id: supplier.id },
+    activityId: null,
+  })
+  assert.equal(excluded.activityId, null)
+})
+
+test('a shared account designates no activity, and the movement waits to be told', async () => {
+  const conseil = await createActivity(userId, { name: 'Conseil', kind: 'business' })
+  const photo = await createActivity(userId, { name: 'Photo', kind: 'business' })
+  const shared = await accountOf('Courant')
+  await setActivityAccounts(userId, conseil.id, [shared.id])
+  await setActivityAccounts(userId, photo.id, [shared.id])
+  const supplier = await createActor(person, { name: 'Fournisseur' })
+  const expense = { amount: '40', sourceAccountId: shared.id, targetActor: { id: supplier.id } }
+
+  // Two activities live here, so the account says nothing: guessing one of
+  // them would file the money under whichever was declared first.
+  const undecided = await declared({ ...expense, happenedOn: '2026-03-01' })
+  assert.equal(undecided.activityId, null)
+
+  // Naming it is the correction, and it is the only one.
+  const told = await declared({ ...expense, happenedOn: '2026-03-02', activityId: photo.id })
+  assert.equal(told.activityId, photo.id)
+
+  // The account goes back to designating one as soon as one is left on it.
+  await setActivityAccounts(userId, photo.id, [])
+  const inherited = await declared({ ...expense, happenedOn: '2026-03-03' })
+  assert.equal(inherited.activityId, conseil.id)
+})
+
+test('refuses a movement dated after the activity closed', async () => {
+  const activity = await createActivity(userId, { name: 'Conseil', kind: 'business' })
+  const account = await accountOf('Courant')
+  const client = await createActor(person, { name: 'Client', activityId: activity.id })
+  await closeActivity(userId, activity.id, '2026-06-30')
+  const income = { amount: '900', sourceActor: { id: client.id }, targetAccountId: account.id }
+
+  await assert.rejects(
+    declareMovement(person, { ...income, happenedOn: '2026-07-01' }),
+    refusal('activity_closed'),
+  )
+  // What happened while it was open still declares, and so does what belongs
+  // to no activity: the close is about the activity, not about the account.
+  const inTime = await declared({ ...income, happenedOn: '2026-06-30' })
+  assert.equal(inTime.activityId, activity.id)
+  const later = await declared({ ...income, happenedOn: '2026-07-01', activityId: null })
+  assert.equal(later.activityId, null)
+})
+
+test('a claim needs an amount, an actor, and an expense to sit on', async () => {
+  const account = await accountOf('Checking')
+  const savings = await accountOf('Savings', 'savings')
+  const restaurant = await createActor(person, { name: 'Restaurant' })
+  const friend = await createActor(person, { name: 'Alex' })
+  const base = { happenedOn: '2026-08-22', amount: '30', sourceAccountId: account.id }
+  const debtor = { id: friend.id }
+
+  await assert.rejects(
+    declareMovement(person, {
+      ...base,
+      targetActor: { id: restaurant.id },
+      refundShares: [{ debtor, amount: '' }],
+    }),
+    refusal('advance_needs_amount'),
+  )
+  await assert.rejects(
+    declareMovement(person, {
+      ...base,
+      targetActor: { id: restaurant.id },
+      refundShares: [{ debtor: { name: '', create: true }, amount: '10' }],
+    }),
+    refusal('advance_needs_actor'),
+  )
+  await assert.rejects(
+    declareMovement(person, {
+      ...base,
+      targetActor: { id: restaurant.id },
+      refundShares: [{ debtor, amount: '31' }],
+    }),
+    refusal('advance_amount_too_large'),
+  )
+  // A transfer between owned accounts cannot be owed back by anyone.
+  await assert.rejects(
+    declareMovement(person, {
+      ...base,
+      targetAccountId: savings.id,
+      refundShares: [{ debtor, amount: '10' }],
+    }),
+    refusal('advance_is_expense'),
+  )
+})
+
+test('a deferred purchase belongs to the activity it was bought under, and says whether its debit is stated', async () => {
+  const { checking, card, shop } = await deferredCard()
+  // Closed at the end of June: a purchase of the 26th is debited on July
+  // 31st, after the close, and still belongs to it.
+  const activity = await createActivity(userId, { name: 'Side project' })
+  await closeActivity(userId, activity.id, '2026-06-30')
+  const bought = { sourceAccountId: checking.id, targetActor: { id: shop.id }, cardId: card.id }
+  const purchase = await declared({
+    ...bought,
+    happenedOn: '2026-06-26',
+    amount: '40',
+    activityId: activity.id,
+  })
+  assert.equal(purchase.happenedOn, '2026-07-31')
+  assert.equal(purchase.activityId, activity.id)
+  assert.equal(purchase.awaitingDebit, true)
+  await assert.rejects(
+    declareMovement(person, {
+      ...bought,
+      happenedOn: '2026-07-01',
+      amount: '40',
+      activityId: activity.id,
+    }),
+    refusal('activity_closed'),
+  )
+
+  // Declared after its statement was validated, it is already in the balance.
+  const [stored] = await listMovements(userId)
+  await validateStatement(person, { id: stored?.cardStatementId ?? '', debitedOn: '2026-07-31' })
+  const late = await declared({ ...bought, happenedOn: '2026-07-02', amount: '10' })
+  assert.equal(late.happenedOn, '2026-07-31')
+  assert.equal(late.awaitingDebit, false)
+})
+
+test('a merchant refund comes back through the card, an advance comes back to the account', async () => {
+  const { checking, card, shop } = await deferredCard()
+  const friend = await createActor(person, { name: 'Friend' })
+
+  const merchantRefund = await declared({
+    happenedOn: '2026-09-27',
+    amount: '15',
+    sourceActor: { id: shop.id },
+    targetAccountId: checking.id,
+    cardId: card.id,
+  })
+  assert.equal(merchantRefund.happenedOn, '2026-10-30')
+
+  const advance = await declared({
+    happenedOn: '2026-09-26',
+    amount: '80',
+    sourceAccountId: checking.id,
+    targetActor: { id: shop.id },
+    cardId: card.id,
+    refundShares: [{ debtor: { id: friend.id }, amount: '40' }],
+    refundedNow: true,
+  })
+  const [refund] = await listMovements(userId, { actorId: friend.id })
+  assert.equal(refund?.refundsMovementId, advance.id)
+  assert.equal(refund?.cardId, null)
+  assert.equal(refund?.happenedOn, '2026-09-26')
+
+  await assert.rejects(
+    declareMovement(person, {
+      happenedOn: '2026-09-28',
+      amount: '40',
+      sourceActor: { id: friend.id },
+      targetAccountId: checking.id,
+      refundsMovementId: advance.id,
+      cardId: card.id,
+    }),
+    refusal('refund_has_no_card'),
+  )
+})
+
+test('an attached movement counts in its month for analysis and in its day for balances', async () => {
+  const account = await accountOf('Checking')
+  const employer = await createActor(person, { name: 'Employer' })
+
+  // August's salary, paid on the 2nd of September.
+  await declareMovement(person, {
+    happenedOn: '2026-09-02',
+    amount: '2400',
+    sourceActor: { id: employer.id },
+    targetAccountId: account.id,
+    accrualMonth: '2026-08',
+  })
+
+  const augustCash = await flowTotals(userId, '2026-08-01', '2026-08-31')
+  const augustAccrual = await flowTotals(userId, '2026-08-01', '2026-08-31', 'accrual')
+  assert.equal(augustCash.income, '0.00')
+  assert.equal(augustAccrual.income, '2400.00')
+
+  const septemberCash = await flowTotals(userId, '2026-09-01', '2026-09-30')
+  const septemberAccrual = await flowTotals(userId, '2026-09-01', '2026-09-30', 'accrual')
+  assert.equal(septemberCash.income, '2400.00')
+  assert.equal(septemberAccrual.income, '0.00')
+
+  // The money is still on the account the day it arrived, and not before: no
+  // reading of the analysis moves a euro.
+  const [firstOfSeptember] = await dailyBalance(person, { from: '2026-09-01', to: '2026-09-01' })
+  assert.equal(firstOfSeptember?.balance.amount, '0.00')
+  const check = await recordBalanceCheck(person, {
+    accountId: account.id,
+    declaredBalance: '0',
+    checkedOn: '2026-09-01',
+  })
+  assert.equal(check.gap.amount, '0.00')
+})
+
+test('an expense of the day counts in the balance of the day', async () => {
+  // Already November 1st in Auckland, still October 31st in New York.
+  mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-31T23:30:00Z') })
+  await setTimeZone(person, { timeZone: 'Pacific/Auckland' })
+  const aucklander = await contextFor(userId)
+  const checking = await createAccount(person, {
+    name: 'Checking',
+    behavior: 'payment',
+    openingBalance: '1000',
+    openedOn: '2026-01-01',
+  })
+  const balance = async () =>
+    (await accounts(await contextFor(userId), {})).find(({ id }) => id === checking.id)?.balance.amount
+
+  await declareMovement(aucklander, {
+    happenedOn: aucklander.today,
+    amount: '40',
+    sourceAccountId: checking.id,
+    targetActor: { name: 'Shop', create: true },
+  })
+  const [expense] = await listMovements(userId)
+  assert.equal(expense?.happenedOn, '2026-11-01')
+  assert.equal(await balance(), '960.00')
+
+  // Back where it is still October, that expense has not happened yet.
+  await setTimeZone(aucklander, { timeZone: 'America/New_York' })
+  assert.equal(await balance(), '1000.00')
+})

@@ -1,5 +1,4 @@
-import { contextFor, searchInstruments } from '@abacus/application'
-import { createAccount } from '@abacus/core/services/accounts'
+import { contextFor, createAccount, searchInstruments } from '@abacus/application'
 import {
   assetHistory,
   assetPrices,
@@ -41,11 +40,10 @@ export function investmentsSteps({ user, accountId }: PreparationContext): Parti
 
   return {
     async createInvestmentAccount({ name, opening, openedOn }) {
-      await createAccount({
-        userId: user.id,
+      await createAccount(await contextFor(user.id), {
         name,
         behavior: 'investment',
-        openingBalance: opening ? amountOf(opening) : undefined,
+        openingBalance: opening?.amount,
         openedOn: opening ? (openedOn ?? '2026-01-01') : openedOn,
       })
     },

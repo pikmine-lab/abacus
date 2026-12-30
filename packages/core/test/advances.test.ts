@@ -2,8 +2,6 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import { claimState } from '../src/domain/advance.ts'
 import type { DomainError } from '../src/domain/errors.ts'
-import { createAccount } from '../src/services/accounts.ts'
-import { createActor, mergeActors } from '../src/services/actors.ts'
 import {
   closeShare,
   commitmentShares,
@@ -17,15 +15,10 @@ import {
   editCommitment,
   reviseSchedule,
 } from '../src/services/commitments.ts'
-import {
-  correctMovement,
-  declareMovement,
-  deleteMovement,
-  listMovements,
-  refundShare,
-} from '../src/services/movements.ts'
+import { correctMovement, listMovements, refundShare } from '../src/services/movements.ts'
 import { flowTotals } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor, declareMovement, deleteMovement } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
@@ -39,7 +32,6 @@ async function fixture() {
   const restaurant = await createActor(user, { name: 'Restaurant' })
   const lea = await createActor(user, { name: 'Lea' })
   const marc = await createActor(user, { name: 'Marc' })
-  const sam = await createActor(user, { name: 'Sam' })
   const bill = (
     amount: number,
     shares: { debtorActorId: string; amount: number }[] = [],
@@ -60,7 +52,7 @@ async function fixture() {
       targetAccountId: account.id,
       ...link,
     })
-  return { user, account, restaurant, lea, marc, sam, bill, income }
+  return { user, account, restaurant, lea, marc, bill, income }
 }
 
 test('a bill shared by several people is one expense with one share each, paid back separately', async () => {
@@ -217,19 +209,6 @@ test('dropping a share with refunds turns them back into incomes, by name only',
   // Deleting the bill is refused while a refund still points at one of its shares.
   await income(marc.id, 10, '2026-10-07', { refundsMovementId: dinner.id })
   await assert.rejects(deleteMovement(user, dinner.id), code('refunded_movement'))
-})
-
-test('two people owing on the same bill cannot be merged into one silently', async () => {
-  const { user, lea, marc, sam, bill } = await fixture()
-  await bill(90, [
-    { debtorActorId: lea.id, amount: 30 },
-    { debtorActorId: marc.id, amount: 30 },
-  ])
-  await assert.rejects(mergeActors(user, lea.id, marc.id), code('merge_shares_overlap'))
-  await bill(20, [{ debtorActorId: sam.id, amount: 10 }])
-  await mergeActors(user, lea.id, sam.id)
-  const owed = (await openClaims(user)).filter((c) => c.share.debtorActorId === lea.id)
-  assert.equal(owed.length, 2)
 })
 
 test('a written-off share stops being awaited, the others stay', async () => {

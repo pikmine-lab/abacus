@@ -1,3 +1,5 @@
+import { listAccounts } from '@abacus/ledger'
+import type { CalendarDate } from '@abacus/platform'
 import type {
   Activity,
   ActivityInput,
@@ -10,7 +12,6 @@ import type {
   Threshold,
 } from '../../domain/types.ts'
 import type { Executor } from '../client.ts'
-import { debitedOnly } from './cards.ts'
 
 /**
  * The measures a levy rule computes on: named aggregates over an activity, a
@@ -376,10 +377,7 @@ export interface TreasuryAccount {
 
 /**
  * The money the activity holds on a day, account by account: the balance of
- * the accounts it lives on, read exactly as any balance is (what they held
- * before the ledger began, plus what moved, plus what the cash of an
- * investment account did). A ghost movement counts here, as it counts in every
- * balance: it did touch the account.
+ * the accounts it lives on, as the ledger reads any balance.
  *
  * A shared account counts whole, and it says with whom. Nothing is
  * apportioned: what the other activities owe is taken off further down, once,
@@ -390,30 +388,22 @@ export async function treasuryAccounts(
   scope: ActivityScope,
   on: string,
 ): Promise<TreasuryAccount[]> {
-  return await tx<TreasuryAccount[]>`
-    select a.id, a.name,
-      (case when a.opened_on is null or a.opened_on <= ${on} then a.opening_balance else 0 end
-      + coalesce((
-        select sum(case when m.target_account_id = a.id then m.amount else -m.amount end)
-        from movement m
-        where (m.source_account_id = a.id or m.target_account_id = a.id) and m.happened_on <= ${on}
-          and ${debitedOnly(tx, 'm')}
-      ), 0)
-      + coalesce((
-        select sum(case when o.type in ('sell', 'dividend') then o.amount else -o.amount end)
-        from investment_operation o
-        where o.account_id = a.id and o.operated_on <= ${on}
-      ), 0))::numeric(14,2)::float8 as balance,
-      coalesce((
-        select array_agg(other.name order by other.name)
-        from activity_account l
-        join activity other on other.id = l.activity_id
-        where l.account_id = a.id and l.activity_id <> ${scope.activityId}
-      ), '{}'::text[]) as shared_with
-    from account a
-    where a.user_id = ${scope.userId} and a.id::text = any(${scope.accountIds}::text[])
-    order by a.name
+  const accounts = (await listAccounts(tx, scope.userId, on as CalendarDate)).filter((a) =>
+    scope.accountIds.includes(a.id),
+  )
+  const others = await tx<{ accountId: string; name: string }[]>`
+    select l.account_id, other.name
+    from activity_account l
+    join activity other on other.id = l.activity_id
+    where l.account_id::text = any(${scope.accountIds}::text[]) and l.activity_id <> ${scope.activityId}
+    order by other.name
   `
+  return accounts.map(({ id, name, balance }) => ({
+    id,
+    name,
+    balance: Number(balance),
+    sharedWith: others.filter((other) => other.accountId === id).map((other) => other.name),
+  }))
 }
 
 /**

@@ -1,9 +1,8 @@
+import { accounts as accountsOf, listActors } from '@abacus/application'
 import type { RevenueBasis } from '@abacus/core/domain'
 import { fiscalYearOf, periodsOf } from '@abacus/core/domain/levy-engine'
 import { endOfMonth } from '@abacus/core/domain/period'
-import { listAccounts } from '@abacus/core/services/accounts'
 import { activityLevies, activityStatement } from '@abacus/core/services/activityStatement'
-import { listActors } from '@abacus/core/services/actors'
 import { listActivities, listActivityAccounts } from '@abacus/core/services/catalog'
 import { listInvoices, outstandingInvoices } from '@abacus/core/services/invoices'
 import Link from 'next/link'
@@ -127,16 +126,17 @@ export default async function ActivityPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const { userId, today: now } = await requestContext()
+  const context = await requestContext()
+  const { userId, today: now } = context
   const params = await searchParams
   const { error } = params
   const [t, format] = await Promise.all([getTranslations('activity'), getFormat()])
   const words: Words = { t, format }
 
-  const [activities, actors, accounts, links] = await Promise.all([
+  const [activities, { actors }, accounts, links] = await Promise.all([
     listActivities(userId),
-    listActors(userId),
-    listAccounts(userId),
+    listActors(context, {}),
+    accountsOf(context, {}),
     listActivityAccounts(userId),
   ])
   const businesses = activities.filter((a) => a.kind === 'business')

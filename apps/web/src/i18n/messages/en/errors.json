@@ -75,6 +75,7 @@
   "transfer_has_no_vat": "An internal transfer has no VAT.",
   "vat_outside_amount": "VAT is included in the amount: it cannot exceed it.",
   "vat_needs_registered_activity": "Only an expense of a VAT-registered business activity carries deductible VAT.",
+  "bad_day": "This day is not in the calendar.",
   "bad_month": "This month is invalid.",
   "needless_eur_amount": "The amount is already in euros: no euro equivalent applies.",
   "no_exchange_rate": "No exchange rate is known for this currency on that date. Check the code, or enter the euros debited.",
@@ -126,7 +127,7 @@
   "input_value_invalid": "This input needs a name and a value.",
   "threshold_not_found": "This threshold no longer exists.",
   "threshold_value_invalid": "A threshold needs a label, a value, and what changes beyond it.",
-  "bad_amount": "The amount must be greater than zero.",
+  "bad_amount": "The amount must be greater than zero, with ten digits at most before the decimal point.",
   "due_before_issue": "The due date cannot come before the issue date.",
   "withholding_exceeds_total": "Withholding cannot exceed the total due (excl. VAT + VAT).",
   "invoice_not_found": "This invoice no longer exists.",
@@ -159,5 +160,13 @@
   "note_too_long": "A note holds 500 characters at most.",
   "unauthenticated": "Your session has ended: sign in again.",
   "invalid_input": "This value is not accepted.",
-  "invalid_time_zone": "No time zone has that name. It is written like Europe/Paris."
+  "invalid_time_zone": "No time zone has that name. It is written like Europe/Paris.",
+  "actor_unknown": "No counterparty has this name.",
+  "transfer_is_never_ghost": "An internal transfer is already in no analysis: it cannot be marked as a ghost.",
+  "commitment_over": "This commitment is over: no occurrence will draw on this money anymore.",
+  "reserve_is_income": "Only income can be received for a commitment.",
+  "reserve_or_refund": "Income either pays back an advance or feeds a commitment’s reserve, never both.",
+  "reserve_has_no_card": "Money received for a commitment lands on the account, never on the card.",
+  "reserve_has_no_invoice": "Income that pays an invoice does not feed a commitment’s reserve.",
+  "reserve_needs_expense": "Only an outgoing subscription or a financing draws on a reserve."
 }

@@ -298,12 +298,17 @@ export async function positions(
  * What was put into an investment account, net of what was taken out: the cash
  * it already held when it was taken over, plus what movements brought since.
  * An opening is money put in like any transfer, never a gain: counting it out
- * would show the whole takeover as performance the account never made.
+ * would show the whole takeover as performance the account never made. It is in
+ * from the day it is stated for, as it is in the balance.
  */
-export async function netContributionsPerAccount(tx: Executor, userId: string): Promise<Map<string, string>> {
+export async function netContributionsPerAccount(
+  tx: Executor,
+  userId: string,
+  on: string,
+): Promise<Map<string, string>> {
   const rows = await tx<{ accountId: string; net: string }[]>`
     select a.id as account_id,
-           (a.opening_balance + coalesce(
+           (case when a.opened_on <= ${on} then a.opening_balance else 0 end + coalesce(
              sum(case when m.target_account_id = a.id then m.amount else -m.amount end), 0
            ))::numeric(14,2) as net
     from account a
@@ -539,9 +544,53 @@ export async function updateOperationRow(
   return operation
 }
 
-export async function deleteOperationRow(tx: Executor, userId: string, id: string): Promise<number> {
-  const rows = await tx`delete from investment_operation where user_id = ${userId} and id = ${id}`
-  return rows.count
+/** Gives the cash entry the operation leaves behind, or null when it had none. */
+export async function deleteOperationRow(tx: Executor, userId: string, id: string): Promise<string | null> {
+  const [deleted] = await tx<{ cashEntryId: string | null }[]>`
+    delete from investment_operation where user_id = ${userId} and id = ${id} returning cash_entry_id
+  `
+  return deleted?.cashEntryId ?? null
+}
+
+/** The entry of the ledger for the cash an operation moved, or null when it has none yet. */
+export async function cashEntryOf(tx: Executor, operationId: string): Promise<string | null> {
+  const [operation] = await tx<{ cashEntryId: string | null }[]>`
+    select cash_entry_id from investment_operation where id = ${operationId}
+  `
+  return operation?.cashEntryId ?? null
+}
+
+export async function keepCashEntry(tx: Executor, operationId: string, cashEntryId: string): Promise<void> {
+  await tx`update investment_operation set cash_entry_id = ${cashEntryId} where id = ${operationId}`
+}
+
+/**
+ * Waits for the gestures that are writing operations, then makes the next ones
+ * wait until the transaction ends. Reading stays open to everyone.
+ */
+export async function holdOperations(tx: Executor): Promise<void> {
+  await tx`lock table investment_operation in share row exclusive mode`
+}
+
+/** An operation and its entry that say different things, or one without the other. */
+export interface CashGap {
+  userId: string
+  /** Null for an entry whose operation is gone. */
+  operationId: string | null
+  /** Null for an operation without an entry. */
+  cashEntryId: string | null
+}
+
+export async function cashGaps(tx: Executor): Promise<CashGap[]> {
+  return await tx<CashGap[]>`
+    select coalesce(o.user_id, e.user_id) as user_id, o.id as operation_id, e.id as cash_entry_id
+    from investment_operation o
+    full join ledger.cash_entry e on e.id = o.cash_entry_id
+    where (e.user_id, e.account_id, e.happened_on, e.amount) is distinct from
+          (o.user_id, o.account_id, o.operated_on,
+           case when o.type in ('sell', 'dividend') then o.amount else -o.amount end)
+    order by user_id, operation_id, cash_entry_id
+  `
 }
 
 /**

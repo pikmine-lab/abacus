@@ -27,14 +27,36 @@ export const GRAPH = {
 export const LEGACY = {
   tables: { 'identity.user_preference': ['packages/core/src/db/datasources/preferences.ts'] },
   columns: [],
+  schemaLogic: [],
   entries: [],
   looseTsconfigs: [],
   withoutTsconfig: [],
+  interfaceAmounts: {},
 }
+
+/** The two TypeScript projects the interfaces are read with, as in the repository. */
+const compilerOptions = {
+  module: 'esnext',
+  moduleResolution: 'bundler',
+  strict: true,
+  noEmit: true,
+  allowImportingTsExtensions: true,
+  jsx: 'preserve',
+}
+const packagesFrom = (root) => ({ '@abacus/*': [`${root}/packages/*/src/index.ts`] })
 
 const CLEAN = {
   'architecture/graph.json': GRAPH,
   'architecture/legacy.json': LEGACY,
+  'tsconfig.json': {
+    compilerOptions: { ...compilerOptions, paths: packagesFrom('.') },
+    include: ['packages/**/*.ts', 'apps/**/*.ts'],
+    exclude: ['apps/web'],
+  },
+  'apps/web/tsconfig.json': {
+    compilerOptions: { ...compilerOptions, paths: packagesFrom('../..') },
+    include: ['**/*.ts', '**/*.tsx'],
+  },
   'migrations/0001_init.sql':
     'create table user_preference (user_id text);\ncreate table account (id uuid);\ncreate table card (id uuid);\n',
   'migrations/0002_identity.sql':

@@ -1,7 +1,7 @@
-import { listActors } from '@abacus/core/services/actors'
 import { closeShare, openClaims, removeShare, setShareSchedule } from '@abacus/core/services/advances'
 import { readMovement, refundShare } from '@abacus/core/services/movements'
 import { eur, type Steps } from '@abacus/use-case-language'
+import { contextFor, listActors } from '../src/index.ts'
 import type { PreparationContext } from './context.ts'
 import { movementOf } from './ledger.ts'
 
@@ -11,7 +11,7 @@ export function advancesSteps({ user }: PreparationContext): Partial<Steps> {
   /** The share that person owes on that expense. */
   async function shareId({ expense, debtor }: ShareRef): Promise<string> {
     const movement = await readMovement(user.id, (await movementOf(user.id, expense)).id)
-    const actor = (await listActors(user.id)).find((a) => a.name === debtor)
+    const actor = (await listActors(await contextFor(user.id), {})).actors.find((a) => a.name === debtor)
     const share = movement?.shares?.find((s) => s.debtorActorId === actor?.id)
     if (!share) throw new Error(`${debtor} owes nothing on "${expense.counterparty}" of ${expense.on}`)
     return share.id
@@ -34,7 +34,10 @@ export function advancesSteps({ user }: PreparationContext): Partial<Steps> {
       await closeShare(user.id, await shareId(share))
     },
     async readOpenClaims() {
-      const [claims, actors] = await Promise.all([openClaims(user.id), listActors(user.id)])
+      const [claims, { actors }] = await Promise.all([
+        openClaims(user.id),
+        listActors(await contextFor(user.id), {}),
+      ])
       const name = new Map(actors.map((a) => [a.id, a.name]))
       return claims.map((c) => ({
         debtor: name.get(c.share.debtorActorId) ?? '?',

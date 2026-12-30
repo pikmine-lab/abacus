@@ -1,16 +1,15 @@
-import type { Context } from '@abacus/application'
-import { isValidOn } from '@abacus/core/domain/card'
-import { DomainError } from '@abacus/core/domain/errors'
-import { listAccounts } from '@abacus/core/services/accounts'
 import {
+  accounts as accountsOf,
+  type Context,
   cardStatements,
-  confirmStatement,
+  cards as cardsOf,
   createCard,
   deleteCard,
   editCard,
-  listCards,
-  type StatementWithTotal,
-} from '@abacus/core/services/cards'
+  undoStatement,
+  validateStatement,
+} from '@abacus/application'
+import { DomainError } from '@abacus/core/domain/errors'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import { requireAccountByName, requireCardByName } from '../resolve.ts'
@@ -19,21 +18,20 @@ import { fail, isoDate, ok, run } from './shared.ts'
 const month = z.string().regex(/^\d{4}-\d{2}$/)
 
 /** A statement as the AI reads it: its cycle, its debit, what it adds up to. */
-function statementView(s: StatementWithTotal, today: string) {
+function statementView(s: Awaited<ReturnType<typeof validateStatement>>) {
   return {
     cutOff: s.cutOffOn,
     expectedOn: s.dueOn,
     ...(s.debitedOn ? { debitedOn: s.debitedOn } : {}),
-    amount: Number(s.amount),
+    amount: Number(s.amount.amount),
     purchases: s.purchases,
-    // Closed and past its expected day: the bank should have debited it by now.
-    ...(!s.debitedOn && s.dueOn <= today ? { toValidate: true } : {}),
+    ...(s.toValidate ? { toValidate: true } : {}),
   }
 }
 const shift = z.enum(['none', 'previous', 'next'])
 
 export function registerCardTools(server: McpServer, context: Context): void {
-  const { userId, today } = context
+  const { userId } = context
   server.registerTool(
     'manage_cards',
     {
@@ -84,14 +82,14 @@ export function registerCardTools(server: McpServer, context: Context): void {
     async (a) =>
       run(async () => {
         if (a.action === 'list') {
-          const [cards, accounts] = await Promise.all([listCards(userId), listAccounts(userId)])
+          const [cards, accounts] = await Promise.all([cardsOf(context, {}), accountsOf(context, {})])
           const accountName = new Map(accounts.map((acc) => [acc.id, acc.name]))
           return ok({
             cards: cards.map((card) => ({
               name: card.name,
               account: accountName.get(card.accountId),
               expiry: card.expiryMonth.slice(0, 7),
-              ...(isValidOn(card, today) ? {} : { expired: true }),
+              ...(card.expired ? { expired: true } : {}),
               debit: card.debitMode,
               ...(card.debitMode === 'deferred'
                 ? {
@@ -101,9 +99,7 @@ export function registerCardTools(server: McpServer, context: Context): void {
                     debitShift: card.debitShift,
                   }
                 : {}),
-              ...(card.pending.length > 0
-                ? { statementsToValidate: card.pending.map((s) => statementView(s, today)) }
-                : {}),
+              ...(card.pending.length > 0 ? { statementsToValidate: card.pending.map(statementView) } : {}),
             })),
           })
         }
@@ -117,7 +113,7 @@ export function registerCardTools(server: McpServer, context: Context): void {
         if (a.action === 'create') {
           if (!a.account || !a.expiry || !a.debit)
             return fail('create requires account, expiry and debit (immediate or deferred).')
-          const card = await createCard(userId, {
+          const card = await createCard(context, {
             name: a.name,
             accountId: (await requireAccountByName(userId, a.account)).id,
             expiryMonth: a.expiry,
@@ -128,10 +124,11 @@ export function registerCardTools(server: McpServer, context: Context): void {
         }
         const card = await requireCardByName(userId, a.name)
         if (a.action === 'delete') {
-          await deleteCard(userId, card.id)
+          await deleteCard(context, { id: card.id })
           return ok({ name: card.name, deleted: true })
         }
-        const updated = await editCard(userId, card.id, {
+        const updated = await editCard(context, {
+          id: card.id,
           name: a.newName,
           accountId: a.account ? (await requireAccountByName(userId, a.account)).id : undefined,
           expiryMonth: a.expiry,
@@ -169,13 +166,12 @@ export function registerCardTools(server: McpServer, context: Context): void {
     async (a) =>
       run(async () => {
         const card = await requireCardByName(userId, a.card)
-        const statements = await cardStatements(userId, card.id)
-        if (a.action === 'list')
-          return ok({ card: card.name, statements: statements.map((s) => statementView(s, today)) })
+        const { statements, proposed } = await cardStatements(context, { cardId: card.id })
+        if (a.action === 'list') return ok({ card: card.name, statements: statements.map(statementView) })
         const target = a.cutOff
           ? statements.find((s) => s.cutOffOn === a.cutOff)
           : a.action === 'validate'
-            ? [...statements].reverse().find((s) => !s.debitedOn && s.cutOffOn < today)
+            ? statements.find((s) => s.id === proposed)
             : undefined
         if (!target)
           throw new DomainError(
@@ -188,12 +184,11 @@ export function registerCardTools(server: McpServer, context: Context): void {
           )
         if (a.action === 'validate' && !a.debitedOn)
           return fail('validate requires debitedOn, the day the bank debited it.')
-        const updated = await confirmStatement(
-          userId,
-          target.id,
-          a.action === 'validate' ? a.debitedOn! : null,
-        )
-        return ok({ card: card.name, statement: statementView(updated, today) })
+        const updated =
+          a.action === 'validate'
+            ? await validateStatement(context, { id: target.id, debitedOn: a.debitedOn! })
+            : await undoStatement(context, { id: target.id })
+        return ok({ card: card.name, statement: statementView(updated) })
       }),
   )
 }

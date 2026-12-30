@@ -1,38 +1,35 @@
 'use server'
 
-import type { AccountBehavior, DayShift, DebitMode } from '@abacus/core/domain'
-import { closeAccount, createAccount, editAccount, reopenAccount } from '@abacus/core/services/accounts'
 import {
-  type CardInput,
-  confirmStatement,
+  closeAccount,
+  createAccount,
   createCard,
+  createCategory,
+  decimalText,
   deleteCard,
+  editAccount,
   editCard,
-} from '@abacus/core/services/cards'
-import { createCategory, editCategory } from '@abacus/core/services/catalog'
-import {
-  checkFields,
-  type FormState,
-  numbersOf,
-  opt,
-  refreshAll,
-  refusal,
-  requireUserId,
-  str,
-} from '@/lib/actions/shared'
+  editCategory,
+  reopenAccount,
+  undoStatement,
+  validateStatement,
+} from '@abacus/application'
+import type { AccountBehavior, DayShift, DebitMode } from '@abacus/application/vocabulary'
+import { checkFields, type FormState, numbersOf, opt, refreshAll, refusal, str } from '@/lib/actions/shared'
+import { requestContext } from '@/lib/request-context'
 
 export async function createAccountAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const n = await numbersOf(formData)
+  const openingBalance = n.optNum('openingBalance')
   const invalid = await checkFields(formData, [{ name: 'name' }])
   if (invalid) return { fields: invalid }
   try {
-    await createAccount({
-      userId,
+    await createAccount(context, {
       name: str(formData, 'name'),
-      behavior: str(formData, 'behavior') as 'payment' | 'savings' | 'investment',
+      behavior: str(formData, 'behavior') as AccountBehavior,
       institution: opt(formData, 'institution') ?? null,
-      openingBalance: n.optNum('openingBalance'),
+      openingBalance: openingBalance === undefined ? undefined : decimalText(openingBalance),
       openedOn: opt(formData, 'openedOn') ?? null,
     })
   } catch (e) {
@@ -48,16 +45,17 @@ export async function createAccountAction(_prev: FormState, formData: FormData):
  * cleared opening means zero.
  */
 export async function editAccountAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const n = await numbersOf(formData)
   const invalid = await checkFields(formData, [{ name: 'name' }])
   if (invalid) return { fields: invalid }
   try {
-    await editAccount(userId, str(formData, 'accountId'), {
+    await editAccount(context, {
+      id: str(formData, 'accountId'),
       name: str(formData, 'name'),
       institution: opt(formData, 'institution') ?? null,
       behavior: str(formData, 'behavior') as AccountBehavior,
-      openingBalance: n.optNum('openingBalance') ?? 0,
+      openingBalance: decimalText(n.optNum('openingBalance') ?? 0),
       openedOn: opt(formData, 'openedOn'),
     })
   } catch (e) {
@@ -68,9 +66,9 @@ export async function editAccountAction(_prev: FormState, formData: FormData): P
 }
 
 export async function reopenAccountAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   try {
-    await reopenAccount(userId, str(formData, 'accountId'))
+    await reopenAccount(context, { id: str(formData, 'accountId') })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -79,11 +77,11 @@ export async function reopenAccountAction(_prev: FormState, formData: FormData):
 }
 
 export async function closeAccountAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const invalid = await checkFields(formData, [{ name: 'closedOn', kind: 'date' }])
   if (invalid) return { fields: invalid }
   try {
-    await closeAccount(userId, str(formData, 'accountId'), str(formData, 'closedOn'))
+    await closeAccount(context, { id: str(formData, 'accountId'), closedOn: str(formData, 'closedOn') })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -98,7 +96,7 @@ export async function closeAccountAction(_prev: FormState, formData: FormData): 
  */
 async function cardFields(
   formData: FormData,
-): Promise<{ fields?: Record<string, string>; input?: CardInput }> {
+): Promise<{ fields?: Record<string, string>; input?: Parameters<typeof createCard>[1] }> {
   const n = await numbersOf(formData)
   const debitMode = (str(formData, 'debitMode') || 'immediate') as DebitMode
   const deferred = debitMode === 'deferred'
@@ -126,11 +124,11 @@ async function cardFields(
 }
 
 export async function createCardAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const { fields, input } = await cardFields(formData)
   if (fields) return { fields }
   try {
-    await createCard(userId, input!)
+    await createCard(context, input!)
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -139,11 +137,11 @@ export async function createCardAction(_prev: FormState, formData: FormData): Pr
 }
 
 export async function editCardAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const { fields, input } = await cardFields(formData)
   if (fields) return { fields }
   try {
-    await editCard(userId, str(formData, 'cardId'), input!)
+    await editCard(context, { ...input!, id: str(formData, 'cardId') })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -153,11 +151,14 @@ export async function editCardAction(_prev: FormState, formData: FormData): Prom
 
 /** The bank debited a statement: the day it did, which moves every purchase of the cycle onto it. */
 export async function confirmStatementAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const invalid = await checkFields(formData, [{ name: 'debitedOn', kind: 'date' }])
   if (invalid) return { fields: invalid }
   try {
-    await confirmStatement(userId, str(formData, 'statementId'), str(formData, 'debitedOn'))
+    await validateStatement(context, {
+      id: str(formData, 'statementId'),
+      debitedOn: str(formData, 'debitedOn'),
+    })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -167,9 +168,9 @@ export async function confirmStatementAction(_prev: FormState, formData: FormDat
 
 /** A statement validated by mistake goes back to waiting, off the balances. */
 export async function undoStatementAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   try {
-    await confirmStatement(userId, str(formData, 'statementId'), null)
+    await undoStatement(context, { id: str(formData, 'statementId') })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -178,9 +179,9 @@ export async function undoStatementAction(_prev: FormState, formData: FormData):
 }
 
 export async function deleteCardAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   try {
-    await deleteCard(userId, str(formData, 'cardId'))
+    await deleteCard(context, { id: str(formData, 'cardId') })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -189,11 +190,11 @@ export async function deleteCardAction(_prev: FormState, formData: FormData): Pr
 }
 
 export async function createCategoryAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const invalid = await checkFields(formData, [{ name: 'name' }])
   if (invalid) return { fields: invalid }
   try {
-    await createCategory(userId, str(formData, 'name'), opt(formData, 'group'))
+    await createCategory(context, { name: str(formData, 'name'), groupLabel: opt(formData, 'group') })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -206,11 +207,12 @@ export async function createCategoryAction(_prev: FormState, formData: FormData)
  * what is filed under it points at the category, not at its name.
  */
 export async function editCategoryAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const invalid = await checkFields(formData, [{ name: 'name' }])
   if (invalid) return { fields: invalid }
   try {
-    await editCategory(userId, str(formData, 'categoryId'), {
+    await editCategory(context, {
+      id: str(formData, 'categoryId'),
       name: str(formData, 'name'),
       groupLabel: opt(formData, 'group') ?? null,
     })

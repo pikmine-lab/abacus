@@ -3,13 +3,9 @@ import { after, afterEach, before, beforeEach, mock, test } from 'node:test'
 import { setTimeZone } from '@abacus/identity'
 import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
-import { closeAccount, createAccount, listAccounts } from '../src/services/accounts.ts'
 import { activityAlerts } from '../src/services/activityAlerts.ts'
 import { activityStatement, confirmNilReturn } from '../src/services/activityStatement.ts'
-import { createActor } from '../src/services/actors.ts'
 import { describeShares, openClaims, setShareSchedule } from '../src/services/advances.ts'
-import { recordBalanceCheck } from '../src/services/balanceChecks.ts'
-import { confirmStatement, createCard } from '../src/services/cards.ts'
 import { closeActivity, createActivity, setActivityAccounts } from '../src/services/catalog.ts'
 import {
   cancelCommitment,
@@ -35,8 +31,9 @@ import {
   remindInvoice,
   settleInvoice,
 } from '../src/services/invoices.ts'
-import { declareMovement, listMovements, refundShare } from '../src/services/movements.ts'
+import { refundShare } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor, declareMovement, recordBalanceCheck } from './ledger.ts'
 
 /**
  * At this instant it is already November 1st in Auckland and still October
@@ -127,25 +124,6 @@ test('the day is read in the transaction it is given', async () => {
   })
 })
 
-test('an expense of the day counts in the balance of the day', async () => {
-  const { user, checking, shop } = await aucklander()
-  const balance = async () => (await listAccounts(user)).find((a) => a.id === checking.id)!.balance
-
-  await declareMovement(user, {
-    happenedOn: await currentDayOf(user),
-    amount: 40,
-    sourceAccountId: checking.id,
-    targetActorId: shop.id,
-  })
-  const [expense] = await listMovements(user)
-  assert.equal(expense!.happenedOn, FIRST_OF_NOVEMBER)
-  assert.equal(await balance(), '960.00')
-
-  // Back where it is still October, that expense has not happened yet.
-  await livesIn(user, 'America/New_York')
-  assert.equal(await balance(), '1000.00')
-})
-
 test('changing time zone moves no declared date', async () => {
   const { user, checking, shop } = await aucklander()
   const activityId = await businessActivity(user, checking.id)
@@ -192,41 +170,9 @@ test('changing time zone moves no declared date', async () => {
 })
 
 test('what is recorded without a day is dated on the day of the person', async () => {
-  const { user, checking } = await aucklander()
-  const { check } = await recordBalanceCheck(user, checking.id, 1000)
-  assert.equal(check.checkedOn, FIRST_OF_NOVEMBER)
-
+  const { user } = await aucklander()
   const activity = await createActivity(user, { name: 'Choir' })
   assert.equal((await closeActivity(user, activity.id)).closedOn, FIRST_OF_NOVEMBER)
-  assert.equal((await closeAccount(user, checking.id)).closedOn, FIRST_OF_NOVEMBER)
-})
-
-test('a card statement can be debited on the day of the person, and not after', async () => {
-  const { user, checking, shop } = await aucklander()
-  const card = await createCard(user, {
-    name: 'Gold',
-    accountId: checking.id,
-    expiryMonth: '2029-09',
-    debitMode: 'deferred',
-    statementDay: 25,
-    statementShift: 'none',
-    debitDay: 31,
-    debitShift: 'none',
-  })
-  const purchase = await declareMovement(user, {
-    happenedOn: '2026-10-20',
-    amount: 40,
-    sourceAccountId: checking.id,
-    targetActorId: shop.id,
-    cardId: card.id,
-  })
-  const statementId = purchase.cardStatementId!
-
-  await rejects(confirmStatement(user, statementId, '2026-11-02'), 'statement_debit_ahead')
-  assert.equal((await confirmStatement(user, statementId, FIRST_OF_NOVEMBER)).debitedOn, FIRST_OF_NOVEMBER)
-
-  await livesIn(user, 'America/New_York')
-  await rejects(confirmStatement(user, statementId, FIRST_OF_NOVEMBER), 'statement_debit_ahead')
 })
 
 test('every gesture on a commitment is dated on the day of the person', async () => {

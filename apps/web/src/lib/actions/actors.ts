@@ -1,12 +1,9 @@
 'use server'
 
+import { addAlias, createActor, editActor, mergeActors } from '@abacus/application'
 import { DomainError } from '@abacus/core/domain/errors'
 import {
-  addAlias,
   countReattachableMovements,
-  createActor,
-  editActor,
-  mergeActors,
   type ReattachableCount,
   reattachActorHistory,
 } from '@abacus/core/services/actors'
@@ -21,6 +18,7 @@ import {
   requireUserId,
   str,
 } from '@/lib/actions/shared'
+import { requestContext } from '@/lib/request-context'
 
 /**
  * Corrects an actor. The former name is replaced, not kept as an alias: a typo
@@ -33,7 +31,7 @@ export interface ActorFormState extends FormState {
 }
 
 export async function editActorAction(_prev: ActorFormState, formData: FormData): Promise<ActorFormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const n = await numbersOf(formData)
   const invalid = {
     ...(await checkFields(formData, [{ name: 'name' }])),
@@ -42,7 +40,8 @@ export async function editActorAction(_prev: ActorFormState, formData: FormData)
   if (Object.keys(invalid).length > 0) return { fields: invalid }
   let leftBehind: number
   try {
-    ;({ leftBehind } = await editActor(userId, str(formData, 'actorId'), {
+    ;({ leftBehind } = await editActor(context, {
+      id: str(formData, 'actorId'),
       name: str(formData, 'name'),
       activityId: opt(formData, 'activityId') ?? null,
       note: opt(formData, 'note') ?? null,
@@ -97,11 +96,11 @@ export async function reattachActorHistoryAction(_prev: FormState, formData: For
  * a name that was really in use.
  */
 export async function addAliasAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const invalid = await checkFields(formData, [{ name: 'alias' }])
   if (invalid) return { fields: invalid }
   try {
-    await addAlias(userId, str(formData, 'actorId'), str(formData, 'alias'))
+    await addAlias(context, { id: str(formData, 'actorId'), alias: str(formData, 'alias') })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -115,11 +114,11 @@ export async function addAliasAction(_prev: FormState, formData: FormData): Prom
  * declaration. The only gesture here that rewrites what is already recorded.
  */
 export async function mergeActorsAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const invalid = await checkFields(formData, [{ name: 'keepId' }])
   if (invalid) return { fields: invalid }
   try {
-    await mergeActors(userId, str(formData, 'keepId'), str(formData, 'actorId'))
+    await mergeActors(context, { keepId: str(formData, 'keepId'), absorbedId: str(formData, 'actorId') })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -128,11 +127,11 @@ export async function mergeActorsAction(_prev: FormState, formData: FormData): P
 }
 
 export async function createActorAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const invalid = await checkFields(formData, [{ name: 'name' }])
   if (invalid) return { fields: invalid }
   try {
-    await createActor(userId, { name: str(formData, 'name') })
+    await createActor(context, { name: str(formData, 'name') })
   } catch (e) {
     return { error: await refusal(e) }
   }

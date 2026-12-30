@@ -3,18 +3,16 @@ import { after, before, beforeEach, test } from 'node:test'
 import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
 import type { Levy } from '../src/domain/types.ts'
-import { createAccount } from '../src/services/accounts.ts'
 import {
   activityStatement,
   confirmLevyPayment,
   confirmNilReturn,
   withdrawNilReturn,
 } from '../src/services/activityStatement.ts'
-import { createActor } from '../src/services/actors.ts'
-import { createActivity, createCategory, setActivityAccounts } from '../src/services/catalog.ts'
+import { createActivity, setActivityAccounts } from '../src/services/catalog.ts'
 import { createLevy, deleteLevy } from '../src/services/levies.ts'
-import { declareMovement } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { createAccount, createActor, createCategory, declareMovement } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
@@ -713,6 +711,9 @@ test('a payment naming no due date of its rule is refused', async () => {
   await assert.rejects(pay({ periodStart: '2025-12-01' }), refused)
   // A period with a single due date.
   await assert.rejects(pay({ periodStart: '2026-07-01', instalment: 2 }), refused)
+  // Instalments are counted from one.
+  for (const instalment of [0, -1, 0.5])
+    await assert.rejects(pay({ periodStart: '2026-07-01', instalment }), refused)
   // A rule that never settles a closed year.
   await assert.rejects(pay({ periodStart: '2026-01-01', entry: 'regularization' }), refused)
   const [row] = await db()<{ count: string }[]>`select count(*) from movement where kind = 'expense'`

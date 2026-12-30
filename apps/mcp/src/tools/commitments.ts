@@ -1,8 +1,12 @@
+import {
+  accounts as accountsOf,
+  type Context,
+  cards as cardsOf,
+  categories as categoriesOf,
+  listActors,
+} from '@abacus/application'
 import { resolveSort } from '@abacus/core/domain/sort'
-import { listAccounts } from '@abacus/core/services/accounts'
-import { listActors } from '@abacus/core/services/actors'
-import { listCards } from '@abacus/core/services/cards'
-import { listActivities, listCategories } from '@abacus/core/services/catalog'
+import { listActivities } from '@abacus/core/services/catalog'
 import {
   COMMITMENT_SORTS,
   cancelCommitment,
@@ -29,6 +33,7 @@ import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import { GUIDANCE } from '../refusals.ts'
 import {
+  listsFor,
   requireAccountByName,
   requireActivityByName,
   requireActorByName,
@@ -70,7 +75,8 @@ async function commitmentSharesOf(
   return shares.map((share, index) => ({ ...share, perOccurrence: !list[index]!.onTotal }))
 }
 
-export function registerCommitmentTools(server: McpServer, userId: string): void {
+export function registerCommitmentTools(server: McpServer, context: Context): void {
+  const { userId } = context
   server.registerTool(
     'manage_subscription',
     {
@@ -466,11 +472,12 @@ export function registerCommitmentTools(server: McpServer, userId: string): void
         if (p.action === 'create') {
           if (!p.label || !p.account || !p.targetAccount || !p.asset || !p.amount || !p.firstDueOn)
             return fail('create requires label, account, targetAccount, asset, amount and firstDueOn.')
-          const target = await requireAccountByName(userId, p.targetAccount)
+          const lists = listsFor(userId)
+          const target = await requireAccountByName(userId, p.targetAccount, lists)
           const asset = await requireAssetByName(userId, p.asset)
           const plan = await createInvestmentPlan(userId, {
             label: p.label,
-            accountId: (await requireAccountByName(userId, p.account)).id,
+            accountId: (await requireAccountByName(userId, p.account, lists)).id,
             targetAccountId: target.id,
             assetId: asset.id,
             amount: p.amount,
@@ -524,13 +531,13 @@ export function registerCommitmentTools(server: McpServer, userId: string): void
       run(async () => {
         const sort = resolveSort(COMMITMENT_SORTS, DEFAULT_COMMITMENT_SORT, sortBy, direction)
         // Independent reads, run together.
-        const [listed, accounts, assets, cards, actors, categories, activities] = await Promise.all([
+        const [listed, accounts, assets, cards, { actors }, categories, activities] = await Promise.all([
           listCommitmentsWithProgress(userId, !includeCancelled),
-          listAccounts(userId),
+          accountsOf(context, {}),
           listAssets(userId),
-          listCards(userId),
-          listActors(userId),
-          listCategories(userId),
+          cardsOf(context, {}),
+          listActors(context, {}),
+          categoriesOf(context, {}),
           listActivities(userId),
         ])
         const commitments = sortCommitments(listed, sort)
@@ -736,7 +743,7 @@ export function registerCommitmentTools(server: McpServer, userId: string): void
     },
     async ({ items }) => {
       const results: unknown[] = []
-      const names = new Map((await listAccounts(userId)).map((a) => [a.id, a.name]))
+      const names = new Map((await accountsOf(context, {})).map((a) => [a.id, a.name]))
       for (const item of items) {
         try {
           const commitment = await requireCommitment(userId, item.commitment)

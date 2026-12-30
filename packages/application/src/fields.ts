@@ -1,4 +1,4 @@
-import { NOTE_MAX_LENGTH } from '@abacus/core/domain/note'
+import { NOTE_MAX_LENGTH } from '@abacus/ledger/vocabulary'
 import { type CalendarDate, monthOf, parseCalendarDate } from '@abacus/platform'
 import * as z from 'zod'
 import { refusedWith } from './entry.ts'
@@ -25,14 +25,20 @@ function dayOf(raw: string): CalendarDate | null {
 
 export const id = z.uuid().max(36)
 
-/** A day of the calendar, written YYYY-MM-DD. */
+/**
+ * A day of the calendar, written YYYY-MM-DD. Its length is only said, not
+ * checked first: any other text is refused as a day, however long.
+ */
 export const day = z
   .string()
-  .max(10)
+  .meta({ maxLength: 10 })
   .transform((raw, ctx): CalendarDate => {
     const read = dayOf(raw)
     if (read) return read
-    ctx.addIssue({ code: 'custom', message: 'Not a day of the calendar, written YYYY-MM-DD' })
+    ctx.addIssue({
+      code: 'custom',
+      ...refusedWith('bad_day', 'Not a day of the calendar, written YYYY-MM-DD'),
+    })
     return z.NEVER
   })
 
@@ -70,16 +76,21 @@ const isAboveZero = (value: string) => !value.startsWith('-') && /[1-9]/.test(va
 /** An amount as a text, zero and negative allowed. */
 export const signedAmount = z.string().max(DECIMAL_LENGTH).regex(DECIMAL)
 
-/** An amount above zero. */
-export const amount = signedAmount.refine(isAboveZero, refusedWith('bad_amount', 'Not above zero'))
+const isDecimal = (value: string) => value.length <= DECIMAL_LENGTH && DECIMAL.test(value)
+
+/** An amount above zero: anything else is refused as an amount, one too large included. */
+export const amount = z
+  .string()
+  .refine(
+    (value) => isDecimal(value) && isAboveZero(value),
+    refusedWith('bad_amount', 'Not an amount above zero'),
+  )
+  .meta({ maxLength: DECIMAL_LENGTH })
 
 /** What someone owes on a share: an amount above zero, refused by codes of its own. */
 export const shareAmount = z
   .string()
-  .refine(
-    (value) => value.length <= DECIMAL_LENGTH && DECIMAL.test(value),
-    refusedWith('advance_needs_amount', 'Not an amount'),
-  )
+  .refine(isDecimal, refusedWith('advance_needs_amount', 'Not an amount'))
   .refine(isAboveZero, refusedWith('advance_amount_invalid', 'Not above zero'))
   .meta({ maxLength: DECIMAL_LENGTH })
 
@@ -88,7 +99,7 @@ export const name = text.trim().min(1).max(200)
 
 export const note = text.max(10_000)
 
-/** The note of a balance check, bounded as packages/core bounds it: an emoji counts for one. */
+/** The note of a balance check, in the characters a person counts: an emoji is one. */
 export const checkNote = text
   .refine(
     (value) => [...value].length <= NOTE_MAX_LENGTH,

@@ -1,18 +1,12 @@
+import { type Context, categories, createCategory, editCategory } from '@abacus/application'
+import { CATEGORY_SORTS, DEFAULT_CATEGORY_SORT, sortCategories } from '@abacus/application/vocabulary'
 import { resolveSort } from '@abacus/core/domain/sort'
-import {
-  CATEGORY_SORTS,
-  createCategory,
-  DEFAULT_CATEGORY_SORT,
-  editCategory,
-  listCategories,
-  sortCategories,
-} from '@abacus/core/services/catalog'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import { requireCategoryByName } from '../resolve.ts'
 import { clearable, fail, ok, orderedBy, run, sortDirection } from './shared.ts'
 
-export function registerCategoryTools(server: McpServer, userId: string): void {
+export function registerCategoryTools(server: McpServer, context: Context): void {
   server.registerTool(
     'manage_categories',
     {
@@ -36,11 +30,10 @@ export function registerCategoryTools(server: McpServer, userId: string): void {
     async (a) =>
       run(async () => {
         if (a.action === 'list') {
-          const categories = await listCategories(userId)
           const sort = resolveSort(CATEGORY_SORTS, DEFAULT_CATEGORY_SORT, a.sortBy, a.direction)
           return ok({
             order: orderedBy(sort),
-            categories: sortCategories(categories, sort).map((c) => ({
+            categories: sortCategories(await categories(context, {}), sort).map((c) => ({
               name: c.name,
               group: c.groupLabel ?? undefined,
             })),
@@ -48,13 +41,14 @@ export function registerCategoryTools(server: McpServer, userId: string): void {
         }
         if (!a.name) return fail(`${a.action} requires name.`)
         if (a.action === 'create') {
-          const category = await createCategory(userId, a.name, a.group)
+          const category = await createCategory(context, { name: a.name, groupLabel: a.group || null })
           return ok({ categoryId: category.id, name: category.name })
         }
-        const target = await requireCategoryByName(userId, a.name)
-        const updated = await editCategory(userId, target.id, {
+        const target = await requireCategoryByName(context.userId, a.name)
+        const updated = await editCategory(context, {
+          id: target.id,
           name: a.newName,
-          groupLabel: clearable(a.group),
+          groupLabel: a.group === '' ? null : clearable(a.group),
         })
         return ok({ categoryId: updated.id, name: updated.name, group: updated.groupLabel ?? undefined })
       }),
