@@ -17,6 +17,9 @@ const onCard = (name) => [`card.create.${name}`, `card.edit.${name}`]
 const onCategory = (name) => [`category.create.${name}`, `category.edit.${name}`]
 const onCheck = (name) => [`balance-check.record.${name}`, `balance-check.correct.${name}`]
 const onMovement = (name) => [`movement.declare.${name}`, `movement.correct.${name}`]
+/** What every commitment is declared with, or only the two that pay someone. */
+const onCommitment = (name) => [...onPayment(name), `investment-plan.create.${name}`]
+const onPayment = (name) => [`subscription.create.${name}`, `financing.create.${name}`]
 
 export const BOUNDS = [
   field('ledger.account', 'name', ...onAccount('name')),
@@ -67,6 +70,64 @@ export const BOUNDS = [
                                         'amount', amount::text)) as value
       from advance_share where movement_id is not null group by movement_id`,
   },
+
+  field('commitments.commitment', 'label', ...onCommitment('label'), 'commitment.edit.label'),
+  field('commitments.commitment', 'direction', 'subscription.create.direction'),
+  field(
+    'commitments.commitment',
+    'amount',
+    'subscription.create.amount',
+    'investment-plan.create.amount',
+    'commitment.change-price.amount',
+  ),
+  field('commitments.commitment', 'currency', ...onPayment('currency'), 'commitment.change-price.currency'),
+  field('commitments.commitment', 'period_unit', ...onCommitment('periodUnit'), 'commitment.edit.periodUnit'),
+  numeric(
+    'commitments.commitment',
+    'period_count',
+    ...onCommitment('periodCount'),
+    'commitment.edit.periodCount',
+  ),
+  field('commitments.commitment', 'next_due_on', ...onCommitment('firstDueOn')),
+  field('commitments.commitment', 'judgment', 'subscription.create.judgment', 'subscription.judge.judgment'),
+  field(
+    'commitments.commitment',
+    'judgment_note',
+    'subscription.create.judgmentNote',
+    'subscription.judge.note',
+  ),
+  field(
+    'commitments.commitment',
+    'engaged_until',
+    'subscription.create.engagedUntil',
+    'commitment.edit.engagedUntil',
+  ),
+  numeric('commitments.commitment', 'installments_total', 'financing.create.installmentsTotal'),
+  field('commitments.commitment', 'total_amount', 'financing.create.totalAmount'),
+  field('commitments.commitment', 'cancelled_on', 'commitment.cancel.effectiveOn'),
+  field(
+    'commitments.commitment_event',
+    'occurred_on',
+    'commitment.change-account.effectiveOn',
+    'commitment.change-price.effectiveOn',
+  ),
+  // A schedule is declared whole: one value per financing.
+  {
+    ...field('commitments.financing_installment', 'amount', 'financing.create.installments'),
+    query: `
+      select commitment_id::text as id,
+             json_agg(json_build_object('dueOn', due_on::text, 'amount', amount::text)) as value
+      from commitments.financing_installment group by commitment_id`,
+  },
+  // So are the shares of a commitment.
+  {
+    ...field('advance_share', 'amount', ...onPayment('refundShares'), 'commitment.edit.refundShares'),
+    query: `
+      select commitment_id::text as id,
+             json_agg(json_build_object('debtor', json_build_object('id', debtor_actor_id),
+                                        'amount', amount::text, 'perOccurrence', per_occurrence)) as value
+      from advance_share where commitment_id is not null group by commitment_id`,
+  },
 ]
 
 /** The fields that no stored value can be read against, and why. */
@@ -79,6 +140,10 @@ export const NOT_STORED = {
   'check-gap.settle.actor': 'names an actor, whose name is read where it is kept',
   'movement.declare.refundedBy': 'names only the incomes being linked, not those already linked',
   'movement.correct.refundedBy': 'names only the incomes being linked, not those already linked',
+  'subscription.create.actor': 'names an actor, whose name is read where it is kept',
+  'financing.create.actor': 'names an actor, whose name is read where it is kept',
+  'commitment.edit.actor': 'names an actor, whose name is read where it is kept',
+  'investment-plan.create.asset': 'names an asset, which no entry corrects yet',
 }
 
 function schemaOf({ entries }, path) {

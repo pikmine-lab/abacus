@@ -77,3 +77,27 @@ test('an amount, a rate, a day and shares are read as the database gives them', 
   assert.equal(isRefused(application, shares, [{ ...share, amount: '0.00' }]), true)
   assert.equal(isRefused(application, shares, Array(101).fill(share)), true)
 })
+
+test('a commitment is read as the entries that declare one take it', () => {
+  const label = bound('commitments.commitment.label')
+  assert.equal(isRefused(application, label, 'x'.repeat(200)), false)
+  assert.equal(isRefused(application, label, 'x'.repeat(201)), true)
+  const period = bound('commitments.commitment.period_count')
+  assert.equal(isRefused(application, period, '120'), false)
+  assert.equal(isRefused(application, period, '1000'), true)
+
+  const schedule = bound('commitments.financing_installment.amount')
+  const line = { dueOn: '2026-02-28', amount: '10.00' }
+  assert.equal(isRefused(application, schedule, Array(1600).fill(line)), false)
+  assert.equal(isRefused(application, schedule, Array(1601).fill(line)), true)
+  assert.equal(isRefused(application, schedule, [{ ...line, dueOn: '20260-02-28' }]), true)
+
+  const shares = BOUNDS.findLast(({ table }) => table === 'advance_share')
+  const share = {
+    debtor: { id: 'a0000000-0000-4000-8000-000000000001' },
+    amount: '10.00',
+    perOccurrence: true,
+  }
+  assert.equal(isRefused(application, shares, [share]), false)
+  assert.equal(isRefused(application, shares, [{ ...share, amount: '0.00' }]), true)
+})
