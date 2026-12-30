@@ -225,6 +225,88 @@ test('a field emptied in a correction no longer holds anything', async () => {
   )
 })
 
+test('the correction of a placement writes what it buys, where, and how often, and nothing else', async () => {
+  await arrange.createInvestmentAccount({ name: 'Assurance vie' })
+  for (const name of ['Fonds Monde', 'Fonds Europe'])
+    await arrange.followUnquotedAsset({ name, nature: 'fund' })
+  await arrange.createInvestmentPlan({
+    label: 'Versement mensuel',
+    from: 'Compte courant',
+    to: 'PEA',
+    asset: 'Fonds Monde',
+    amount: eur('100.00'),
+    firstDueOn: '2026-06-12',
+  })
+  const before = await listed('Versement mensuel')
+
+  // A link to it unfolds the placements.
+  await open(`/investments?commitment=${before.id}`)
+  const { panel, choose, save } = await correcting(before.id, 'Versement mensuel')
+  await panel.getByRole('textbox', { name: 'Nom' }).fill('Versement Europe')
+  await choose('Compte investi', 'Assurance vie')
+  await panel.getByRole('button', { name: 'Changer', exact: true }).click()
+  await panel.locator('[cmdk-item]').filter({ hasText: 'Fonds Europe' }).click()
+  await choose('Périodicité', 'chaque semaine')
+  await save()
+
+  const after = await listed('Versement Europe')
+  const target = (await accounts(context, {})).find(({ name }) => name === 'Assurance vie')?.id
+  assert.ok(after.assetId && after.assetId !== before.assetId)
+  const { monthlyEur } = after
+  assert.deepEqual(after, {
+    ...{ ...before, monthlyEur, label: 'Versement Europe', targetAccountId: target },
+    ...{ assetId: after.assetId, periodUnit: 'week' },
+  })
+  await line(before.id).getByText('Assurance vie').first().waitFor({ state: 'attached' })
+  assert.match(await line(before.id).innerText(), /Fonds Europe/)
+})
+
+test('a share stated with a commitment is kept as said, and changed by its correction', async () => {
+  const shares = async (label: string) =>
+    (await listed(label)).shares.map(({ amount, perOccurrence }) => [amount.amount, perOccurrence])
+  /** Names someone who owes a part of it, in the last box of the panel. */
+  const owedBy = async (panel: Locator, name: string, of: string, amount: string) => {
+    await panel.getByRole('button', { name: 'Attendre un remboursement' }).click()
+    await panel.getByRole('tab', { name: of }).last().click()
+    const who = panel.getByRole('combobox', { name: 'Qui doit ?' }).last()
+    await who.fill(name)
+    await who.press('Tab')
+    await panel.getByRole('textbox', { name: 'Sa part (€)' }).last().fill(amount)
+  }
+
+  await open('/recurring-expenses')
+  await page.getByRole('button', { name: 'Ajouter', exact: true }).click()
+  const declaring = page.getByRole('dialog', { name: 'Nouvelle dépense récurrente' })
+  await declaring.getByRole('tab', { name: 'Paiement en X fois' }).click()
+  await declaring.getByRole('textbox', { name: 'Ce qui est financé' }).fill('Voyage')
+  await declaring.getByRole('combobox', { name: 'Acteur (qui prélève)' }).fill('Agence')
+  await declaring.getByRole('combobox', { name: 'Acteur (qui prélève)' }).press('Tab')
+  await chooseIn(declaring, 'Compte prélevé', 'Compte courant')
+  await declaring.getByRole('textbox', { name: 'Montant total' }).fill('900')
+  await declaring.getByRole('textbox', { name: 'Nombre d’échéances' }).fill('3')
+  await owedBy(declaring, 'Camille', 'À chaque échéance', '50,50')
+  await owedBy(declaring, 'Nora', 'Sur le total', '300')
+  await declaring.getByRole('button', { name: 'Créer le financement' }).click()
+  await declaring.getByText(/✓/).waitFor()
+  assert.deepEqual(await shares('Voyage'), [
+    ['50.50', true],
+    ['300.00', false],
+  ])
+
+  // Changed alone, one share leaves the other as it was said.
+  await open('/recurring-expenses')
+  const { id } = await listed('Voyage')
+  const { panel, save } = await correcting(id, 'Voyage')
+  const amounts = panel.getByRole('textbox', { name: 'Sa part (€)' })
+  assert.deepEqual(await amounts.evaluateAll((fields) => fields.map((field) => field.value)), ['50,5', '300'])
+  await amounts.first().fill('60')
+  await save()
+  assert.deepEqual(await shares('Voyage'), [
+    ['60.00', true],
+    ['300.00', false],
+  ])
+})
+
 test('a correction keeps the card of the account, and drops the one of a former account', async () => {
   const id = await subscribe('Journal', { cardId: card })
   await open('/recurring-expenses')
