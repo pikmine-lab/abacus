@@ -5,17 +5,14 @@ import {
   changeCommitmentAccount,
   changeCommitmentPrice,
   confirmOccurrence,
+  createFinancing,
+  createSubscription,
   judgeSubscription,
   reviseSchedule,
   skipOccurrence,
 } from '@abacus/application'
 import type { Judgment } from '@abacus/application/vocabulary'
-import {
-  createFinancing,
-  createInvestmentPlan,
-  createSubscription,
-  editCommitment,
-} from '@abacus/core/services/commitments'
+import { createInvestmentPlan, editCommitment } from '@abacus/core/services/commitments'
 import { getTranslations } from 'next-intl/server'
 import { assetIdFrom } from '@/lib/actions/assets'
 import {
@@ -25,6 +22,7 @@ import {
   type FieldRule,
   type FormState,
   fieldError,
+  type Numbers,
   numbersOf,
   opt,
   period,
@@ -37,8 +35,37 @@ import {
 } from '@/lib/actions/shared'
 import { requestContext } from '@/lib/request-context'
 
+/**
+ * Whoever a panel names: its field autocompletes on the names already in use,
+ * so one that matches nobody is a new actor on purpose, which the gesture
+ * creates with what it writes.
+ */
+const named = (name: string) => ({ name, create: true })
+
+/**
+ * The shares a panel states, one row each: who by name, the amount its share
+ * fields settled on, and on a financing whether it is owed on the total. A row
+ * left blank states nothing. Undefined when the block was not offered, an empty
+ * list when every row was removed: the shares there were are then dropped.
+ */
+function statedShares(formData: FormData, n: Numbers) {
+  if (formData.get('sharesField') === null) return undefined
+  return shareRows(formData, n)
+}
+
+function shareRows(formData: FormData, n: Numbers) {
+  const amounts = formData.getAll('shareAmount').map((raw) => String(raw).trim())
+  const totals = formData.getAll('shareOnTotal').map(String)
+  return formData.getAll('shareDebtor').flatMap((raw, index) => {
+    const debtor = String(raw).trim()
+    const amount = amounts[index] ?? ''
+    if (!debtor && !amount) return []
+    return [{ debtor: named(debtor), amount: n.text(amount), perOccurrence: totals[index] !== '1' }]
+  })
+}
+
 export async function createSubscriptionAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const n = await numbersOf(formData)
   const invalid = await checkFields(formData, [
     { name: 'label' },
@@ -51,12 +78,12 @@ export async function createSubscriptionAction(_prev: FormState, formData: FormD
   const every = period(formData)
   if (!every) return { fields: { period: await fieldError('required') } }
   try {
-    await createSubscription(userId, {
+    await createSubscription(context, {
       label: str(formData, 'label'),
-      actorId: await actorIdFromName(userId, str(formData, 'actor')),
+      actor: named(str(formData, 'actor')),
       accountId: str(formData, 'accountId'),
       direction: str(formData, 'direction') === 'incoming' ? 'incoming' : 'outgoing',
-      amount: n.num('amount'),
+      amount: n.amount('amount'),
       currency: opt(formData, 'currency'),
       ...every,
       firstDueOn: str(formData, 'firstDueOn'),
@@ -65,7 +92,7 @@ export async function createSubscriptionAction(_prev: FormState, formData: FormD
       judgment: opt(formData, 'judgment') as Judgment | undefined,
       engagedUntil: opt(formData, 'engagedUntil'),
       cardId: str(formData, 'direction') === 'incoming' ? undefined : opt(formData, 'cardId'),
-      refundShares: (await sharesOf(userId, formData, n))?.map(({ perOccurrence: _, ...share }) => share),
+      refundShares: statedShares(formData, n)?.map(({ perOccurrence: _, ...share }) => share),
     })
   } catch (e) {
     return { error: await refusal(e) }
@@ -114,7 +141,7 @@ export async function createInvestmentPlanAction(_prev: FormState, formData: For
 }
 
 export async function createFinancingAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const n = await numbersOf(formData)
   const invalid = await checkFields(formData, [
     { name: 'label' },
@@ -128,22 +155,22 @@ export async function createFinancingAction(_prev: FormState, formData: FormData
   const every = period(formData)
   if (!every) return { fields: { period: await fieldError('required') } }
   try {
-    await createFinancing(userId, {
+    await createFinancing(context, {
       label: str(formData, 'label'),
-      actorId: await actorIdFromName(userId, str(formData, 'actor')),
+      actor: named(str(formData, 'actor')),
       accountId: str(formData, 'accountId'),
-      totalAmount: n.num('totalAmount'),
+      totalAmount: n.amount('totalAmount'),
       installmentsTotal: n.num('installmentsTotal'),
       currency: opt(formData, 'currency'),
       firstDueOn: str(formData, 'firstDueOn'),
       ...every,
       // Present only when the schedule editor was opened; otherwise the plan
       // is generated from the total.
-      installments: scheduleFrom(formData, n),
+      installments: scheduleFrom(formData, { parse: n.text }),
       categoryId: opt(formData, 'categoryId'),
       activityId: opt(formData, 'activityId'),
       cardId: opt(formData, 'cardId'),
-      refundShares: await sharesOf(userId, formData, n),
+      refundShares: statedShares(formData, n),
     })
   } catch (e) {
     return { error: await refusal(e) }
