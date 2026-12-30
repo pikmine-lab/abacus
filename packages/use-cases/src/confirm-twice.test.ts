@@ -8,6 +8,7 @@ import {
   createSubscription,
   financingSchedule,
   movements,
+  reviseSchedule,
 } from '@abacus/application'
 import { eur, type Steps } from '@abacus/use-case-language'
 import { signedInPage } from '@abacus/web/driver'
@@ -19,7 +20,7 @@ import { environment } from './environment/index.ts'
  * An occurrence shown on two pages is settled once: the page that comes second
  * says that it is already settled and which one follows, and settles nothing
  * else. Whether it was left open while the other one went on, or both were sent
- * together.
+ * together. And a page left open while a plan is revised follows the revision.
  */
 
 type Session = Awaited<ReturnType<typeof signedInPage>>
@@ -250,4 +251,39 @@ test('of two installments due the same day, the first is confirmed, then the sec
       ['150.00', false],
     ],
   )
+})
+
+test('the line of an installment revised meanwhile takes its new day and amount, the others keep what was typed', async (t) => {
+  const revised = await finance('Canapé', [
+    { dueOn: '2026-06-02', amount: '555.55' },
+    { dueOn: '2026-08-02', amount: '100.00' },
+  ])
+  const dearer = await finance('Vélo', [
+    { dueOn: '2026-06-03', amount: '80.00' },
+    { dueOn: '2026-08-03', amount: '80.00' },
+  ])
+  const untouched = await subscribe('Téléphone', '2026-06-04')
+  const other = await subscribe('Journal', '2026-06-05')
+  const page = await openTab(t)
+  const amount = (id: string) => forms(page, id).getByRole('textbox', { name: 'Montant réellement prélevé' })
+  await amount(untouched).fill('31,50')
+
+  const revise = async (id: string, dueOn: string, amount: string) => {
+    const [first, second] = (await financingSchedule(context, { id })).installments.map((line) => ({
+      id: line.id,
+      dueOn: line.dueOn,
+      amount: line.amount.amount,
+    }))
+    await reviseSchedule(context, { id, installments: [{ ...first!, dueOn, amount }, second!] })
+  }
+  await revise(revised, '2026-06-06', '666.66')
+  await revise(dearer, '2026-06-03', '95.00')
+  // Any gesture of the page refreshes it.
+  assert.equal(await answer(await confirm(page, other)), null)
+
+  assert.equal(await amount(revised).inputValue(), '666,66')
+  assert.equal(await amount(dearer).inputValue(), '95,00')
+  assert.equal(await amount(untouched).inputValue(), '31,50')
+  assert.equal(await answer(await confirm(page, revised)), null)
+  assert.deepEqual(await paid(revised), ['2026-06-06 666.66'])
 })

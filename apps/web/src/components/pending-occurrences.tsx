@@ -103,7 +103,9 @@ export function PendingOccurrences({
     const first = oldest.get(item.commitmentId)!
     return (
       <PendingRow
-        key={`${item.commitmentId}-${item.installmentId ?? item.dueOn}`}
+        // With its day and its amount: a line revised meanwhile starts over from
+        // the revision, one left as it was keeps what was typed in it.
+        key={`${item.commitmentId}-${item.installmentId}-${item.dueOn}-${item.amount}`}
         item={item}
         back={back}
         today={today}
