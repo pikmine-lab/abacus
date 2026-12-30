@@ -1,5 +1,6 @@
 import { abs, amountOf, type CalendarDate, compare, currency, money, round } from '@abacus/kernel'
 import { type Executor, Refusal } from '@abacus/platform'
+import { claim, holds, NOBODY } from './names.ts'
 import { type Account, accountOf } from './rows.ts'
 import { ACCOUNT_BEHAVIORS, type AccountBehavior } from './vocabulary.ts'
 
@@ -54,15 +55,12 @@ function checkBehavior(behavior: AccountBehavior): void {
   if (!ACCOUNT_BEHAVIORS.includes(behavior)) throw new Refusal('invalid_input', 'Unknown account behavior')
 }
 
-/** Runs a write that names an account: two of a person never share a name, whatever its case. */
-async function named<T>(name: string | undefined, write: () => Promise<T>): Promise<T> {
-  try {
-    return await write()
-  } catch (e) {
-    if ((e as { code?: string }).code !== '23505') throw e
-    throw new Refusal('account_exists', `An account already uses the name "${name}"`)
-  }
-}
+const named = (sql: Executor, userId: string, name: string) => sql<{ id: string }[]>`
+  select id from ledger.account where user_id = ${userId} and ${holds(sql, 'name', name)}
+`
+
+const taken = (name: string | undefined) =>
+  new Refusal('account_exists', `An account already uses the name "${name}"`)
 
 /** Refuses with `account_exists`, `opening_needs_its_day` and `invalid_input`. */
 export async function createAccount(tx: Executor, userId: string, input: NewAccount): Promise<Account> {
@@ -70,8 +68,10 @@ export async function createAccount(tx: Executor, userId: string, input: NewAcco
   const code = input.currency ?? 'EUR'
   const openedOn = input.openedOn ?? null
   const opening = openingOf(input.openingBalance ?? '0', code, openedOn)
-  const [created] = await named(
-    input.name,
+  const [created] = await claim(
+    taken(input.name),
+    named(tx, userId, input.name),
+    null,
     () => tx<[{ id: string }]>`
       insert into ledger.account (user_id, name, institution, behavior, currency, opening_balance, opened_on)
       values (${userId}, ${input.name}, ${input.institution ?? null}, ${input.behavior}, ${code},
@@ -114,8 +114,10 @@ export async function editAccount(
   const openedOn = input.openedOn === undefined ? account.openedOn : input.openedOn
   const opening = openingOf(input.openingBalance ?? account.openingBalance, account.currency, openedOn)
   const institution = input.institution === undefined ? account.institution : input.institution
-  await named(
-    input.name,
+  await claim(
+    taken(input.name),
+    input.name === undefined ? NOBODY : named(tx, userId, input.name),
+    id,
     () => tx`
       update ledger.account
       set name = ${input.name ?? account.name}, institution = ${institution}, behavior = ${behavior},

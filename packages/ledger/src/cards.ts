@@ -1,6 +1,7 @@
 import { addMonths, type CalendarDate, endOfMonth, firstDayOf, monthOf } from '@abacus/kernel'
 import { type Executor, Refusal } from '@abacus/platform'
 import { isValidOn, monthStart } from './calendar.ts'
+import { claim, holds } from './names.ts'
 import { accountOf, type Card, cardOf } from './rows.ts'
 import { pendingStatements, replacePending, type Statement } from './statements.ts'
 import { DAY_SHIFTS, type DayShift, DEBIT_MODES, type DebitMode } from './vocabulary.ts'
@@ -94,16 +95,11 @@ async function requirePaymentAccount(tx: Executor, userId: string, accountId: st
     throw new Refusal('account_closed', `"${account.name}" is closed: reopen it before writing to it`)
 }
 
-/** Runs the write that gives a card its name, which one card of a user holds at a time. */
-async function named<T>(name: string, write: () => Promise<T>): Promise<T> {
-  try {
-    return await write()
-  } catch (error) {
-    if ((error as { code?: string }).code === '23505')
-      throw new Refusal('card_exists', `A card already uses the name "${name}"`)
-    throw error
-  }
-}
+const named = (sql: Executor, userId: string, name: string) => sql<{ id: string }[]>`
+  select id from ledger.card where user_id = ${userId} and ${holds(sql, 'name', name)}
+`
+
+const taken = (name: string) => new Refusal('card_exists', `A card already uses the name "${name}"`)
 
 /**
  * Refuses a schedule that does not go with the mode, an account that is not an
@@ -120,8 +116,10 @@ export async function createCard(tx: Executor, userId: string, input: CardInput)
   checkSchedule({ debitMode, ...schedule })
   await requirePaymentAccount(tx, userId, accountId)
   const expiryMonth = monthStart(input.expiryMonth)
-  const [card] = await named(
-    name,
+  const [card] = await claim(
+    taken(name),
+    named(tx, userId, name),
+    null,
     () => tx<[{ id: string }]>`
       insert into ledger.card (user_id, name, account_id, expiry_month, debit_mode,
                                statement_day, statement_shift, debit_day, debit_shift)
@@ -181,8 +179,10 @@ export async function editCard(
   }
   const name = input.name ?? card.name
   const expiryMonth = input.expiryMonth === undefined ? card.expiryMonth : monthStart(input.expiryMonth)
-  await named(
-    name,
+  await claim(
+    taken(name),
+    named(tx, userId, name),
+    id,
     () => tx`
       update ledger.card
       set name = ${name}, account_id = ${accountId}, expiry_month = ${expiryMonth}, debit_mode = ${debitMode},

@@ -163,6 +163,57 @@ test('an actor is resolved by its id, by any of its names, or created when asked
   assert.equal(butcher.actor.name, 'Butcher')
 })
 
+test('an actor recorded with blanks around its name or its alias answers to it, and no second one is created', async () => {
+  const store = await createActor(db(), OWNER, { name: ' Carrefour  ', aliases: ['\tCarrouf\u00a0'] })
+
+  for (const name of ['Carrefour', 'carrefour ', 'CARROUF']) {
+    assert.equal((await findActor(db(), OWNER, name)).match?.id, store.id, name)
+    const { actor, created } = await resolveActor(db(), OWNER, { name, create: true })
+    assert.deepEqual([actor.id, created], [store.id, false], name)
+  }
+  await assert.rejects(createActor(db(), OWNER, { name: 'carrefour' }), refusal('actor_exists'))
+  await assert.rejects(
+    createActor(db(), OWNER, { name: 'Bio', aliases: ['carrouf'] }),
+    refusal('actor_exists'),
+  )
+  const market = await createActor(db(), OWNER, { name: 'Market' })
+  await assert.rejects(editActor(db(), OWNER, market.id, { name: 'Carrefour' }), refusal('actor_exists'))
+  await assert.rejects(addAlias(db(), OWNER, market.id, 'Carrouf'), refusal('alias_taken'))
+
+  // The blanks are found, never rewritten, and its own name may lose them.
+  assert.equal((await findActor(db(), OWNER, 'Carrefour')).match?.name, ' Carrefour  ')
+  assert.equal((await editActor(db(), OWNER, store.id, { name: 'Carrefour' })).name, 'Carrefour')
+})
+
+test('the actor that bears exactly the name asked for answers before those that have blanks around it', async () => {
+  // Ten of each: an order left to the database would get some of them wrong.
+  for (let pair = 0; pair < 10; pair++) {
+    await createActor(db(), OWNER, { name: `Shop ${pair} ` })
+    const [exact] = await db()<[{ id: string }]>`
+      insert into ledger.actor (user_id, name) values (${OWNER}, ${`Shop ${pair}`}) returning id
+    `
+    assert.equal((await findActor(db(), OWNER, `SHOP ${pair}`)).match?.id, exact.id)
+    // Both already there, each is still corrected under the name it has.
+    assert.equal((await editActor(db(), OWNER, exact.id, { name: `SHOP ${pair}` })).name, `SHOP ${pair}`)
+
+    const aliased = await createActor(db(), OWNER, { name: `Holder ${pair}`, aliases: [`Short ${pair}`] })
+    await createActor(db(), OWNER, { name: `Short ${pair} ` })
+    assert.equal((await findActor(db(), OWNER, `short ${pair}`)).match?.id, aliased.id)
+  }
+})
+
+test('two actors that only blanks tell apart are merged, whichever goes', async () => {
+  const kept = await createActor(db(), OWNER, { name: 'Carrefour ', aliases: ['Market '] })
+  for (const name of ['Carrefour', 'Market']) {
+    const [duplicate] = await db()<[{ id: string }]>`
+      insert into ledger.actor (user_id, name) values (${OWNER}, ${name}) returning id
+    `
+    await mergeActors(db(), OWNER, { keepId: kept.id, absorbedId: duplicate.id })
+    assert.equal((await findActor(db(), OWNER, name)).match?.id, kept.id)
+  }
+  assert.equal((await names()).length, 1)
+})
+
 test('an actor created on the way leaves with the transaction that asked for it', async () => {
   await assert.rejects(
     inTransaction(async (tx) => {

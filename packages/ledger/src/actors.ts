@@ -1,4 +1,5 @@
 import { type Executor, Refusal } from '@abacus/platform'
+import { claim, holds, NOBODY } from './names.ts'
 import { type Actor, actorOf } from './rows.ts'
 
 /**
@@ -22,38 +23,32 @@ export interface ActorEdit {
 /** The actor a gesture names: one it already knows, or a name that `create` allows to be new. */
 export type ActorRef = { id: string } | { name: string; create: boolean }
 
-/**
- * Runs a write that gives an actor a name or an alias, and refuses the one that
- * is taken. Every such write goes through here: what makes a name taken is
- * decided in this function and nowhere else.
- *
- * Today it is what the two unique indexes hold, case aside: a person has no two
- * names alike and no two aliases alike. An alias may still repeat the name of
- * another actor, and a name the alias of another; `actorNamed` says who answers
- * then.
+/*
+ * A person has no two actors named alike and no two aliases alike: every write
+ * of one goes through `claim`, with who holds it already. An alias may still
+ * repeat the name of another actor, and a name the alias of another;
+ * `actorNamed` says who answers then.
  */
-async function claim<T>(
-  code: 'actor_exists' | 'alias_taken',
-  message: string,
-  write: () => Promise<T>,
-): Promise<T> {
-  try {
-    return await write()
-  } catch (e) {
-    throw (e as { code?: string }).code === '23505' ? new Refusal(code, message) : e
-  }
-}
+const named = (sql: Executor, userId: string, name: string) => sql<{ id: string }[]>`
+  select id from ledger.actor where user_id = ${userId} and ${holds(sql, 'name', name)}
+`
+const aliased = (sql: Executor, userId: string, alias: string) => sql<{ id: string }[]>`
+  select actor_id as id from ledger.actor_alias where user_id = ${userId} and ${holds(sql, 'alias', alias)}
+`
 
-/** The actor answering to a name, case aside: the one that bears it before the one that has it as an alias. */
+/**
+ * The actor answering to a name: the one that bears it before the one that has
+ * it as an alias, and either as it is asked for before one recorded with blanks
+ * around it.
+ */
 async function actorNamed(sql: Executor, userId: string, name: string): Promise<Actor | undefined> {
   const [actor] = await sql<Actor[]>`
-    select id, user_id, name, note
-    from ledger.actor
-    where user_id = ${userId}
-      and (lower(name) = lower(${name})
-        or id in (select actor_id from ledger.actor_alias
-                  where user_id = ${userId} and lower(alias) = lower(${name})))
-    order by lower(name) = lower(${name}) desc
+    select a.id, a.user_id, a.name, a.note
+    from ledger.actor a
+    where a.user_id = ${userId} and (${holds(sql, 'name', name)} or a.id in (${aliased(sql, userId, name)}))
+    order by lower(a.name) = lower(${name}) desc,
+             exists (select from ledger.actor_alias where actor_id = a.id and lower(alias) = lower(${name})) desc,
+             ${holds(sql, 'name', name)} desc, a.name, a.id
     limit 1
   `
   return actor
@@ -108,15 +103,20 @@ export async function resolveActor(
 
 /** Refuses with `actor_exists` when the name or one of the aliases is taken. */
 export async function createActor(tx: Executor, userId: string, input: NewActor): Promise<Actor> {
-  return await claim('actor_exists', `An actor already uses the name or alias "${input.name}"`, async () => {
-    const [actor] = await tx<[Actor]>`
-        insert into ledger.actor (user_id, name, note)
-        values (${userId}, ${input.name}, ${input.note ?? null})
-        returning id, user_id, name, note
-      `
-    for (const alias of input.aliases ?? []) await insertAlias(tx, userId, actor.id, alias)
-    return actor
-  })
+  const taken = new Refusal('actor_exists', `An actor already uses the name or alias "${input.name}"`)
+  const [actor] = await claim(
+    taken,
+    named(tx, userId, input.name),
+    null,
+    () => tx<[Actor]>`
+      insert into ledger.actor (user_id, name, note)
+      values (${userId}, ${input.name}, ${input.note ?? null})
+      returning id, user_id, name, note
+    `,
+  )
+  for (const alias of input.aliases ?? [])
+    await claim(taken, aliased(tx, userId, alias), null, () => insertAlias(tx, userId, actor.id, alias))
+  return actor
 }
 
 /**
@@ -127,9 +127,11 @@ export async function createActor(tx: Executor, userId: string, input: NewActor)
  * Refuses with `actor_not_found` and `actor_exists`.
  */
 export async function editActor(tx: Executor, userId: string, id: string, input: ActorEdit): Promise<Actor> {
+  await actorOf(tx, userId, id)
   await claim(
-    'actor_exists',
-    `An actor already uses the name "${input.name}"`,
+    new Refusal('actor_exists', `An actor already uses the name "${input.name}"`),
+    input.name === undefined ? NOBODY : named(tx, userId, input.name),
+    id,
     () => tx`
       update ledger.actor
       set name = ${input.name === undefined ? tx`name` : input.name},
@@ -144,10 +146,12 @@ export async function editActor(tx: Executor, userId: string, id: string, input:
 /** One more name an actor answers to. Refuses with `actor_not_found` and `alias_taken`. */
 export async function addAlias(tx: Executor, userId: string, id: string, alias: string): Promise<void> {
   const actor = await actorOf(tx, userId, id)
-  await claim('alias_taken', `"${alias}" already resolves to an actor`, () =>
+  await claim(aliasTaken(alias), aliased(tx, userId, alias), null, () =>
     insertAlias(tx, userId, actor.id, alias),
   )
 }
+
+const aliasTaken = (alias: string) => new Refusal('alias_taken', `"${alias}" already resolves to an actor`)
 
 /** Only ever called inside `claim`. */
 async function insertAlias(tx: Executor, userId: string, actorId: string, alias: string): Promise<void> {
@@ -181,7 +185,11 @@ export async function mergeActors(
   const [answers] = await tx`
     select from ledger.actor_alias where actor_id = ${keep.id} and lower(alias) = lower(${absorbed.name})
   `
-  if (!answers) await addAlias(tx, userId, keep.id, absorbed.name)
+  // An alias that only blanks tell from it does not stand in the way: this one then answers first.
+  if (!answers)
+    await claim(aliasTaken(absorbed.name), NOBODY, null, () =>
+      insertAlias(tx, userId, keep.id, absorbed.name),
+    )
   return keep
 }
 

@@ -87,6 +87,18 @@ test('a category is found by its name whatever the case, and created when nobody
   assert.deepEqual(await names(), ['Cotisations', 'Impôts'])
 })
 
+test('category_exists: a name recorded with blanks around it is taken, found, and may lose them', async () => {
+  const levies = await createCategory(db(), OWNER, { name: ' Cotisations ' })
+  const other = await createCategory(db(), OWNER, { name: 'Other' })
+  await assert.rejects(createCategory(db(), OWNER, { name: 'cotisations' }), refusal('category_exists'))
+  await assert.rejects(
+    editCategory(db(), OWNER, other.id, { name: 'Cotisations' }),
+    refusal('category_exists'),
+  )
+  assert.deepEqual(await findOrCreateCategory(db(), OWNER, 'Cotisations'), levies)
+  assert.equal((await editCategory(db(), OWNER, levies.id, { name: 'Cotisations' })).name, 'Cotisations')
+})
+
 test('of two creations of one name at once, one is refused', async () => {
   const outcomes = await Promise.allSettled(
     ['Rent', 'RENT'].map((name) => inTransaction((tx) => createCategory(tx, OWNER, { name }))),

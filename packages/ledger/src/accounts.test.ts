@@ -151,6 +151,14 @@ test('an opening is corrected like anything else, and needs the day it holds fro
   assert.equal((await listed())?.balance, '0.00')
 })
 
+test('account_exists: a name recorded with blanks around it is taken, and may lose them', async () => {
+  const booklet = await create({ name: 'Livret ' })
+  const other = await create({ name: 'Other' })
+  await assert.rejects(create({ name: 'livret' }), refusal('account_exists'))
+  await assert.rejects(editAccount(db(), OWNER, other.id, { name: 'Livret' }), refusal('account_exists'))
+  assert.equal((await editAccount(db(), OWNER, booklet.id, { name: 'Livret' })).name, 'Livret')
+})
+
 test('two corrections at once cannot leave an opening without its day', async () => {
   const account = await create({ name: 'Checking', openedOn: on('2026-01-05') })
   const outcomes = await Promise.allSettled([

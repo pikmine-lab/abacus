@@ -179,6 +179,14 @@ test('card_exists: a name is held once per user, whatever its case', async () =>
   await createCard(db(), STRANGER, immediate({ accountId: ids.ofStranger }))
 })
 
+test('card_exists: a name recorded with blanks around it is taken, and may lose them', async () => {
+  const spaced = await createCard(db(), OWNER, immediate({ name: 'Blue ' }))
+  const other = await createCard(db(), OWNER, immediate({ name: 'Green' }))
+  await assert.rejects(createCard(db(), OWNER, immediate()), refusal('card_exists'))
+  await assert.rejects(editCard(db(), OWNER, other.id, { name: 'blue' }, NOTHING), refusal('card_exists'))
+  assert.equal((await editCard(db(), OWNER, spaced.id, { name: 'Blue' }, NOTHING)).name, 'Blue')
+})
+
 test('card_in_use: what another module bills to a card holds it as its movements do', async () => {
   const card = await createCard(db(), OWNER, immediate())
   const billed = { commitments: 1 }
