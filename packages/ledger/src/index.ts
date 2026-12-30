@@ -4,9 +4,23 @@
  * that hold it all against the bank. The balance of an account is defined here
  * and nowhere else.
  *
+ * - `accountOf`, `actorOf`, `categoryOf` and `cardOf` read one row by its id,
+ *   and refuse with `<what>_not_found` what is missing or someone else's.
+ *
  * This module depends on no other. What another one attaches to a movement or
  * to an actor is not read here.
  */
+export {
+  type Account,
+  type Actor,
+  accountOf,
+  actorOf,
+  type Card,
+  type Category,
+  cardOf,
+  categoryOf,
+  type LedgerMovement,
+} from './rows.ts'
 export {
   ACCOUNT_BEHAVIORS,
   type AccountBehavior,
