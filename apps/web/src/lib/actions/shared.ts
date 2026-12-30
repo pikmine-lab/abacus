@@ -9,6 +9,7 @@ import { redirect } from 'next/navigation'
 import { getLocale, getTranslations } from 'next-intl/server'
 import { INTL_LOCALE } from '@/i18n/config'
 import type { Messages } from '@/i18n/messages/fr'
+import { returnPath } from '@/lib/return-path'
 
 /** Why a gesture was refused: a code that never changes with the wording, and what to say about it. */
 export interface Refused {
@@ -237,7 +238,7 @@ export function refreshAll() {
  * the same action serves the pages that share these forms.
  */
 export function errorRedirect(formData: FormData, message: string): never {
-  const back = str(formData, 'back') || '/recurring-expenses'
+  const back = returnPath(str(formData, 'back'), '/recurring-expenses')
   redirect(`${back}${back.includes('?') ? '&' : '?'}error=${encodeURIComponent(message)}`)
 }
 
