@@ -3,7 +3,7 @@ import { after, before, beforeEach, test } from 'node:test'
 import { contextFor, Refusal } from '@abacus/application'
 import { db } from '@abacus/core/db'
 import { createAccount } from '@abacus/core/services/accounts'
-import { createActor } from '@abacus/core/services/actors'
+import { createActor, listActors } from '@abacus/core/services/actors'
 import { createAdjustment, recordBalanceCheck } from '@abacus/core/services/balanceChecks'
 import { createActivity } from '@abacus/core/services/catalog'
 import { confirmNextOccurrence, createSubscription } from '@abacus/core/services/commitments'
@@ -315,4 +315,126 @@ test('declare_movements records the lines around one the application layer refus
   assert.deepEqual([declared, failed], [2, 1])
   assert.deepEqual(results[1], { index: 1, ok: false, error: REFUSALS.bad_currency })
   assert.equal((await movements(userId)).length, 2)
+})
+
+interface Line {
+  index: number
+  ok: boolean
+  error?: string
+  movementId?: string
+  createdActor?: string
+}
+
+/** Declares these lines, and gives what the tool says of each. */
+async function declaring(userId: string, lines: object[], createUnknownActors?: boolean): Promise<Line[]> {
+  const reply = await call(userId, 'declare_movements', { movements: lines, createUnknownActors })
+  assert.equal(reply.isError, false, reply.text)
+  return (reply.json() as { results: Line[] }).results
+}
+
+/** Someone with a current account and one shop, and an expense of 30 euros at it to declare. */
+async function atTheShop() {
+  const userId = await seedUser()
+  await createAccount({ userId, name: 'Courant', behavior: 'payment', openedOn: '2026-01-01' })
+  await createActor(userId, { name: 'Quincaillerie' })
+  const spent = {
+    type: 'expense',
+    date: '2026-03-01',
+    amount: 30,
+    account: 'Courant',
+    actor: 'Quincaillerie',
+  }
+  const known = async () => (await listActors(userId)).map(({ name }) => name).sort()
+  return { userId, spent, known }
+}
+
+test('declare_movements records the lines around one it cannot read, and says which and why', async () => {
+  const { userId, spent } = await atTheShop()
+  const results = await declaring(userId, [
+    { ...spent, note: 'before' },
+    { ...spent, date: '2026-02-31' },
+    { ...spent, amount: 12_345_678_901 },
+    { ...spent, note: 'after' },
+  ])
+  assert.deepEqual(
+    results.filter(({ ok }) => !ok),
+    [
+      { index: 1, ok: false, error: REFUSALS.bad_day },
+      { index: 2, ok: false, error: REFUSALS.bad_amount },
+    ],
+  )
+  assert.equal((await movements(userId)).length, 2)
+})
+
+test('declare_movements gives the names close to an unknown one, and creates nobody', async () => {
+  const { userId, spent, known } = await atTheShop()
+  const [counterparty, debtor] = await declaring(userId, [
+    { ...spent, actor: 'Quincailerie' },
+    { ...spent, expectedRefunds: [{ from: 'Quincaillerie du port', amount: 10 }] },
+  ])
+  assert.match(
+    counterparty?.error ?? '',
+    /^Unknown actor "Quincailerie"\. Close existing names: Quincaillerie\./,
+  )
+  assert.match(
+    debtor?.error ?? '',
+    /^Unknown actor "Quincaillerie du port"\. Close existing names: Quincaillerie\./,
+  )
+  assert.deepEqual(await known(), ['Quincaillerie'])
+  assert.deepEqual(await movements(userId), [])
+})
+
+test('declare_movements creates the actors said to be new, and tells the counterparty alone', async () => {
+  const { userId, spent, known } = await atTheShop()
+  const results = await declaring(
+    userId,
+    [
+      { ...spent, actor: 'Boulangerie' },
+      { ...spent, expectedRefunds: [{ from: 'Alex', amount: 10 }] },
+      // Refused once both exist: neither stays.
+      { ...spent, actor: 'Bistrot', expectedRefunds: [{ from: 'Camille', amount: 31 }] },
+    ],
+    true,
+  )
+  assert.deepEqual(
+    results.map(({ ok, createdActor }) => ({ ok, createdActor })),
+    [
+      { ok: true, createdActor: 'Boulangerie' },
+      { ok: true, createdActor: undefined },
+      { ok: false, createdActor: undefined },
+    ],
+  )
+  assert.deepEqual(await known(), ['Alex', 'Boulangerie', 'Quincaillerie'])
+})
+
+test('fix_movement detaches a movement from its month, said empty or none', async () => {
+  const { userId, spent } = await atTheShop()
+  const [line] = await declaring(userId, [{ ...spent, month: '2026-02' }])
+  const fix = async (args: object) => {
+    const reply = await call(userId, 'fix_movement', {
+      movement: line?.movementId,
+      action: 'correct',
+      ...args,
+    })
+    assert.equal(reply.isError, false, reply.text)
+    return (reply.json() as { month?: string }).month
+  }
+  assert.equal(await fix({ amount: 31 }), '2026-02')
+  for (const month of ['', 'none']) {
+    assert.equal(await fix({ month: '2026-01' }), '2026-01')
+    assert.equal(await fix({ month }), undefined, `"${month}"`)
+  }
+})
+
+test('fix_movement answers a movement it cannot reach by a refusal, never an error', async () => {
+  const { userId } = await atTheShop()
+  for (const action of ['correct', 'delete'])
+    for (const [movement, code] of [
+      ['the last one', 'invalid_input'],
+      ['00000000-0000-4000-8000-000000000000', 'movement_not_found'],
+    ] as const) {
+      const reply = await call(userId, 'fix_movement', { movement, action })
+      assert.equal(reply.isError, true)
+      assert.equal(reply.text, REFUSALS[code], `${action} ${movement}`)
+    }
 })
