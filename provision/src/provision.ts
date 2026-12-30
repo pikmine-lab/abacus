@@ -12,12 +12,13 @@
  *
  * Safe to re-run: every step reads the current state first and acts only on a
  * real difference, and a run stopped halfway is finished by the next. It waits
- * for the end of the deployment (deploy.ts) and fails with it. Nothing is ever
+ * for the end of the deployment (deploy.ts) and fails with it, then for the web
+ * to say it is ready, deployed by this run or by an earlier one. Nothing is ever
  * deleted. No value is ever printed.
  */
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { commands, deployInTwoSteps, unfinished } from './deploy.ts'
+import { commands, deployInTwoSteps, unfinished, webIsReady } from './deploy.ts'
 import { type ComposeRef, compose, domains, findEnvironment, type Project, projects } from './dokploy.ts'
 import { required } from './env.ts'
 import { SPEC } from './specs.ts'
@@ -168,6 +169,14 @@ const project = await ensureProject()
 if (project) {
   const env = findEnvironment(project)
   await ensureCompose(env.compose ?? [], env.environmentId, secrets)
+  if (!DRY_RUN)
+    await webIsReady({
+      release: imageTag,
+      status: async () => {
+        const page = new URL('/api/health', SPEC.env.PUBLIC_URL)
+        return (await fetch(page, { redirect: 'manual', signal: AbortSignal.timeout(10_000) })).status
+      },
+    })
 } else {
   planned(`compose ${SPEC.service}`, 'create')
 }

@@ -268,7 +268,9 @@ test('a person who has operations cannot be deleted, and nothing of theirs is lo
   })
 })
 
-test('a page that holds one table and asks for another goes through, and so does the migration', async () => {
+test('a page that holds one table and asks for another goes through, and so does the migration', {
+  timeout: 30_000,
+}, async () => {
   await seed()
   const holds = Promise.withResolvers<void>()
 

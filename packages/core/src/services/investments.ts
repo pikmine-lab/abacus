@@ -15,6 +15,7 @@ import {
   assetHistory as assetHistoryDs,
   assetPrices as assetPricesDs,
   cashEntryOf,
+  cashGaps,
   countOperationsForAsset,
   deleteAssetRow,
   deleteOperationRow,
@@ -25,6 +26,7 @@ import {
   type HistoryWindow,
   heldInstrumentIds,
   heldQuantity,
+  holdOperations,
   insertAsset,
   insertOperation,
   keepCashEntry,
@@ -303,6 +305,9 @@ export async function recordOperationIn(
  *
  * An operation may have no entry yet, when an image that knew nothing of the
  * ledger recorded it: correcting it writes the one it lacks.
+ *
+ * To call once the transaction has written the operation, or holds the table:
+ * two of them reading that an operation has no entry would each write one.
  */
 async function settleCash(tx: Executor, operation: InvestmentOperation): Promise<void> {
   const { id, userId, accountId, type, amount } = operation
@@ -316,6 +321,13 @@ async function settleCash(tx: Executor, operation: InvestmentOperation): Promise
     if (entryId) await correctCashEntry(tx, userId, entryId, entry)
     else await keepCashEntry(tx, id, await recordCashEntry(tx, userId, entry))
   })
+}
+
+export { cashGaps, holdOperations }
+
+/** Brings the entry of an operation in line with it. `cashGaps` says which need it. */
+export async function closeCashGap(tx: Executor, userId: string, operationId: string): Promise<void> {
+  await settleCash(tx, await requireOperation(tx, userId, operationId))
 }
 
 /**
@@ -761,9 +773,10 @@ export async function correctOperation(
     if (unitTotal !== undefined) patch.amount = String(unitTotal)
     if (input.operatedOn) patch.operatedOn = input.operatedOn
     if (input.note !== undefined) patch.note = input.note
-    const after = Object.keys(patch).length > 0 ? await updateOperationRow(tx, userId, id, patch) : before
+    const changed = Object.keys(patch).length > 0
+    const after = changed ? await updateOperationRow(tx, userId, id, patch) : before
     await assertHoldingStaysPositive(tx, userId, before, after!)
-    await settleCash(tx, after!)
+    if (changed) await settleCash(tx, after!)
     return after!
   })
 }

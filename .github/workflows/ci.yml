@@ -242,7 +242,7 @@ jobs:
     needs: build
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     # No GitHub secret: the provisioner trades the job's OIDC token for vault
     # access (provision/src/vault.ts). The vault only honours a token signed for
     # main, so no `environment:` here: it would change the token's subject.

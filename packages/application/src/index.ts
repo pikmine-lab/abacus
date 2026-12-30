@@ -13,7 +13,7 @@ import { preferences } from './queries/preferences.ts'
 /**
  * What a person can do and read, one entry per gesture and per query: the only
  * way in for the web app and the MCP server. The log comes with it, for what
- * an interface does around an entry.
+ * an interface does around an entry, and so does what both run when they start.
  */
 export type { Preferences } from '@abacus/identity'
 export {
@@ -38,6 +38,7 @@ export {
   type Scope,
 } from './entry.ts'
 export type { Amount } from './fields.ts'
+export { catchUpCashEntries } from './maintenance/cash-entries.ts'
 export type { InstrumentVenue } from './queries/instrument.venues.ts'
 export type { InstrumentHit } from './queries/instruments.search.ts'
 export {

@@ -72,14 +72,14 @@ async function waitFor(url: string, server: ChildProcess): Promise<void> {
   const deadline = Date.now() + 60_000
   while (Date.now() < deadline) {
     if (server.exitCode !== null) throw new Error(`${url}: the server exited with ${server.exitCode}`)
-    try {
-      await fetch(url)
-      return
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 250))
-    }
+    const ready = await fetch(url).then(
+      (response) => response.ok,
+      () => false,
+    )
+    if (ready) return
+    await new Promise((resolve) => setTimeout(resolve, 250))
   }
-  throw new Error(`${url}: the server did not answer within a minute`)
+  throw new Error(`${url}: the server was not ready within a minute`)
 }
 
 /** Starts a server and keeps all it writes; its errors are shown as they come, too. */
@@ -131,7 +131,8 @@ async function startServers(env: NodeJS.ProcessEnv, webPort: number, mcpPort: nu
     HOSTNAME: '127.0.0.1',
   })
   const mcpServer = serve('mcp', [`${root}apps/mcp/src/main.ts`], { ...env, PORT: String(mcpPort) })
-  await waitFor(`http://127.0.0.1:${webPort}`, webServer)
+  // The address the deployment reads: ready once the server has done its work of a start.
+  await waitFor(`http://127.0.0.1:${webPort}/api/health`, webServer)
   await waitFor(`http://127.0.0.1:${mcpPort}/.well-known/oauth-protected-resource`, mcpServer)
 }
 

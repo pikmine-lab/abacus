@@ -23,6 +23,7 @@
       "packages/core/src/db/datasources/cards.ts",
       "packages/core/src/db/datasources/movements.ts"
     ],
+    "ledger.cash_entry": ["packages/core/src/db/datasources/investments.ts"],
     "ledger.category": [
       "packages/core/src/db/datasources/catalog.ts",
       "packages/core/src/db/datasources/measures.ts",
