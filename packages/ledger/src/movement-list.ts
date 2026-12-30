@@ -173,6 +173,7 @@ export async function listMovements(
   { sort, limit, after }: { sort: MovementSort; limit: number; after?: string },
 ): Promise<{ movements: LedgerMovement[]; next: string | null }> {
   const way = sort.direction === 'asc' ? sql`asc` : sql`desc`
+  // The order names `listed.key`: `key` alone is the text given back, which sorts 100 before 16.
   const rows = await sql<{ id: string; day: CalendarDate; recordedAt: string; key: string | null }[]>`
     with listed as (
       select m.id, m.happened_on, m.created_at,
@@ -188,8 +189,8 @@ export async function listMovements(
     select id, happened_on as day, recorded_at, key::text as key
     from listed
     ${after === undefined ? sql`` : sql`where ${beyond(sql, sort, after)}`}
-    order by ${sort.field === 'date' ? sql`happened_on ${way}` : sql`key ${way} nulls last, happened_on desc`},
-             created_at desc, id desc
+    order by ${sort.field === 'date' ? sql`listed.happened_on ${way}` : sql`listed.key ${way} nulls last, listed.happened_on desc`},
+             listed.created_at desc, listed.id desc
     limit ${limit + 1}
   `
   const page = rows.slice(0, limit)

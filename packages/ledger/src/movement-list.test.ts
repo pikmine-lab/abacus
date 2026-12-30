@@ -64,7 +64,7 @@ const nameOf = ({ field, direction }: MovementSort) => `${field} ${direction}`
  * The order, the search and the totals.
  */
 
-/** Three expenses, each with its place, its category and its account. */
+/** Three expenses, each with its place, its category and its account. As texts, 250 would come before 30. */
 async function threeExpenses() {
   const checking = await account('Checking')
   const savings = await account('Savings')
@@ -77,7 +77,7 @@ async function threeExpenses() {
     targetActorId: landlord,
     categoryId: rent,
   })
-  await declare('2026-03-10', '12', { sourceAccountId: checking, targetActorId: baker, categoryId: food })
+  await declare('2026-03-10', '30', { sourceAccountId: checking, targetActorId: baker, categoryId: food })
   await declare('2026-03-20', '250', { sourceAccountId: savings, targetActorId: baker, categoryId: food })
 }
 
@@ -86,9 +86,9 @@ const amounts = (movements: { amount: string }[]) => movements.map((m) => Number
 test('a movement list orders on the column it is asked for, in both directions', async () => {
   await threeExpenses()
 
-  assert.deepEqual(amounts(await list()), [250, 12, 900])
-  assert.deepEqual(amounts(await list({}, { field: 'amount', direction: 'desc' })), [900, 250, 12])
-  assert.deepEqual(amounts(await list({}, { field: 'amount', direction: 'asc' })), [12, 250, 900])
+  assert.deepEqual(amounts(await list()), [250, 30, 900])
+  assert.deepEqual(amounts(await list({}, { field: 'amount', direction: 'desc' })), [900, 250, 30])
+  assert.deepEqual(amounts(await list({}, { field: 'amount', direction: 'asc' })), [30, 250, 900])
 })
 
 test('the limit cuts the ordered list, not the other way round', async () => {
@@ -104,7 +104,7 @@ test('a movement list orders on the names it displays, not on the ids it stores'
 
   // Baker twice (the recent one first, the tiebreaker being the date), then
   // Landlord.
-  assert.deepEqual(amounts(await list({}, { field: 'counterparty', direction: 'asc' })), [250, 12, 900])
+  assert.deepEqual(amounts(await list({}, { field: 'counterparty', direction: 'asc' })), [250, 30, 900])
   assert.equal(amounts(await list({}, { field: 'category', direction: 'desc' }))[0], 900)
 })
 
