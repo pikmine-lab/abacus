@@ -1,6 +1,6 @@
 'use client'
 
-import type { AccountBehavior } from '@abacus/core/domain'
+import type { AccountBehavior } from '@abacus/application/vocabulary'
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,

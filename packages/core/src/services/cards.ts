@@ -38,7 +38,7 @@ export async function createCard(userId: string, input: CardInput): Promise<Card
   )
 }
 
-export type { StatementWithTotal }
+export { commitmentsOnCard, type StatementWithTotal }
 
 export type CardWithStatements = Card & {
   /** The statements with no debit day stated yet, oldest cycle first. */

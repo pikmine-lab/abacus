@@ -1,7 +1,7 @@
 'use client'
 
-import type { DayShift, DebitMode } from '@abacus/core/domain'
-import { debitDateOf } from '@abacus/core/domain/card'
+import type { CalendarDate } from '@abacus/application'
+import { type DayShift, type DebitMode, debitDateOf } from '@abacus/application/vocabulary'
 import { PencilIcon, Trash2Icon } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -54,7 +54,10 @@ export interface CardChoice {
 /** The day a purchase made on `day` leaves the account, or null when the card debits it at once. */
 export function debitDayFor(card: CardChoice | undefined, day: string): string | null {
   if (card?.debitMode !== 'deferred') return null
-  return debitDateOf(card, day)
+  const { statementDay, statementShift, debitDay, debitShift } = card
+  if (statementDay === null || statementShift === null || debitDay === null || debitShift === null)
+    return null
+  return debitDateOf({ statementDay, statementShift, debitDay, debitShift }, day as CalendarDate)
 }
 
 /**
@@ -143,7 +146,7 @@ function CardFields({
   const [debitShift, setDebitShift] = useState<DayShift>(defaults?.debitShift ?? 'none')
   const example =
     mode === 'deferred' && statementDay && debitDay
-      ? debitDateOf({ statementDay, statementShift, debitDay, debitShift }, today)
+      ? debitDateOf({ statementDay, statementShift, debitDay, debitShift }, today as CalendarDate)
       : null
 
   return (

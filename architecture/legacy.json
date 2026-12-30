@@ -58,11 +58,6 @@
     "balance-check.correct",
     "balance-check.delete",
     "check-gap.settle",
-    "card.create",
-    "card.edit",
-    "card.delete",
-    "card-statement.validate",
-    "card-statement.undo",
     "subscription.create",
     "subscription.judge",
     "investment-plan.create",
@@ -116,8 +111,6 @@
     "movements",
     "claims.open",
     "balance-checks",
-    "cards",
-    "card-statements",
     "commitments",
     "financing.schedule",
     "activities",
@@ -136,6 +129,6 @@
   "withoutTsconfig": ["apps/mcp", "packages/data-seed"],
   "interfaceAmounts": {
     "apps/web/src/app/(app)/accounts/page.tsx": 2,
-    "apps/web/src/app/(app)/page.tsx": 3
+    "apps/web/src/app/(app)/page.tsx": 4
   }
 }

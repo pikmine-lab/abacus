@@ -9,7 +9,6 @@ import { activityStatement, confirmNilReturn } from '../src/services/activitySta
 import { createActor } from '../src/services/actors.ts'
 import { describeShares, openClaims, setShareSchedule } from '../src/services/advances.ts'
 import { recordBalanceCheck } from '../src/services/balanceChecks.ts'
-import { confirmStatement, createCard } from '../src/services/cards.ts'
 import { closeActivity, createActivity, setActivityAccounts } from '../src/services/catalog.ts'
 import {
   cancelCommitment,
@@ -198,34 +197,6 @@ test('what is recorded without a day is dated on the day of the person', async (
 
   const activity = await createActivity(user, { name: 'Choir' })
   assert.equal((await closeActivity(user, activity.id)).closedOn, FIRST_OF_NOVEMBER)
-})
-
-test('a card statement can be debited on the day of the person, and not after', async () => {
-  const { user, checking, shop } = await aucklander()
-  const card = await createCard(user, {
-    name: 'Gold',
-    accountId: checking.id,
-    expiryMonth: '2029-09',
-    debitMode: 'deferred',
-    statementDay: 25,
-    statementShift: 'none',
-    debitDay: 31,
-    debitShift: 'none',
-  })
-  const purchase = await declareMovement(user, {
-    happenedOn: '2026-10-20',
-    amount: 40,
-    sourceAccountId: checking.id,
-    targetActorId: shop.id,
-    cardId: card.id,
-  })
-  const statementId = purchase.cardStatementId!
-
-  await rejects(confirmStatement(user, statementId, '2026-11-02'), 'statement_debit_ahead')
-  assert.equal((await confirmStatement(user, statementId, FIRST_OF_NOVEMBER)).debitedOn, FIRST_OF_NOVEMBER)
-
-  await livesIn(user, 'America/New_York')
-  await rejects(confirmStatement(user, statementId, FIRST_OF_NOVEMBER), 'statement_debit_ahead')
 })
 
 test('every gesture on a commitment is dated on the day of the person', async () => {

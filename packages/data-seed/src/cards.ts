@@ -1,5 +1,5 @@
+import { cardStatements, contextFor, createCard, validateStatement } from '@abacus/application'
 import { addPeriod } from '@abacus/core/domain/period'
-import { cardStatements, confirmStatement, createCard } from '@abacus/core/services/cards'
 import { daysAgo, TODAY } from './calendar.ts'
 import type { Ledger } from './ledger.ts'
 
@@ -10,7 +10,8 @@ import type { Ledger } from './ledger.ts'
  * card has something to say.
  */
 export async function cards(userId: string, { accounts }: Ledger) {
-  const deferred = await createCard(userId, {
+  const context = await contextFor(userId)
+  const deferred = await createCard(context, {
     name: 'Carte Visa',
     accountId: accounts.checking,
     expiryMonth: addPeriod(TODAY, 'year', 2).slice(0, 7),
@@ -20,7 +21,7 @@ export async function cards(userId: string, { accounts }: Ledger) {
     debitDay: 31,
     debitShift: 'previous',
   })
-  const business = await createCard(userId, {
+  const business = await createCard(context, {
     name: 'Carte pro',
     accountId: accounts.business,
     expiryMonth: addPeriod(TODAY, 'month', 1).slice(0, 7),
@@ -38,7 +39,9 @@ export type Cards = Awaited<ReturnType<typeof cards>>
  * state the card screen exists to show.
  */
 export async function validateStatements(userId: string, { deferred }: Cards): Promise<void> {
-  for (const statement of await cardStatements(userId, deferred))
+  const context = await contextFor(userId)
+  const { statements } = await cardStatements(context, { cardId: deferred })
+  for (const statement of statements)
     if (statement.debitedOn === null && statement.dueOn <= daysAgo(4))
-      await confirmStatement(userId, statement.id, statement.dueOn)
+      await validateStatement(context, { id: statement.id, debitedOn: statement.dueOn })
 }

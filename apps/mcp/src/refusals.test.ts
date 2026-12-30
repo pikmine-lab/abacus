@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { REFUSAL_CODES, Refusal } from '@abacus/application'
+import { REFUSAL_CODES, Refusal, type RefusalCode } from '@abacus/application'
 import { DomainError } from '@abacus/core/domain/errors'
 import { REFUSALS } from './refusals.ts'
 import { lineError, run } from './tools/shared.ts'
@@ -15,8 +15,11 @@ test('every refusal of the register has its text', () => {
   assert.deepEqual(refusalsWithoutText({ ...REFUSALS, invalid_input: ' ' }), ['invalid_input'])
 })
 
+/** The refusals whose own message names the day to correct. */
+const WITH_THEIR_DAY: readonly RefusalCode[] = ['statement_debit_ahead', 'statement_debit_before_cut_off']
+
 test('a refusal answers with its text and its code, never the message meant for developers', async () => {
-  for (const code of REFUSAL_CODES) {
+  for (const code of REFUSAL_CODES.filter((known) => !WITH_THEIR_DAY.includes(known))) {
     const reply = await run(async () => {
       throw new Refusal(code, 'for developers')
     })
@@ -26,6 +29,16 @@ test('a refusal answers with its text and its code, never the message meant for 
       _meta: { code },
     })
   }
+})
+
+test('a statement debited on a wrong day answers with the message that names the day, and its code', async () => {
+  for (const code of WITH_THEIR_DAY)
+    assert.deepEqual(
+      await run(async () => {
+        throw new Refusal(code, 'The cycle closes on 2026-10-25')
+      }),
+      { content: [{ type: 'text', text: 'The cycle closes on 2026-10-25' }], isError: true, _meta: { code } },
+    )
 })
 
 test('a refusal of packages/core answers as before, without a code', async () => {

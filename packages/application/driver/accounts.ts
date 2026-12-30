@@ -5,23 +5,22 @@ import {
   listChecks,
   recordBalanceCheck,
 } from '@abacus/core/services/balanceChecks'
-import {
-  cardStatements,
-  confirmStatement,
-  createCard,
-  deleteCard,
-  editCard,
-  listCards,
-} from '@abacus/core/services/cards'
 import { declareMovement } from '@abacus/core/services/movements'
 import { eur, type Steps } from '@abacus/use-case-language'
 import {
   accounts,
+  cardStatements,
+  cards,
   closeAccount,
   contextFor,
   createAccount,
+  createCard,
+  deleteCard,
   editAccount,
+  editCard,
   reopenAccount,
+  undoStatement,
+  validateStatement,
 } from '../src/index.ts'
 import { amountOf, type PreparationContext } from './context.ts'
 
@@ -29,14 +28,16 @@ const money = (value: string | number) => eur(Number(value).toFixed(2))
 
 export function accountsSteps({ user, accountId, actorId }: PreparationContext): Partial<Steps> {
   async function card(name: string) {
-    const found = (await listCards(user.id)).find((c) => c.name === name)
+    const found = (await cards(await contextFor(user.id), {})).find((c) => c.name === name)
     if (!found) throw new Error(`no card named "${name}"`)
     return found
   }
+  async function statementsOf(cardName: string) {
+    const { id } = await card(cardName)
+    return (await cardStatements(await contextFor(user.id), { cardId: id })).statements
+  }
   async function statementId(cardName: string, cutOff: string) {
-    const found = (await cardStatements(user.id, (await card(cardName)).id)).find(
-      (s) => s.cutOffOn === cutOff,
-    )
+    const found = (await statementsOf(cardName)).find((s) => s.cutOffOn === cutOff)
     if (!found) throw new Error(`no statement of "${cardName}" cut off on ${cutOff}`)
     return found.id
   }
@@ -87,7 +88,7 @@ export function accountsSteps({ user, accountId, actorId }: PreparationContext):
     },
 
     async createCard(input) {
-      await createCard(user.id, {
+      await createCard(await contextFor(user.id), {
         name: input.name,
         accountId: await accountId(input.account),
         expiryMonth: input.expiry,
@@ -101,14 +102,18 @@ export function accountsSteps({ user, accountId, actorId }: PreparationContext):
       })
     },
     async editCard({ card: name, name: newName, expiry }) {
-      await editCard(user.id, (await card(name)).id, { name: newName, expiryMonth: expiry })
+      await editCard(await contextFor(user.id), {
+        id: (await card(name)).id,
+        name: newName,
+        expiryMonth: expiry,
+      })
     },
     async deleteCard(name) {
-      await deleteCard(user.id, (await card(name)).id)
+      await deleteCard(await contextFor(user.id), { id: (await card(name)).id })
     },
     async readCards(account) {
       const id = await accountId(account)
-      return (await listCards(user.id))
+      return (await cards(await contextFor(user.id), {}))
         .filter((c) => c.accountId === id)
         .map((c) =>
           c.debitMode === 'deferred'
@@ -133,16 +138,16 @@ export function accountsSteps({ user, accountId, actorId }: PreparationContext):
       })
     },
     async validateStatement({ card: name, cutOff, debitedOn }) {
-      await confirmStatement(user.id, await statementId(name, cutOff), debitedOn)
+      await validateStatement(await contextFor(user.id), { id: await statementId(name, cutOff), debitedOn })
     },
     async undoStatement({ card: name, cutOff }) {
-      await confirmStatement(user.id, await statementId(name, cutOff), null)
+      await undoStatement(await contextFor(user.id), { id: await statementId(name, cutOff) })
     },
     async readCardStatements(name) {
-      return (await cardStatements(user.id, (await card(name)).id)).map((s) => ({
+      return (await statementsOf(name)).map((s) => ({
         cutOff: s.cutOffOn,
         ...(s.debitedOn ? { debitedOn: s.debitedOn } : {}),
-        amount: money(s.amount),
+        amount: money(s.amount.amount),
       }))
     },
 

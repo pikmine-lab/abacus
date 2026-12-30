@@ -1,6 +1,5 @@
-import { accounts as accountsOf, categories as categoriesOf } from '@abacus/application'
+import { accounts as accountsOf, cards as cardsOf, categories as categoriesOf } from '@abacus/application'
 import { listActors } from '@abacus/core/services/actors'
-import { listCards } from '@abacus/core/services/cards'
 import { listActivities } from '@abacus/core/services/catalog'
 import {
   COMMITMENT_SORTS,
@@ -80,7 +79,7 @@ export default async function RecurringExpensesPage({
     listActors(userId),
     categoriesOf(context, {}),
     listActivities(userId),
-    listCards(userId),
+    cardsOf(context, {}),
   ])
 
   // A scheduled placement leaves an account like a subscription does, and it is

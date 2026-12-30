@@ -1,4 +1,4 @@
-import { accounts as accountsOf, dailyBalance } from '@abacus/application'
+import { accounts as accountsOf, cards as cardsOf, dailyBalance } from '@abacus/application'
 import type { ThresholdMeasure } from '@abacus/core/domain'
 import {
   type ActivityAlert,
@@ -7,7 +7,6 @@ import {
   isThresholdAlert,
 } from '@abacus/core/services/activityAlerts'
 import { openClaims } from '@abacus/core/services/advances'
-import { listCards } from '@abacus/core/services/cards'
 import {
   listCommitmentsWithProgress,
   monthlyEquivalentEur,
@@ -95,7 +94,7 @@ export default async function OverviewPage({
     openClaims(userId),
     listCommitmentsWithProgress(userId),
     activityAlerts(userId, now),
-    listCards(userId),
+    cardsOf(context, {}),
   ])
 
   const active = commitments.filter((c) => !c.cancelledOn)
@@ -176,7 +175,7 @@ export default async function OverviewPage({
   // A statement whose debit is expected by now waits for its day to be stated,
   // which is done on the card's page: one line per card, leading there.
   const statementsDue = cards
-    .map((card) => ({ card, waiting: card.pending.filter((s) => s.dueOn <= now) }))
+    .map((card) => ({ card, waiting: card.pending.filter((s) => s.toValidate) }))
     .filter(({ waiting }) => waiting.length > 0)
   const claims = advances.reduce((sum, a) => sum + a.remaining, 0)
 
@@ -319,7 +318,7 @@ export default async function OverviewPage({
                 title={t('todo.statements', { count: waiting.length, card: card.name })}
                 detail={t('todo.statementsDetail', {
                   amount: format.eur(
-                    waiting.reduce((sum, s) => sum + Number(s.amount), 0),
+                    waiting.reduce((sum, s) => sum + Number(s.amount.amount), 0),
                     2,
                   ),
                   date: format.date(waiting[0]!.dueOn),

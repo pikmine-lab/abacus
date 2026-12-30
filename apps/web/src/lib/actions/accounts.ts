@@ -3,31 +3,19 @@
 import {
   closeAccount,
   createAccount,
+  createCard,
   createCategory,
   decimalText,
+  deleteCard,
   editAccount,
+  editCard,
   editCategory,
   reopenAccount,
+  undoStatement,
+  validateStatement,
 } from '@abacus/application'
-import type { AccountBehavior } from '@abacus/application/vocabulary'
-import type { DayShift, DebitMode } from '@abacus/core/domain'
-import {
-  type CardInput,
-  confirmStatement,
-  createCard,
-  deleteCard,
-  editCard,
-} from '@abacus/core/services/cards'
-import {
-  checkFields,
-  type FormState,
-  numbersOf,
-  opt,
-  refreshAll,
-  refusal,
-  requireUserId,
-  str,
-} from '@/lib/actions/shared'
+import type { AccountBehavior, DayShift, DebitMode } from '@abacus/application/vocabulary'
+import { checkFields, type FormState, numbersOf, opt, refreshAll, refusal, str } from '@/lib/actions/shared'
 import { requestContext } from '@/lib/request-context'
 
 export async function createAccountAction(_prev: FormState, formData: FormData): Promise<FormState> {
@@ -108,7 +96,7 @@ export async function closeAccountAction(_prev: FormState, formData: FormData): 
  */
 async function cardFields(
   formData: FormData,
-): Promise<{ fields?: Record<string, string>; input?: CardInput }> {
+): Promise<{ fields?: Record<string, string>; input?: Parameters<typeof createCard>[1] }> {
   const n = await numbersOf(formData)
   const debitMode = (str(formData, 'debitMode') || 'immediate') as DebitMode
   const deferred = debitMode === 'deferred'
@@ -136,11 +124,11 @@ async function cardFields(
 }
 
 export async function createCardAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const { fields, input } = await cardFields(formData)
   if (fields) return { fields }
   try {
-    await createCard(userId, input!)
+    await createCard(context, input!)
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -149,11 +137,11 @@ export async function createCardAction(_prev: FormState, formData: FormData): Pr
 }
 
 export async function editCardAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const { fields, input } = await cardFields(formData)
   if (fields) return { fields }
   try {
-    await editCard(userId, str(formData, 'cardId'), input!)
+    await editCard(context, { ...input!, id: str(formData, 'cardId') })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -163,11 +151,14 @@ export async function editCardAction(_prev: FormState, formData: FormData): Prom
 
 /** The bank debited a statement: the day it did, which moves every purchase of the cycle onto it. */
 export async function confirmStatementAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const invalid = await checkFields(formData, [{ name: 'debitedOn', kind: 'date' }])
   if (invalid) return { fields: invalid }
   try {
-    await confirmStatement(userId, str(formData, 'statementId'), str(formData, 'debitedOn'))
+    await validateStatement(context, {
+      id: str(formData, 'statementId'),
+      debitedOn: str(formData, 'debitedOn'),
+    })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -177,9 +168,9 @@ export async function confirmStatementAction(_prev: FormState, formData: FormDat
 
 /** A statement validated by mistake goes back to waiting, off the balances. */
 export async function undoStatementAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   try {
-    await confirmStatement(userId, str(formData, 'statementId'), null)
+    await undoStatement(context, { id: str(formData, 'statementId') })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -188,9 +179,9 @@ export async function undoStatementAction(_prev: FormState, formData: FormData):
 }
 
 export async function deleteCardAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   try {
-    await deleteCard(userId, str(formData, 'cardId'))
+    await deleteCard(context, { id: str(formData, 'cardId') })
   } catch (e) {
     return { error: await refusal(e) }
   }

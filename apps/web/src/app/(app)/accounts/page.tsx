@@ -1,4 +1,4 @@
-import { accounts as accountsOf, categories as categoriesOf } from '@abacus/application'
+import { accounts as accountsOf, cards as cardsOf, categories as categoriesOf } from '@abacus/application'
 import {
   ACCOUNT_SORTS,
   type AccountBehavior,
@@ -7,11 +7,8 @@ import {
   STALE_AFTER_DAYS,
   sortAccounts,
 } from '@abacus/application/vocabulary'
-import { isValidOn } from '@abacus/core/domain/card'
-import { addPeriod, endOfMonth } from '@abacus/core/domain/period'
 import { listActors } from '@abacus/core/services/actors'
 import { type BalanceCheckEntry, listChecks } from '@abacus/core/services/balanceChecks'
-import { type CardWithStatements, listCards } from '@abacus/core/services/cards'
 import { holdingsValue } from '@abacus/core/services/investments'
 import { ArrowUpRightIcon, ChevronRightIcon, CreditCardIcon } from 'lucide-react'
 import Link from 'next/link'
@@ -118,7 +115,7 @@ export default async function AccountsPage({
     accountsOf(context, {}),
     listActors(userId),
     categoriesOf(context, {}),
-    listCards(userId),
+    cardsOf(context, {}),
   ])
   // A gap is settled against an actor, and filed like any other movement.
   const settleOptions = {
@@ -286,7 +283,7 @@ export default async function AccountsPage({
                         // A card debits a current account and is listed under it.
                         const own = cards.filter((c) => c.accountId === account.id)
                         // A debit to state is work to do: it never waits behind a fold.
-                        const toValidate = own.some((c) => c.pending.some((st) => st.dueOn <= now))
+                        const toValidate = own.some((c) => c.pending.some((st) => st.toValidate))
                         const line = (
                           <div key={account.id} className={COLUMNS}>
                             <div className={cn(NAME_CELL, 'flex min-w-0 flex-col gap-0.5')}>
@@ -442,7 +439,7 @@ function CardGrid({
   accountName,
   now,
 }: {
-  cards: CardWithStatements[]
+  cards: Awaited<ReturnType<typeof cardsOf>>
   /** The open current accounts, the only ones a card is declared on. */
   accounts: { id: string; name: string }[]
   accountName: string
@@ -450,15 +447,13 @@ function CardGrid({
 }) {
   const t = useTranslations('accounts.card')
   const format = useFormat()
-  const soon = endOfMonth(addPeriod(now, 'month', 1))
   // "le 25", or "en fin de mois" for the 31st, which is how a bank says it.
   const day = (d: number) => (d === 31 ? t('monthEnd') : t('day', { day: d }))
   return (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-x-6 gap-y-5 pt-1">
       {cards.map((card) => {
-        const expired = !isValidOn(card, now)
+        const { expired, expiring } = card
         const deferred = card.debitMode === 'deferred'
-        const expiring = !expired && endOfMonth(card.expiryMonth) <= soon
         return (
           <div key={card.id} className="flex flex-col gap-2.5">
             {/* A card leads to its page, as a position does: what it paid lives there. */}
@@ -479,8 +474,6 @@ function CardGrid({
             <div className="flex items-start gap-2">
               <div className="flex min-w-0 flex-1 flex-col gap-1 text-[11.5px]">
                 {card.pending.map((st) => {
-                  const closed = st.cutOffOn < now
-                  const due = st.dueOn <= now
                   return (
                     // The amount first, then where its cycle stands: two lines,
                     // so neither wraps into the other on a card's width.
@@ -490,14 +483,14 @@ function CardGrid({
                       className="group -mx-1.5 flex flex-col rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-secondary/40"
                     >
                       <span className="flex items-center gap-1 font-mono text-[12.5px] text-foreground tabular">
-                        −{format.eur(Number(st.amount), 2)}
+                        −{format.eur(Number(st.amount.amount), 2)}
                         <ArrowUpRightIcon className="size-3.5 text-faint group-hover:text-primary" />
                       </span>
                       <span>
-                        {closed
+                        {st.closed
                           ? t('debitExpected', { date: format.date(st.dueOn) })
                           : t('runningUntil', { date: format.date(st.cutOffOn) })}
-                        {due && <span className="text-primary"> · {t('toValidate')}</span>}
+                        {st.toValidate && <span className="text-primary"> · {t('toValidate')}</span>}
                       </span>
                     </Link>
                   )

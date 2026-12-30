@@ -1,11 +1,10 @@
-import { accounts as accountsOf, type Context, preferences } from '@abacus/application'
+import { accounts as accountsOf, type Context, cards as cardsOf, preferences } from '@abacus/application'
 import {
   type ActivityAlert,
   activityAlerts,
   isRuleAlert,
   isThresholdAlert,
 } from '@abacus/core/services/activityAlerts'
-import { listCards } from '@abacus/core/services/cards'
 import {
   listCommitmentsWithProgress,
   monthlyEquivalentEur,
@@ -65,14 +64,14 @@ export function registerOverviewTools(server: McpServer, context: Context): void
         }))
         const pending = await pendingOccurrences(userId, context.today)
         const advances = await advancesView(context)
-        const statementsDue = (await listCards(userId)).flatMap((card) =>
+        const statementsDue = (await cardsOf(context, {})).flatMap((card) =>
           card.pending
-            .filter((s) => s.dueOn <= context.today)
+            .filter((s) => s.toValidate)
             .map((s) => ({
               card: card.name,
               cutOff: s.cutOffOn,
               expectedOn: s.dueOn,
-              amount: Number(s.amount),
+              amount: Number(s.amount.amount),
               purchases: s.purchases,
             })),
         )

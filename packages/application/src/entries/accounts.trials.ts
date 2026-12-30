@@ -10,4 +10,16 @@ export const accountTrials: Trials = {
   categories: () => ({}),
   accounts: () => ({}),
   'account.daily-balance': ({ account }) => ({ accountId: account }),
+  'card.create': ({ account }) => ({
+    name: 'Gold',
+    accountId: account,
+    expiryMonth: '2099-01',
+    debitMode: 'immediate',
+  }),
+  'card.edit': ({ card }) => ({ id: card, name: 'Green' }),
+  'card.delete': ({ card }) => ({ id: card }),
+  'card-statement.validate': ({ statement }) => ({ id: statement, debitedOn: '2026-02-04' }),
+  'card-statement.undo': ({ statement }) => ({ id: statement }),
+  cards: () => ({}),
+  'card-statements': ({ card }) => ({ cardId: card }),
 }
