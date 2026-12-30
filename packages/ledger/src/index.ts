@@ -23,6 +23,10 @@
  * - `recordCashEntry`, `correctCashEntry` and `deleteCashEntry` keep the money
  *   that moves inside an investment account (a purchase, a fee, a sale, a
  *   dividend): it changes the balance and is neither an expense nor an income.
+ * - `declareMovement`, `correctMovement` and `deleteMovement` keep the money
+ *   that moves; `getMovements` reads it back. A movement in a foreign currency
+ *   converts at a rate read before the transaction, which `rateNeedsOf` and
+ *   `correctionRateNeeds` ask for.
  * - `createCard`, `editCard`, `deleteCard` and `listCards` keep the payment
  *   cards; `cardStatements` and `confirmStatement` the statements that debit
  *   what a deferred one bought.
@@ -76,6 +80,18 @@ export {
   listCategories,
   type NewCategory,
 } from './categories.ts'
+export {
+  correctionRateNeeds,
+  correctMovement,
+  declareMovement,
+  deleteMovement,
+  getMovements,
+  type MovementEdit,
+  type MovementInput,
+  type RateLookup,
+  type RateNeed,
+  rateNeedsOf,
+} from './movements.ts'
 export {
   type Account,
   type Actor,

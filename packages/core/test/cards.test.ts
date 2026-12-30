@@ -3,17 +3,10 @@ import { after, before, beforeEach, test } from 'node:test'
 import type { DomainError } from '../src/domain/errors.ts'
 import { addPeriod, today } from '../src/domain/period.ts'
 import type { DayShift } from '../src/domain/types.ts'
-import { closeAccount, createAccount, listAccounts } from '../src/services/accounts.ts'
+import { createAccount } from '../src/services/accounts.ts'
 import { createActor } from '../src/services/actors.ts'
 import { recordBalanceCheck } from '../src/services/balanceChecks.ts'
-import {
-  cardStatements,
-  confirmStatement,
-  createCard,
-  deleteCard,
-  editCard,
-  listCards,
-} from '../src/services/cards.ts'
+import { cardStatements, confirmStatement, createCard, listCards } from '../src/services/cards.ts'
 import { closeActivity, createActivity } from '../src/services/catalog.ts'
 import {
   confirmNextOccurrence,
@@ -23,7 +16,7 @@ import {
   financingSchedule,
   moveAccount,
 } from '../src/services/commitments.ts'
-import { correctMovement, declareMovement, deleteMovement, listMovements } from '../src/services/movements.ts'
+import { declareMovement, listMovements } from '../src/services/movements.ts'
 import { flowTotals } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 
@@ -140,26 +133,6 @@ test('stating the debit moves every purchase of the cycle, and only a day the ba
   assert.equal((await recordBalanceCheck(user, checking.id, 1000, '2026-08-04')).gap, 0)
 })
 
-test('a statement left with no purchase goes', async () => {
-  const { user, checking, shop } = await seedLedger()
-  const card = await deferredCard(user, checking.id)
-  const purchase = await declareMovement(user, {
-    happenedOn: '2026-09-20',
-    amount: 45,
-    sourceAccountId: checking.id,
-    targetActorId: shop.id,
-    cardId: card.id,
-  })
-  await correctMovement(user, purchase.id, { happenedOn: '2026-09-27' })
-  const statements = await cardStatements(user, card.id)
-  assert.deepEqual(
-    statements.map((s) => s.cutOffOn),
-    ['2026-10-25'],
-  )
-  await deleteMovement(user, purchase.id)
-  assert.equal((await cardStatements(user, card.id)).length, 0)
-})
-
 test('a deferred purchase counts in the month it was bought when read by the month it is about', async () => {
   const { user, checking, shop } = await seedLedger()
   const card = await deferredCard(user, checking.id)
@@ -174,34 +147,6 @@ test('a deferred purchase counts in the month it was bought when read by the mon
   assert.equal((await flowTotals(user, '2026-09-01', '2026-09-30', 'accrual')).expenseGross, '120.00')
   assert.equal((await flowTotals(user, '2026-09-01', '2026-09-30')).expenseGross, '0.00')
   assert.equal((await flowTotals(user, '2026-10-01', '2026-10-31')).expenseGross, '120.00')
-})
-
-test('an account balance stops at today, and the card says what it will take', async () => {
-  const { user, checking, shop } = await seedLedger()
-  // Cut off on the 28th, debited on the 5th: the debit always comes after today.
-  const card = await createCard(user, {
-    name: 'Gold',
-    accountId: checking.id,
-    expiryMonth: addPeriod(today(), 'year', 3).slice(0, 7),
-    debitMode: 'deferred',
-    ...schedule(28, 'none', 5, 'none'),
-  })
-  const purchase = await declareMovement(user, {
-    happenedOn: today(),
-    amount: 60,
-    sourceAccountId: checking.id,
-    targetActorId: shop.id,
-    cardId: card.id,
-  })
-  assert.ok(purchase.happenedOn > today())
-
-  const [account] = await listAccounts(user)
-  assert.equal(account!.balance, '1000.00')
-  const [listed] = await listCards(user)
-  assert.deepEqual(
-    listed!.pending.map((s) => ({ dueOn: s.dueOn, amount: s.amount })),
-    [{ dueOn: purchase.happenedOn, amount: '60.00' }],
-  )
 })
 
 test('a deferred purchase belongs to the activity it was bought under, and says whether its debit is stated', async () => {
@@ -247,63 +192,6 @@ test('a deferred purchase belongs to the activity it was bought under, and says 
   assert.equal(late.awaitingDebit, false)
 })
 
-test('an immediate card dates the purchase on its day', async () => {
-  const { user, checking, shop } = await seedLedger()
-  const card = await createCard(user, {
-    name: 'Debit',
-    accountId: checking.id,
-    expiryMonth: '2029-09',
-    debitMode: 'immediate',
-  })
-  const movement = await declareMovement(user, {
-    happenedOn: '2026-09-26',
-    amount: 20,
-    sourceAccountId: checking.id,
-    targetActorId: shop.id,
-    cardId: card.id,
-  })
-  assert.equal(movement.happenedOn, '2026-09-26')
-  assert.equal(movement.purchasedOn, null)
-  assert.equal(movement.cardId, card.id)
-})
-
-test('a card only pays from its own account, never a transfer, and not after it expired', async () => {
-  const { user, checking, shop } = await seedLedger()
-  const card = await deferredCard(user, checking.id)
-  const other = await createAccount({ userId: user, name: 'Other', behavior: 'payment' })
-
-  await assert.rejects(
-    declareMovement(user, {
-      happenedOn: '2026-09-26',
-      amount: 20,
-      sourceAccountId: other.id,
-      targetActorId: shop.id,
-      cardId: card.id,
-    }),
-    (e: DomainError) => e.code === 'card_other_account',
-  )
-  await assert.rejects(
-    declareMovement(user, {
-      happenedOn: '2026-09-26',
-      amount: 20,
-      sourceAccountId: checking.id,
-      targetAccountId: other.id,
-      cardId: card.id,
-    }),
-    (e: DomainError) => e.code === 'transfer_has_no_card',
-  )
-  await assert.rejects(
-    declareMovement(user, {
-      happenedOn: '2029-10-01',
-      amount: 20,
-      sourceAccountId: checking.id,
-      targetActorId: shop.id,
-      cardId: card.id,
-    }),
-    (e: DomainError) => e.code === 'card_expired',
-  )
-})
-
 test('a merchant refund comes back through the card, an advance comes back to the account', async () => {
   const { user, checking, shop } = await seedLedger()
   const card = await deferredCard(user, checking.id)
@@ -342,136 +230,6 @@ test('a merchant refund comes back through the card, an advance comes back to th
       cardId: card.id,
     }),
     (e: DomainError) => e.code === 'refund_has_no_card',
-  )
-})
-
-test('a correction re-dates a purchase only when its day or its card changes', async () => {
-  const { user, checking, shop } = await seedLedger()
-  const card = await deferredCard(user, checking.id)
-  const purchase = await declareMovement(user, {
-    happenedOn: '2026-09-20',
-    amount: 50,
-    sourceAccountId: checking.id,
-    targetActorId: shop.id,
-    cardId: card.id,
-  })
-  assert.equal(purchase.happenedOn, '2026-09-30')
-
-  const moved = await correctMovement(user, purchase.id, { happenedOn: '2026-09-26' })
-  assert.equal(moved.purchasedOn, '2026-09-26')
-  assert.equal(moved.happenedOn, '2026-10-30')
-
-  const noted = await correctMovement(user, purchase.id, { note: 'shoes' })
-  assert.equal(noted.happenedOn, '2026-10-30')
-
-  // Debited directly after all: back on the day it happened.
-  const direct = await correctMovement(user, purchase.id, { cardId: null })
-  assert.equal(direct.happenedOn, '2026-09-26')
-  assert.equal(direct.purchasedOn, null)
-  assert.equal(direct.cardId, null)
-})
-
-test('a corrected schedule moves the purchases still waiting, never those of a stated debit', async () => {
-  const { user, checking, shop } = await seedLedger()
-  const card = await createCard(user, {
-    name: 'Gold',
-    accountId: checking.id,
-    expiryMonth: addPeriod(today(), 'year', 3).slice(0, 7),
-    debitMode: 'deferred',
-    ...schedule(28, 'none', 5, 'none'),
-  })
-  const debited = await declareMovement(user, {
-    happenedOn: '2026-01-10',
-    amount: 10,
-    sourceAccountId: checking.id,
-    targetActorId: shop.id,
-    cardId: card.id,
-  })
-  await confirmStatement(user, debited.cardStatementId!, '2026-02-05')
-  const waiting = await declareMovement(user, {
-    happenedOn: '2026-03-10',
-    amount: 10,
-    sourceAccountId: checking.id,
-    targetActorId: shop.id,
-    cardId: card.id,
-  })
-  assert.equal(waiting.happenedOn, '2026-04-05')
-
-  // Debited on the 7th after all: the waiting purchase follows, the stated one stays.
-  await editCard(user, card.id, { debitDay: 7 })
-  let rows = await listMovements(user, {})
-  assert.equal(rows.find((m) => m.id === debited.id)!.happenedOn, '2026-02-05')
-  assert.equal(rows.find((m) => m.id === waiting.id)!.happenedOn, '2026-04-07')
-
-  // No longer deferred: the waiting purchase goes back to its own day, off any statement.
-  await editCard(user, card.id, { debitMode: 'immediate' })
-  rows = await listMovements(user, {})
-  const waitingNow = rows.find((m) => m.id === waiting.id)!
-  assert.equal(rows.find((m) => m.id === debited.id)!.happenedOn, '2026-02-05')
-  assert.equal(waitingNow.happenedOn, '2026-03-10')
-  assert.equal(waitingNow.purchasedOn, null)
-  assert.equal(waitingNow.cardStatementId, null)
-  assert.deepEqual(
-    (await cardStatements(user, card.id)).map((s) => s.debitedOn),
-    ['2026-02-05'],
-  )
-})
-
-test('a card is declared on a current account with a whole schedule, and stays while something names it', async () => {
-  const { user, checking, shop } = await seedLedger()
-  const savings = await createAccount({ userId: user, name: 'Savings', behavior: 'savings' })
-
-  await assert.rejects(
-    createCard(user, { name: 'X', accountId: savings.id, expiryMonth: '2029-09', debitMode: 'immediate' }),
-    (e: DomainError) => e.code === 'card_needs_payment_account',
-  )
-  await assert.rejects(
-    createCard(user, { name: 'X', accountId: checking.id, expiryMonth: '2029-09', debitMode: 'deferred' }),
-    (e: DomainError) => e.code === 'deferred_needs_schedule',
-  )
-  await assert.rejects(
-    createCard(user, {
-      name: 'X',
-      accountId: checking.id,
-      expiryMonth: '2029-09',
-      debitMode: 'immediate',
-      debitDay: 5,
-    }),
-    (e: DomainError) => e.code === 'schedule_on_immediate',
-  )
-  const closed = await createAccount({ userId: user, name: 'Old checking', behavior: 'payment' })
-  await closeAccount(user, closed.id, '2026-01-31')
-  await assert.rejects(
-    createCard(user, { name: 'X', accountId: closed.id, expiryMonth: '2029-09', debitMode: 'immediate' }),
-    (e: DomainError) => e.code === 'account_closed',
-  )
-
-  const card = await deferredCard(user, checking.id)
-  await assert.rejects(deferredCard(user, checking.id), (e: DomainError) => e.code === 'card_exists')
-  await declareMovement(user, {
-    happenedOn: '2026-09-26',
-    amount: 20,
-    sourceAccountId: checking.id,
-    targetActorId: shop.id,
-    cardId: card.id,
-  })
-  const other = await createAccount({ userId: user, name: 'Other', behavior: 'payment' })
-  await assert.rejects(
-    editCard(user, card.id, { accountId: other.id }),
-    (e: DomainError) => e.code === 'card_in_use',
-  )
-  await assert.rejects(deleteCard(user, card.id), (e: DomainError) => e.code === 'card_in_use')
-
-  const unused = await createCard(user, {
-    name: 'Spare',
-    accountId: checking.id,
-    expiryMonth: '2029-09',
-    debitMode: 'immediate',
-  })
-  await deleteCard(user, unused.id)
-  assert.deepEqual(
-    (await listCards(user)).map((c) => c.name),
-    ['Gold'],
   )
 })
 

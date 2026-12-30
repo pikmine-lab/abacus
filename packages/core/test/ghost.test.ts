@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import type { DomainError } from '../src/domain/errors.ts'
 import { createAccount } from '../src/services/accounts.ts'
 import { createActor } from '../src/services/actors.ts'
 import { createAdjustment, recordBalanceCheck } from '../src/services/balanceChecks.ts'
@@ -78,39 +77,6 @@ test('a ghost movement is still money on the account, so the check sees it', asy
   // here, and would miss a genuinely forgotten entry elsewhere.
   const check = await recordBalanceCheck(user, account.id, 3200, '2026-08-12')
   assert.equal(check.gap, 0)
-})
-
-test('an internal transfer cannot be a ghost, and drops the flag when it becomes one', async () => {
-  const user = await seedUser()
-  const { account, savings, shop } = await fixture(user)
-
-  await assert.rejects(
-    declareMovement(user, {
-      happenedOn: '2026-08-12',
-      amount: 500,
-      sourceAccountId: account.id,
-      targetAccountId: savings.id,
-      ghost: true,
-    }),
-    (e: DomainError) => e.code === 'transfer_is_never_ghost',
-  )
-
-  // Declared as an expense by mistake: the flag goes with the nature it had.
-  const movement = await declareMovement(user, {
-    happenedOn: '2026-08-12',
-    amount: 500,
-    sourceAccountId: account.id,
-    targetActorId: shop.id,
-    ghost: true,
-  })
-  const fixed = await correctMovement(user, movement.id, {
-    sourceAccountId: account.id,
-    targetAccountId: savings.id,
-    sourceActorId: null,
-    targetActorId: null,
-  })
-  assert.equal(fixed.kind, 'transfer')
-  assert.equal(fixed.ghost, false)
 })
 
 test('a movement is marked and unmarked after the fact, and a date fix keeps the mark', async () => {

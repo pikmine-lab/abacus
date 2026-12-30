@@ -3,9 +3,12 @@ import { after, before, beforeEach, test } from 'node:test'
 import type { CalendarDate } from '@abacus/kernel'
 import { closeDb, db, Refusal, type RefusalCode } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
+import { closeAccount, createAccount } from './accounts.ts'
+import { listAccounts } from './balance.ts'
 import { type CardEdit, type CardInput, createCard, deleteCard, editCard, listCards } from './cards.ts'
+import { declareMovement, getMovements } from './movements.ts'
 import { cardOf } from './rows.ts'
-import { placeOnCard } from './statements.ts'
+import { cardStatements, confirmStatement, placeOnCard } from './statements.ts'
 
 assertTestDatabase(process.env.DATABASE_URL ?? 'postgresql://unset/')
 
@@ -271,4 +274,98 @@ test('a card is expiring from the month before its last one, and expired after i
   assert.deepEqual(await on('2026-12-01'), [true, false])
   assert.deepEqual(await on('2027-01-31'), [true, false])
   assert.deepEqual(await on('2027-02-01'), [false, true])
+})
+
+/** What a card of the checking account paid at the shop. */
+const buy = (cardId: string, on: string, amount: string, sourceAccountId = ids.checking) =>
+  declareMovement(db(), OWNER, {
+    happenedOn: day(on),
+    amount,
+    sourceAccountId,
+    targetActorId: ids.shop,
+    cardId,
+  })
+
+test('an account balance stops at today, and the card says what it will take', async () => {
+  const today = day('2026-03-15')
+  const account = await createAccount(db(), OWNER, {
+    name: 'Opened',
+    behavior: 'payment',
+    openingBalance: '1000',
+    openedOn: day('2026-01-01'),
+  })
+  // Cut off on the 28th, debited on the 5th: the debit always comes after today.
+  const card = await createCard(
+    db(),
+    OWNER,
+    deferred({ accountId: account.id, statementDay: 28, debitDay: 5, debitShift: 'none' }),
+  )
+  const purchase = await buy(card.id, today, '60', account.id)
+  assert.ok(purchase.happenedOn > today)
+
+  const listedAccount = (await listAccounts(db(), OWNER, today)).find(({ id }) => id === account.id)
+  assert.equal(listedAccount?.balance, '1000.00')
+  const [listed] = await listCards(db(), OWNER, today)
+  assert.deepEqual(
+    listed?.pending.map((s) => ({ dueOn: s.dueOn, amount: s.amount })),
+    [{ dueOn: purchase.happenedOn, amount: '60.00' }],
+  )
+})
+
+test('a corrected schedule moves the purchases still waiting, never those of a stated debit', async () => {
+  const card = await createCard(db(), OWNER, deferred({ statementDay: 28, debitDay: 5, debitShift: 'none' }))
+  const debited = await buy(card.id, '2026-01-10', '10')
+  await confirmStatement(db(), OWNER, debited.cardStatementId ?? '', day('2026-02-05'), day('2026-03-15'))
+  const waiting = await buy(card.id, '2026-03-10', '10')
+  assert.equal(waiting.happenedOn, '2026-04-05')
+  const read = async () => {
+    const [stated, moved] = await getMovements(db(), OWNER, [debited.id, waiting.id])
+    assert.ok(stated && moved)
+    return { stated, moved }
+  }
+
+  // Debited on the 7th after all: the waiting purchase follows, the stated one stays.
+  await editCard(db(), OWNER, card.id, { debitDay: 7 }, NOTHING)
+  const later = await read()
+  assert.equal(later.stated.happenedOn, '2026-02-05')
+  assert.equal(later.moved.happenedOn, '2026-04-07')
+
+  // No longer deferred: the waiting purchase goes back to its own day, off any statement.
+  await editCard(db(), OWNER, card.id, { debitMode: 'immediate' }, NOTHING)
+  const direct = await read()
+  assert.equal(direct.stated.happenedOn, '2026-02-05')
+  assert.equal(direct.moved.happenedOn, '2026-03-10')
+  assert.equal(direct.moved.purchasedOn, null)
+  assert.equal(direct.moved.cardStatementId, null)
+  assert.deepEqual(
+    (await cardStatements(db(), OWNER, card.id)).map((s) => s.debitedOn),
+    ['2026-02-05'],
+  )
+})
+
+test('a card is declared on a current account with a whole schedule, and stays while something names it', async () => {
+  const refused = (over: Partial<CardInput>, code: RefusalCode) =>
+    assert.rejects(createCard(db(), OWNER, immediate({ name: 'X', ...over })), refusal(code))
+  await refused({ accountId: ids.savings }, 'card_needs_payment_account')
+  await refused({ debitMode: 'deferred' }, 'deferred_needs_schedule')
+  await refused({ debitDay: 5 }, 'schedule_on_immediate')
+  const old = await createAccount(db(), OWNER, { name: 'Just closed', behavior: 'payment' })
+  await closeAccount(db(), OWNER, old.id, day('2026-01-31'))
+  await refused({ accountId: old.id }, 'account_closed')
+
+  const card = await createCard(db(), OWNER, deferred())
+  await assert.rejects(createCard(db(), OWNER, deferred()), refusal('card_exists'))
+  await buy(card.id, '2026-09-26', '20')
+  await assert.rejects(
+    editCard(db(), OWNER, card.id, { accountId: ids.other }, NOTHING),
+    refusal('card_in_use'),
+  )
+  await assert.rejects(deleteCard(db(), OWNER, card.id, NOTHING), refusal('card_in_use'))
+
+  const unused = await createCard(db(), OWNER, immediate({ name: 'Spare' }))
+  await deleteCard(db(), OWNER, unused.id, NOTHING)
+  assert.deepEqual(
+    (await listCards(db(), OWNER, day('2026-09-26'))).map((c) => c.name),
+    ['Gold'],
+  )
 })

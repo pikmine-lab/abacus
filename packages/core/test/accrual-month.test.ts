@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import type { DomainError } from '../src/domain/errors.ts'
 import { createAccount } from '../src/services/accounts.ts'
 import { createActor } from '../src/services/actors.ts'
 import { recordBalanceCheck } from '../src/services/balanceChecks.ts'
 import { confirmNextOccurrence, createSubscription } from '../src/services/commitments.ts'
-import { correctMovement, declareMovement, listMovements } from '../src/services/movements.ts'
+import { declareMovement, listMovements } from '../src/services/movements.ts'
 import { balanceSeries, flowTotals, monthlyFlows, spendingBreakdown } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 
@@ -91,91 +90,6 @@ test('an occurrence paid in the month it was due carries no attachment', async (
   const movement = (await confirmNextOccurrence(user, rent.id, { happenedOn: '2026-09-04' })).movement
   assert.equal(movement.accrualMonth, null)
   assert.equal(movement.countedInMonth, '2026-09-01')
-})
-
-test('correcting a date moves an unattached movement and leaves an attached one', async () => {
-  const user = await seedUser()
-  const { account, landlord } = await fixture(user)
-
-  const plain = await declareMovement(user, {
-    happenedOn: '2026-08-30',
-    amount: 40,
-    sourceAccountId: account.id,
-    targetActorId: landlord.id,
-  })
-  const attached = await declareMovement(user, {
-    happenedOn: '2026-08-30',
-    amount: 900,
-    sourceAccountId: account.id,
-    targetActorId: landlord.id,
-    accrualMonth: '2026-09',
-  })
-
-  const movedPlain = await correctMovement(user, plain.id, { happenedOn: '2026-09-03' })
-  assert.equal(movedPlain.accrualMonth, null)
-  assert.equal(movedPlain.countedInMonth, '2026-09-01')
-
-  const movedAttached = await correctMovement(user, attached.id, { happenedOn: '2026-09-03' })
-  assert.equal(movedAttached.accrualMonth, '2026-09-01')
-
-  // And correcting it back to August leaves September in place: what was
-  // stated on purpose survives a date fix.
-  const backInAugust = await correctMovement(user, attached.id, { happenedOn: '2026-08-30' })
-  assert.equal(backInAugust.accrualMonth, '2026-09-01')
-  assert.equal(backInAugust.countedInMonth, '2026-09-01')
-})
-
-test('an attachment is dropped by passing null, and the movement follows its date again', async () => {
-  const user = await seedUser()
-  const { account, landlord } = await fixture(user)
-  const movement = await declareMovement(user, {
-    happenedOn: '2026-08-30',
-    amount: 900,
-    sourceAccountId: account.id,
-    targetActorId: landlord.id,
-    accrualMonth: '2026-09',
-  })
-
-  const detached = await correctMovement(user, movement.id, { accrualMonth: null })
-  assert.equal(detached.accrualMonth, null)
-  assert.equal(detached.countedInMonth, '2026-08-01')
-})
-
-test('a month ahead is accepted, an internal transfer is not attachable', async () => {
-  const user = await seedUser()
-  const { account, landlord } = await fixture(user)
-  const savings = await createAccount({ userId: user, name: 'Savings', behavior: 'savings' })
-
-  // Tickets bought in August for a trip in December.
-  const ahead = await declareMovement(user, {
-    happenedOn: '2026-08-12',
-    amount: 210,
-    sourceAccountId: account.id,
-    targetActorId: landlord.id,
-    accrualMonth: '2026-12',
-  })
-  assert.equal(ahead.accrualMonth, '2026-12-01')
-
-  await assert.rejects(
-    declareMovement(user, {
-      happenedOn: '2026-08-12',
-      amount: 100,
-      sourceAccountId: account.id,
-      targetAccountId: savings.id,
-      accrualMonth: '2026-09',
-    }),
-    (e: DomainError) => e.code === 'transfer_has_no_accrual',
-  )
-  await assert.rejects(
-    declareMovement(user, {
-      happenedOn: '2026-08-12',
-      amount: 100,
-      sourceAccountId: account.id,
-      targetActorId: landlord.id,
-      accrualMonth: 'décembre',
-    }),
-    (e: DomainError) => e.code === 'bad_month',
-  )
 })
 
 test('the accrual reading rounds a rolling window out to whole months', async () => {
