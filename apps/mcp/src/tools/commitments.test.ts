@@ -250,20 +250,24 @@ test('confirm_due_movements expects of an installment what its own line says', a
     [150, undefined, undefined],
   )
   assert.deepEqual([less?.amount, less?.expected], [100, 150])
-  assert.match(less?.reference ?? '', /^Left at 150 EUR/)
 })
 
-test('a new usual amount on a financing changes nothing to come, and the answer says so', async () => {
+test('an installment paid at another amount changes none to come, and the answer says what does', async () => {
   const { userId, finance } = await buyer()
   await finance('100', '150', '150')
-  const [first, second] = await settle(
+  const [asNewNorm, once, last] = await settle(
     userId,
     { commitment: 'Canapé', amount: 120, amountIsTheNewNorm: true },
+    { commitment: 'Canapé', amount: 140 },
     { commitment: 'Canapé' },
   )
-  assert.deepEqual([first?.amount, first?.expected], [120, 100])
-  assert.match(first?.reference ?? '', /^Unchanged: .*manage_financing_schedule\.$/)
-  assert.equal(second?.amount, 150)
+  assert.deepEqual([asNewNorm?.amount, asNewNorm?.expected], [120, 100])
+  assert.deepEqual([once?.amount, once?.expected], [140, 150])
+  for (const { reference } of [asNewNorm!, once!]) {
+    assert.match(reference ?? '', /^The installments to come are unchanged: .*manage_financing_schedule\.$/)
+    assert.doesNotMatch(reference ?? '', /amountIsTheNewNorm/)
+  }
+  assert.deepEqual([last?.amount, last?.expected], [150, undefined])
 })
 
 test('a new usual amount on a subscription is recorded, and the next occurrence expects it', async () => {

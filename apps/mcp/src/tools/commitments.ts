@@ -853,8 +853,8 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
                     expected,
                     reference: settled.usualChanged
                       ? `Updated to ${item.amount} ${currency} and recorded as a dated price change.`
-                      : kind === 'financing' && item.amountIsTheNewNorm
-                        ? 'Unchanged: the amounts of a financing are those of its schedule, so amountIsTheNewNorm does nothing here. If the installments to come change too, revise them with manage_financing_schedule.'
+                      : kind === 'financing'
+                        ? 'The installments to come are unchanged: this amount is treated as a one-off. If they change too, revise them with manage_financing_schedule.'
                         : `Left at ${expected} ${currency}, treated as a one-off. Pass amountIsTheNewNorm if it is permanent.`,
                   }
                 : {}),
