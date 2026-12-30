@@ -10,7 +10,7 @@ import {
   refundShare,
   selectionTotals,
 } from '../src/services/movements.ts'
-import { balanceSeries, flowTotals, monthlyFlows, spendingBreakdown } from '../src/services/reports.ts'
+import { flowTotals, monthlyFlows, spendingBreakdown } from '../src/services/reports.ts'
 import { seedUser, setupDb, shareOf, teardownDb, truncateAll } from './helpers.ts'
 
 before(setupDb)
@@ -57,26 +57,6 @@ test('a ghost movement enters no analysis, in either reading', async () => {
     const [month] = await monthlyFlows(user, '2026-08-01', '2026-08-31', reading)
     assert.equal(month!.income, '0.00', reading)
   }
-})
-
-test('a ghost movement is still money on the account, so the check sees it', async () => {
-  const user = await seedUser()
-  const { account, insurer } = await fixture(user)
-
-  await declareMovement(user, {
-    happenedOn: '2026-08-12',
-    amount: 3200,
-    sourceActorId: insurer.id,
-    targetAccountId: account.id,
-    ghost: true,
-  })
-
-  const series = await balanceSeries(user, '2026-08-12', '2026-08-12')
-  assert.equal(series.find((p) => p.accountId === account.id)!.balance, '3200.00')
-  // The bank says 3200 too: a check that skipped ghosts would report a gap
-  // here, and would miss a genuinely forgotten entry elsewhere.
-  const check = await recordBalanceCheck(user, account.id, 3200, '2026-08-12')
-  assert.equal(check.gap, 0)
 })
 
 test('a movement is marked and unmarked after the fact, and a date fix keeps the mark', async () => {

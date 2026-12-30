@@ -1,7 +1,7 @@
+import { NOTE_MAX_LENGTH } from '@abacus/ledger/vocabulary'
 import { DomainError } from './errors.ts'
 
-/** The longest note a person writes on a gesture: a few sentences, enough to say why. */
-export const NOTE_MAX_LENGTH = 500
+export { NOTE_MAX_LENGTH }
 
 /** A note as given, refused past NOTE_MAX_LENGTH characters. */
 export function boundedNote<T extends string | null | undefined>(note: T): T {

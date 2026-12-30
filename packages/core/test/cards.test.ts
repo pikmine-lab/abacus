@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import type { DomainError } from '../src/domain/errors.ts'
-import { addPeriod, today } from '../src/domain/period.ts'
 import type { DayShift } from '../src/domain/types.ts'
 import { createAccount } from '../src/services/accounts.ts'
 import { createActor } from '../src/services/actors.ts'
 import { recordBalanceCheck } from '../src/services/balanceChecks.ts'
-import { cardStatements, confirmStatement, createCard, listCards } from '../src/services/cards.ts'
+import { confirmStatement, createCard } from '../src/services/cards.ts'
 import { closeActivity, createActivity } from '../src/services/catalog.ts'
 import {
   confirmNextOccurrence,
@@ -51,87 +50,6 @@ async function deferredCard(user: string, accountId: string) {
     ...schedule(25, 'none', 31, 'previous'),
   })
 }
-
-test('a deferred purchase leaves the balance untouched until its statement is debited, and no check in between reports a gap', async () => {
-  const { user, checking, shop } = await seedLedger()
-  const card = await deferredCard(user, checking.id)
-
-  // Bought after the January cut-off: expected on the last working day of
-  // February, Friday the 27th (the 28th is a Saturday).
-  const purchase = await declareMovement(user, {
-    happenedOn: '2026-01-26',
-    amount: 120,
-    sourceAccountId: checking.id,
-    targetActorId: shop.id,
-    cardId: card.id,
-  })
-  assert.equal(purchase.purchasedOn, '2026-01-26')
-  assert.equal(purchase.happenedOn, '2026-02-27')
-  assert.equal(purchase.cardId, card.id)
-  assert.ok(purchase.cardStatementId)
-
-  const between = await recordBalanceCheck(user, checking.id, 1000, '2026-02-10')
-  assert.equal(between.gap, 0)
-  // Past the expected day, still nothing has left the account as far as the ledger knows.
-  const pastExpected = await recordBalanceCheck(user, checking.id, 1000, '2026-03-02')
-  assert.equal(pastExpected.gap, 0)
-
-  // The bank debited it on Thursday the 26th: stating it moves the purchase there.
-  await confirmStatement(user, purchase.cardStatementId!, '2026-02-26')
-  const [moved] = await listMovements(user, {})
-  assert.equal(moved!.happenedOn, '2026-02-26')
-  const afterDebit = await recordBalanceCheck(user, checking.id, 880, '2026-02-26')
-  assert.equal(afterDebit.gap, 0)
-})
-
-test('stating the debit moves every purchase of the cycle, and only a day the bank can have debited it', async () => {
-  const { user, checking, shop } = await seedLedger()
-  const card = await deferredCard(user, checking.id)
-  const first = await declareMovement(user, {
-    happenedOn: '2026-06-27',
-    amount: 30,
-    sourceAccountId: checking.id,
-    targetActorId: shop.id,
-    cardId: card.id,
-  })
-  const second = await declareMovement(user, {
-    happenedOn: '2026-07-20',
-    amount: 45,
-    sourceAccountId: checking.id,
-    targetActorId: shop.id,
-    cardId: card.id,
-  })
-  assert.equal(first.cardStatementId, second.cardStatementId)
-
-  const [pending] = (await listCards(user))[0]!.pending
-  assert.equal(pending!.dueOn, '2026-07-31')
-  assert.equal(pending!.amount, '75.00')
-  assert.equal(pending!.purchases, 2)
-
-  await assert.rejects(
-    confirmStatement(user, pending!.id, '2026-07-24'),
-    (e: DomainError) => e.code === 'statement_debit_before_cut_off',
-  )
-  await assert.rejects(
-    confirmStatement(user, pending!.id, addPeriod(today(), 'week', 1)),
-    (e: DomainError) => e.code === 'statement_debit_ahead',
-  )
-
-  const confirmed = await confirmStatement(user, pending!.id, '2026-08-03')
-  assert.equal(confirmed.debitedOn, '2026-08-03')
-  const dates = (await listMovements(user, {})).map((m) => m.happenedOn)
-  assert.deepEqual(dates, ['2026-08-03', '2026-08-03'])
-  assert.equal((await listCards(user))[0]!.pending.length, 0)
-  assert.equal((await cardStatements(user, card.id))[0]!.debitedOn, '2026-08-03')
-
-  // Taken back: the purchases wait again on the expected day, off the balances.
-  await confirmStatement(user, pending!.id, null)
-  assert.deepEqual(
-    (await listMovements(user, {})).map((m) => m.happenedOn),
-    ['2026-07-31', '2026-07-31'],
-  )
-  assert.equal((await recordBalanceCheck(user, checking.id, 1000, '2026-08-04')).gap, 0)
-})
 
 test('a deferred purchase counts in the month it was bought when read by the month it is about', async () => {
   const { user, checking, shop } = await seedLedger()

@@ -6,6 +6,7 @@ import { assertTestDatabase } from '@abacus/test-harness/database'
 import { closeAccount, createAccount } from './accounts.ts'
 import { listAccounts } from './balance.ts'
 import { type CardEdit, type CardInput, createCard, deleteCard, editCard, listCards } from './cards.ts'
+import { recordBalanceCheck } from './checks.ts'
 import { declareMovement, getMovements } from './movements.ts'
 import { cardOf } from './rows.ts'
 import { cardStatements, confirmStatement, placeOnCard } from './statements.ts'
@@ -24,6 +25,7 @@ async function emptyCards(): Promise<void> {
 
 async function empty(): Promise<void> {
   await emptyCards()
+  await db()`delete from ledger.balance_check where user_id in ${db()(USERS)}`
   await db()`delete from ledger.account where user_id in ${db()(USERS)}`
   await db()`delete from ledger.actor where user_id in ${db()(USERS)}`
   await db()`delete from auth_user where id in ${db()(USERS)}`
@@ -285,6 +287,76 @@ const buy = (cardId: string, on: string, amount: string, sourceAccountId = ids.c
     targetActorId: ids.shop,
     cardId,
   })
+
+/** An account of its own for each test, which held 1000 before the first purchase. */
+const opened = () =>
+  createAccount(db(), OWNER, {
+    name: `Opened ${crypto.randomUUID()}`,
+    behavior: 'payment',
+    openingBalance: '1000',
+    openedOn: day('2026-01-01'),
+  })
+const check = (accountId: string, declaredBalance: string, on: string) =>
+  recordBalanceCheck(db(), OWNER, { accountId, declaredBalance, checkedOn: day(on) })
+
+test('a deferred purchase leaves the balance untouched until its statement is debited, and no check in between reports a gap', async () => {
+  const account = await opened()
+  const card = await createCard(db(), OWNER, deferred({ accountId: account.id }))
+
+  // Bought after the January cut-off: expected on the last working day of
+  // February, Friday the 27th (the 28th is a Saturday).
+  const purchase = await buy(card.id, '2026-01-26', '120', account.id)
+  assert.equal(purchase.purchasedOn, '2026-01-26')
+  assert.equal(purchase.happenedOn, '2026-02-27')
+  assert.equal(purchase.cardId, card.id)
+  assert.ok(purchase.cardStatementId)
+
+  const between = await check(account.id, '1000', '2026-02-10')
+  assert.equal(between.gap, '0.00')
+  // Past the expected day, still nothing has left the account as far as the ledger knows.
+  const pastExpected = await check(account.id, '1000', '2026-03-02')
+  assert.equal(pastExpected.gap, '0.00')
+
+  // The bank debited it on Thursday the 26th: stating it moves the purchase there.
+  await confirmStatement(db(), OWNER, purchase.cardStatementId, day('2026-02-26'), day('2026-03-15'))
+  const [moved] = await getMovements(db(), OWNER, [purchase.id])
+  assert.equal(moved?.happenedOn, '2026-02-26')
+  const afterDebit = await check(account.id, '880', '2026-02-26')
+  assert.equal(afterDebit.gap, '0.00')
+})
+
+test('stating the debit moves every purchase of the cycle, and only a day the bank can have debited it', async () => {
+  const today = day('2026-08-10')
+  const account = await opened()
+  const card = await createCard(db(), OWNER, deferred({ accountId: account.id }))
+  const first = await buy(card.id, '2026-06-27', '30', account.id)
+  const second = await buy(card.id, '2026-07-20', '45', account.id)
+  assert.equal(first.cardStatementId, second.cardStatementId)
+
+  const waiting = async () => (await listCards(db(), OWNER, today))[0]?.pending
+  const [pending] = (await waiting()) ?? []
+  assert.equal(pending?.dueOn, '2026-07-31')
+  assert.equal(pending.amount, '75.00')
+  assert.equal(pending.purchases, 2)
+
+  const state = (on: string | null) =>
+    confirmStatement(db(), OWNER, pending.id, on === null ? null : day(on), today)
+  await assert.rejects(state('2026-07-24'), refusal('statement_debit_before_cut_off'))
+  await assert.rejects(state('2026-08-17'), refusal('statement_debit_ahead'))
+
+  const dates = async () =>
+    (await getMovements(db(), OWNER, [first.id, second.id])).map(({ happenedOn }) => happenedOn)
+  const confirmed = await state('2026-08-03')
+  assert.equal(confirmed.debitedOn, '2026-08-03')
+  assert.deepEqual(await dates(), ['2026-08-03', '2026-08-03'])
+  assert.equal((await waiting())?.length, 0)
+  assert.equal((await cardStatements(db(), OWNER, card.id))[0]?.debitedOn, '2026-08-03')
+
+  // Taken back: the purchases wait again on the expected day, off the balances.
+  await state(null)
+  assert.deepEqual(await dates(), ['2026-07-31', '2026-07-31'])
+  assert.equal((await check(account.id, '1000', '2026-08-04')).gap, '0.00')
+})
 
 test('an account balance stops at today, and the card says what it will take', async () => {
   const today = day('2026-03-15')

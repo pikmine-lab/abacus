@@ -30,6 +30,9 @@ export type DebitMode = (typeof DEBIT_MODES)[number]
 export const DAY_SHIFTS = ['none', 'previous', 'next'] as const
 export type DayShift = (typeof DAY_SHIFTS)[number]
 
+/** The longest note a person writes on a balance check, in characters: a few sentences, enough to say why. */
+export const NOTE_MAX_LENGTH = 500
+
 /**
  * What a list of accounts offers to be ordered on. The name is the default: an
  * account is looked up before it is compared.

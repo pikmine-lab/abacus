@@ -30,6 +30,10 @@
  * - `createCard`, `editCard`, `deleteCard` and `listCards` keep the payment
  *   cards; `cardStatements` and `confirmStatement` the statements that debit
  *   what a deferred one bought.
+ * - `recordBalanceCheck`, `correctBalanceCheck` and `deleteBalanceCheck` hold
+ *   the books against the bank, and `settleCheckGap` settles a gap with one
+ *   movement; `planCheckCorrection` says what a correction does to it.
+ *   `checkOf`, `latestChecks` and `listChecks` read the checks.
  *
  * This module depends on no other. What another one attaches to a movement or
  * to an actor is not read here.
@@ -81,6 +85,20 @@ export {
   type NewCategory,
 } from './categories.ts'
 export {
+  type Check,
+  type CheckEdit,
+  checkOf,
+  correctBalanceCheck,
+  deleteBalanceCheck,
+  latestChecks,
+  listChecks,
+  type NewCheck,
+  planCheckCorrection,
+  recordBalanceCheck,
+  type Settlement,
+  settleCheckGap,
+} from './checks.ts'
+export {
   correctionRateNeeds,
   correctMovement,
   declareMovement,
@@ -124,6 +142,7 @@ export {
   MOVEMENT_KINDS,
   type MovementKind,
   matchesSearch,
+  NOTE_MAX_LENGTH,
   type SearchTerm,
   searchTerms,
   sortAccounts,
