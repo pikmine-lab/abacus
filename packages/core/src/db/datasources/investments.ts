@@ -539,9 +539,27 @@ export async function updateOperationRow(
   return operation
 }
 
-export async function deleteOperationRow(tx: Executor, userId: string, id: string): Promise<number> {
-  const rows = await tx`delete from investment_operation where user_id = ${userId} and id = ${id}`
-  return rows.count
+/** Gives the cash entry the operation leaves behind, or null when it had none. */
+export async function deleteOperationRow(tx: Executor, userId: string, id: string): Promise<string | null> {
+  const [deleted] = await tx<{ cashEntryId: string | null }[]>`
+    delete from investment_operation where user_id = ${userId} and id = ${id} returning cash_entry_id
+  `
+  return deleted?.cashEntryId ?? null
+}
+
+/**
+ * The entry of the ledger for the cash an operation moved, or null when it has
+ * none yet. The row stays locked: two corrections at once would each write one.
+ */
+export async function cashEntryOf(tx: Executor, operationId: string): Promise<string | null> {
+  const [operation] = await tx<{ cashEntryId: string | null }[]>`
+    select cash_entry_id from investment_operation where id = ${operationId} for update
+  `
+  return operation?.cashEntryId ?? null
+}
+
+export async function keepCashEntry(tx: Executor, operationId: string, cashEntryId: string): Promise<void> {
+  await tx`update investment_operation set cash_entry_id = ${cashEntryId} where id = ${operationId}`
 }
 
 /**

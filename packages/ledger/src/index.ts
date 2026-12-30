@@ -6,10 +6,14 @@
  *
  * - `accountOf`, `actorOf`, `categoryOf` and `cardOf` read one row by its id,
  *   and refuse with `<what>_not_found` what is missing or someone else's.
+ * - `recordCashEntry`, `correctCashEntry` and `deleteCashEntry` keep the money
+ *   that moves inside an investment account (a purchase, a fee, a sale, a
+ *   dividend): it changes the balance and is neither an expense nor an income.
  *
  * This module depends on no other. What another one attaches to a movement or
  * to an actor is not read here.
  */
+export { type CashEntryInput, correctCashEntry, deleteCashEntry, recordCashEntry } from './cash.ts'
 export {
   type Account,
   type Actor,

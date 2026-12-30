@@ -1,3 +1,4 @@
+import { correctCashEntry, deleteCashEntry, recordCashEntry } from '@abacus/ledger'
 import {
   type Fetcher,
   type HistoryFetcher,
@@ -6,12 +7,14 @@ import {
   refreshQuotes as refreshInstrumentQuotes,
   upsertInstrument,
 } from '@abacus/market'
+import type { CalendarDate } from '@abacus/platform'
 import { db, type Executor } from '../db/client.ts'
 import { getAccount, listAccountsWithBalance } from '../db/datasources/accounts.ts'
 import { countPlansForAsset } from '../db/datasources/commitments.ts'
 import {
   assetHistory as assetHistoryDs,
   assetPrices as assetPricesDs,
+  cashEntryOf,
   countOperationsForAsset,
   deleteAssetRow,
   deleteOperationRow,
@@ -24,6 +27,7 @@ import {
   heldQuantity,
   insertAsset,
   insertOperation,
+  keepCashEntry,
   listAssets as listAssetsDs,
   listOperations as listOperationsDs,
   lowestRunningQuantity,
@@ -38,7 +42,7 @@ import {
   type ValuationPoint,
   valuationSeries,
 } from '../db/datasources/investments.ts'
-import { DomainError, rethrowUnique } from '../domain/errors.ts'
+import { DomainError, rethrowUnique, throughModule } from '../domain/errors.ts'
 import { natureOf } from '../domain/nature.ts'
 import { type SortChoice, type SortFields, sortBy } from '../domain/sort.ts'
 import type {
@@ -276,7 +280,7 @@ export async function recordOperationIn(
       )
   }
 
-  return await insertOperation(tx, {
+  const operation = await insertOperation(tx, {
     userId,
     accountId: input.accountId,
     assetId: input.assetId ?? null,
@@ -286,6 +290,31 @@ export async function recordOperationIn(
     operatedOn: input.operatedOn,
     note: input.note ?? null,
     movementId: opts.movementId ?? null,
+  })
+  await settleCash(tx, operation)
+  return operation
+}
+
+/**
+ * Writes in the ledger what an operation did to the cash of its account, as the
+ * operation now stands: buying and paying fees take money out, selling and
+ * dividends put it back. The entry is read off the stored row rather than off
+ * what was typed, so both hold the same amount to the cent.
+ *
+ * An operation may have no entry yet, when an image that knew nothing of the
+ * ledger recorded it: correcting it writes the one it lacks.
+ */
+async function settleCash(tx: Executor, operation: InvestmentOperation): Promise<void> {
+  const { id, userId, accountId, type, amount } = operation
+  const entry = {
+    accountId,
+    happenedOn: operation.operatedOn as CalendarDate,
+    amount: type === 'sell' || type === 'dividend' ? amount : `-${amount}`,
+  }
+  const entryId = await cashEntryOf(tx, id)
+  await throughModule(async () => {
+    if (entryId) await correctCashEntry(tx, userId, entryId, entry)
+    else await keepCashEntry(tx, id, await recordCashEntry(tx, userId, entry))
   })
 }
 
@@ -734,6 +763,7 @@ export async function correctOperation(
     if (input.note !== undefined) patch.note = input.note
     const after = Object.keys(patch).length > 0 ? await updateOperationRow(tx, userId, id, patch) : before
     await assertHoldingStaysPositive(tx, userId, before, after!)
+    await settleCash(tx, after!)
     return after!
   })
 }
@@ -743,7 +773,9 @@ export async function deleteOperation(userId: string, id: string): Promise<void>
   const sql = db()
   await sql.begin(async (tx) => {
     const before = await requireOperation(tx, userId, id)
-    await deleteOperationRow(tx, userId, id)
+    // The operation goes first: it points at its entry.
+    const entryId = await deleteOperationRow(tx, userId, id)
+    if (entryId) await throughModule(() => deleteCashEntry(tx, userId, entryId))
     await assertHoldingStaysPositive(tx, userId, before, before)
   })
 }
