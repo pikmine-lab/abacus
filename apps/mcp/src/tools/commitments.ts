@@ -33,6 +33,7 @@ import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import { GUIDANCE } from '../refusals.ts'
 import {
+  listsFor,
   requireAccountByName,
   requireActivityByName,
   requireActorByName,
@@ -471,11 +472,12 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
         if (p.action === 'create') {
           if (!p.label || !p.account || !p.targetAccount || !p.asset || !p.amount || !p.firstDueOn)
             return fail('create requires label, account, targetAccount, asset, amount and firstDueOn.')
-          const target = await requireAccountByName(userId, p.targetAccount)
+          const lists = listsFor(userId)
+          const target = await requireAccountByName(userId, p.targetAccount, lists)
           const asset = await requireAssetByName(userId, p.asset)
           const plan = await createInvestmentPlan(userId, {
             label: p.label,
-            accountId: (await requireAccountByName(userId, p.account)).id,
+            accountId: (await requireAccountByName(userId, p.account, lists)).id,
             targetAccountId: target.id,
             assetId: asset.id,
             amount: p.amount,

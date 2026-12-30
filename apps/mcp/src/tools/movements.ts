@@ -22,6 +22,7 @@ import { DEFAULT_MOVEMENT_SORT, listMovements, MOVEMENT_SORTS } from '@abacus/co
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import {
+  listsFor,
   requireAccountByName,
   requireActivityByName,
   requireActorByName,
@@ -257,10 +258,11 @@ export function registerMovementTools(server: McpServer, context: Context): void
         createUnknownActors
           ? { name, create: true }
           : { id: (await requireActorByName(userId, name)).actor.id }
+      const lists = listsFor(userId)
       const results: unknown[] = []
       for (const [index, m] of movements.entries()) {
         try {
-          const account = (await requireAccountByName(userId, m.account)).id
+          const account = (await requireAccountByName(userId, m.account, lists)).id
           let ends: Pick<
             Parameters<typeof declareMovement>[1],
             'sourceAccountId' | 'sourceActor' | 'targetAccountId' | 'targetActor'
@@ -272,7 +274,7 @@ export function registerMovementTools(server: McpServer, context: Context): void
               throw new DomainError('bad_target', 'A transfer goes through no actor: drop the actor field.')
             ends = {
               sourceAccountId: account,
-              targetAccountId: (await requireAccountByName(userId, m.toAccount)).id,
+              targetAccountId: (await requireAccountByName(userId, m.toAccount, lists)).id,
             }
           } else {
             if (!m.actor)
@@ -283,7 +285,9 @@ export function registerMovementTools(server: McpServer, context: Context): void
                 ? { sourceAccountId: account, targetActor: actor }
                 : { sourceActor: actor, targetAccountId: account }
           }
-          const categoryId = m.category ? (await requireCategoryByName(userId, m.category)).id : undefined
+          const categoryId = m.category
+            ? (await requireCategoryByName(userId, m.category, lists)).id
+            : undefined
           const activityId =
             m.activity === undefined
               ? undefined
@@ -313,7 +317,7 @@ export function registerMovementTools(server: McpServer, context: Context): void
               : undefined,
             invoiceId: m.invoice ? (await requireInvoice(userId, m.invoice)).id : undefined,
             vatAmount: amountText(m.vatAmount),
-            cardId: m.card ? (await requireCardByName(userId, m.card)).id : undefined,
+            cardId: m.card ? (await requireCardByName(userId, m.card, lists)).id : undefined,
           })
           const counterparty = movement.sourceActorId ?? movement.targetActorId
           const createdActor = createdActors.find(({ id }) => id === counterparty)?.name
@@ -725,18 +729,19 @@ export function registerMovementTools(server: McpServer, context: Context): void
           await deleteMovement(context, { id: f.movement })
           return ok({ movementId: f.movement, deleted: true })
         }
+        const lists = listsFor(userId)
         let ends: Pick<
           Parameters<typeof correctMovement>[1],
           'sourceAccountId' | 'sourceActor' | 'targetAccountId' | 'targetActor'
         > = {}
         if (f.type) {
           if (!f.account) return fail('correct with a type requires account.')
-          const account = (await requireAccountByName(userId, f.account)).id
+          const account = (await requireAccountByName(userId, f.account, lists)).id
           if (f.type === 'transfer') {
             if (!f.toAccount) return fail('correct to a transfer requires toAccount.')
             ends = {
               sourceAccountId: account,
-              targetAccountId: (await requireAccountByName(userId, f.toAccount)).id,
+              targetAccountId: (await requireAccountByName(userId, f.toAccount, lists)).id,
               sourceActor: null,
               targetActor: null,
             }
@@ -780,7 +785,7 @@ export function registerMovementTools(server: McpServer, context: Context): void
           currency: f.currency,
           eurAmount: amountText(f.eurAmount),
           ...ends,
-          categoryId: category ? (await requireCategoryByName(userId, category)).id : category,
+          categoryId: category ? (await requireCategoryByName(userId, category, lists)).id : category,
           activityId: activity ? (await requireActivityByName(userId, activity)).id : activity,
           note: clearable(f.note),
           // An empty month is no month, as "none" is.
@@ -793,7 +798,7 @@ export function registerMovementTools(server: McpServer, context: Context): void
           reservesCommitmentId: reserve ? (await requireCommitment(userId, reserve)).id : reserve,
           invoiceId: invoice ? (await requireInvoice(userId, invoice)).id : invoice,
           vatAmount: f.vatAmount === null ? null : amountText(f.vatAmount),
-          cardId: card ? (await requireCardByName(userId, card)).id : card,
+          cardId: card ? (await requireCardByName(userId, card, lists)).id : card,
         })
         return ok({
           movementId: movement.id,

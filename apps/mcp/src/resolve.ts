@@ -25,8 +25,33 @@ function byName<T extends { name: string }>(items: T[], name: string): T | undef
   return items.find((i) => i.name.toLowerCase() === wanted)
 }
 
-export async function requireAccountByName(userId: string, name: string) {
-  const accounts = await accountsOf(await contextFor(userId), {})
+function once<T>(read: () => Promise<T>): () => Promise<T> {
+  let answer: Promise<T> | undefined
+  return () => {
+    answer ??= read()
+    return answer
+  }
+}
+
+/**
+ * The lists the names of one tool call are looked up in, each read when a name
+ * first needs it and kept for the others: the accounts come with their balances
+ * and the cards with their statements, too much to compute again for each line
+ * of a batch. Made inside a call that names several, never kept from one call
+ * to the next. A call that creates an account, a card or a category and then
+ * names it would need them read again; an actor is looked up afresh each time.
+ */
+export function listsFor(userId: string) {
+  const context = once(() => contextFor(userId))
+  return {
+    accounts: once(async () => accountsOf(await context(), {})),
+    cards: once(async () => cardsOf(await context(), {})),
+    categories: once(async () => categoriesOf(await context(), {})),
+  }
+}
+
+export async function requireAccountByName(userId: string, name: string, lists = listsFor(userId)) {
+  const accounts = await lists.accounts()
   const account = byName(accounts, name)
   if (!account)
     throw new DomainError(
@@ -36,8 +61,8 @@ export async function requireAccountByName(userId: string, name: string) {
   return account
 }
 
-export async function requireCardByName(userId: string, name: string) {
-  const cards = await cardsOf(await contextFor(userId), {})
+export async function requireCardByName(userId: string, name: string, lists = listsFor(userId)) {
+  const cards = await lists.cards()
   const card = byName(cards, name)
   if (!card)
     throw new DomainError(
@@ -47,8 +72,8 @@ export async function requireCardByName(userId: string, name: string) {
   return card
 }
 
-export async function requireCategoryByName(userId: string, name: string) {
-  const categories = await categoriesOf(await contextFor(userId), {})
+export async function requireCategoryByName(userId: string, name: string, lists = listsFor(userId)) {
+  const categories = await lists.categories()
   const category = byName(categories, name)
   if (!category)
     throw new DomainError(
