@@ -20,4 +20,11 @@ export const commitmentTrials: Trials = {
     categoryId: category,
     activityId: activity,
   }),
+  'investment-plan.create': ({ account, investment, asset, activity }) => ({
+    ...monthly,
+    accountId: account,
+    targetAccountId: investment,
+    asset: { id: asset },
+    activityId: activity,
+  }),
 }

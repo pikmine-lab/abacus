@@ -87,32 +87,34 @@ export interface DeclareAssetInput {
  * and an accepted-then-ignored declaration would read as a stored fact.
  */
 export async function declareAsset(userId: string, input: DeclareAssetInput): Promise<Asset> {
+  return await db().begin((tx) => declareAssetIn(tx, userId, input))
+}
+
+/** The same, in the transaction of the gesture that needs the asset: refused, that gesture leaves none. */
+export async function declareAssetIn(tx: Executor, userId: string, input: DeclareAssetInput): Promise<Asset> {
   if (input.instrument && input.nature)
     throw new DomainError(
       'nature_comes_from_source',
       'A quoted asset is typed by its price source: leave the nature out, or drop the source',
     )
-  const sql = db()
-  return await sql.begin(async (tx) => {
-    const instrument = input.instrument ? await upsertInstrument(tx, input.instrument) : null
-    if (instrument) {
-      const existing = await findAssetByInstrument(tx, userId, instrument.id)
-      if (existing) return existing
-    }
-    try {
-      // Unclassified is what "other" says, so an asset declared without a
-      // nature still lands in a mass rather than in no list at all.
-      return await insertAsset(
-        tx,
-        userId,
-        input.name,
-        instrument?.id ?? null,
-        instrument ? null : (input.nature ?? 'other'),
-      )
-    } catch (e) {
-      rethrowUnique(e, 'asset_exists', `You already hold something named "${input.name}"`)
-    }
-  })
+  const instrument = input.instrument ? await upsertInstrument(tx, input.instrument) : null
+  if (instrument) {
+    const existing = await findAssetByInstrument(tx, userId, instrument.id)
+    if (existing) return existing
+  }
+  try {
+    // Unclassified is what "other" says, so an asset declared without a
+    // nature still lands in a mass rather than in no list at all.
+    return await insertAsset(
+      tx,
+      userId,
+      input.name,
+      instrument?.id ?? null,
+      instrument ? null : (input.nature ?? 'other'),
+    )
+  } catch (e) {
+    rethrowUnique(e, 'asset_exists', `You already hold something named "${input.name}"`)
+  }
 }
 
 /**

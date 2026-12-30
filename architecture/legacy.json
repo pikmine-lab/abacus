@@ -60,7 +60,6 @@
     "share.refund",
     "share.close",
     "subscription.judge",
-    "investment-plan.create",
     "financing.revise-schedule",
     "occurrence.confirm",
     "occurrence.skip",
