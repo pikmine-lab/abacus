@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { contextFor } from '@abacus/application'
-import { createAccount } from '@abacus/core/services/accounts'
-import { createActor, editActor } from '@abacus/core/services/actors'
+import { contextFor, createAccount, createActor, declareMovement, editActor } from '@abacus/application'
 import { createActivity } from '@abacus/core/services/catalog'
-import { declareMovement, listMovements } from '@abacus/core/services/movements'
+import { listMovements } from '@abacus/core/services/movements'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { AuthInfo } from '@modelcontextprotocol/server'
 import { createMcpHandler } from '@modelcontextprotocol/server'
@@ -37,8 +35,9 @@ async function call(userId: string, tool: string, args: Record<string, unknown>)
 
 test('manage_actors list gives each actor the aliases that resolve to it', async () => {
   const userId = await seedUser()
-  await createActor(userId, { name: "McDonald's", aliases: ['McDo', 'Macdo'] })
-  await createActor(userId, { name: 'Boulangerie' })
+  const person = await contextFor(userId)
+  await createActor(person, { name: "McDonald's", aliases: ['McDo', 'Macdo'] })
+  await createActor(person, { name: 'Boulangerie' })
   const reply = await call(userId, 'manage_actors', { action: 'list' })
   assert.equal(reply.isError, false, reply.text)
   assert.deepEqual(
@@ -55,30 +54,30 @@ test('manage_actors list gives each actor the aliases that resolve to it', async
  * still carrying its former activity, and one set to another on purpose.
  */
 async function actorLeftBehind(userId: string) {
-  const account = await createAccount({
-    userId,
+  const person = await contextFor(userId)
+  const account = await createAccount(person, {
     name: 'Courant',
     behavior: 'payment',
-    openingBalance: 500,
+    openingBalance: '500',
     openedOn: '2026-01-01',
   })
   const workshop = await createActivity(userId, { name: 'Atelier' })
   const former = await createActivity(userId, { name: 'Ancienne' })
   const other = await createActivity(userId, { name: 'Autre' })
-  const printer = await createActor(userId, { name: 'Imprimerie' })
+  const printer = await createActor(person, { name: 'Imprimerie' })
   const expense = (happenedOn: string, activityId?: string) =>
-    declareMovement(userId, {
+    declareMovement(person, {
       happenedOn,
-      amount: 10,
+      amount: '10',
       sourceAccountId: account.id,
-      targetActorId: printer.id,
+      targetActor: { id: printer.id },
       activityId,
     })
   await expense('2026-06-03')
   await expense('2026-07-10')
   await expense('2026-07-12', former.id)
   await expense('2026-05-01', other.id)
-  await editActor(userId, printer.id, { activityId: workshop.id })
+  await editActor(person, { id: printer.id, activityId: workshop.id })
 }
 
 test('manage_actors preview_reattach counts what reattach_history would take, and since when', async () => {
@@ -130,7 +129,8 @@ test('manage_actors preview_reattach takes the same scope as reattach_history', 
 
 test('manage_actors preview_reattach needs an actor that passes an activity on', async () => {
   const userId = await seedUser()
-  await createActor(userId, { name: 'Sans activité' })
+  const person = await contextFor(userId)
+  await createActor(person, { name: 'Sans activité' })
   assert.equal((await call(userId, 'manage_actors', { action: 'preview_reattach' })).isError, true)
   const reply = await call(userId, 'manage_actors', { action: 'preview_reattach', actor: 'Sans activité' })
   assert.equal(reply.isError, true)

@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { contextFor } from '@abacus/application'
+import { contextFor, createAccount, createActor, declareMovement } from '@abacus/application'
+import { db } from '@abacus/core/db'
 import { today } from '@abacus/core/domain/period'
-import { createAccount } from '@abacus/core/services/accounts'
-import { createActor } from '@abacus/core/services/actors'
 import { recordOperations } from '@abacus/core/services/investments'
-import { declareMovement } from '@abacus/core/services/movements'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { AuthInfo } from '@modelcontextprotocol/server'
 import { createMcpHandler } from '@modelcontextprotocol/server'
@@ -38,19 +36,19 @@ async function call(userId: string, args: Record<string, unknown>) {
 }
 
 async function accountWithOneExpense(userId: string) {
-  const account = await createAccount({
-    userId,
+  const person = await contextFor(userId)
+  const account = await createAccount(person, {
     name: 'Courant',
     behavior: 'payment',
-    openingBalance: 100,
+    openingBalance: '100',
     openedOn: '2026-03-01',
   })
-  const shop = await createActor(userId, { name: 'Épicerie' })
-  await declareMovement(userId, {
+  const shop = await createActor(person, { name: 'Épicerie' })
+  await declareMovement(person, {
     happenedOn: '2026-03-05',
-    amount: 30.5,
+    amount: '30.5',
     sourceAccountId: account.id,
-    targetActorId: shop.id,
+    targetActor: { id: shop.id },
   })
 }
 
@@ -90,7 +88,8 @@ const monthEnd = () => {
 
 test('with no window and nothing declared, the single day the web home draws: the end of this month', async () => {
   const userId = await seedUser()
-  await createAccount({ userId, name: 'Courant', behavior: 'payment', openedOn: '2026-03-01' })
+  const person = await contextFor(userId)
+  await createAccount(person, { name: 'Courant', behavior: 'payment', openedOn: '2026-03-01' })
   const reply = await call(userId, { account: 'Courant' })
   assert.equal(reply.isError, false, reply.text)
   assert.deepEqual(reply.json().days, [{ day: monthEnd(), balance: '0.00' }])
@@ -98,19 +97,19 @@ test('with no window and nothing declared, the single day the web home draws: th
 
 test('with no window and a history that starts after this month, no day, as the web home draws none', async () => {
   const userId = await seedUser()
-  const account = await createAccount({
-    userId,
+  const person = await contextFor(userId)
+  const account = await createAccount(person, {
     name: 'Courant',
     behavior: 'payment',
     openedOn: '2026-03-01',
   })
-  const shop = await createActor(userId, { name: 'Épicerie' })
+  const shop = await createActor(person, { name: 'Épicerie' })
   const later = new Date(Date.parse(`${monthEnd()}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
-  await declareMovement(userId, {
+  await declareMovement(person, {
     happenedOn: later,
-    amount: 10,
+    amount: '10',
     sourceAccountId: account.id,
-    targetActorId: shop.id,
+    targetActor: { id: shop.id },
   })
   const reply = await call(userId, { account: 'Courant' })
   assert.equal(reply.isError, false, reply.text)
@@ -119,12 +118,12 @@ test('with no window and a history that starts after this month, no day, as the 
 
 test('the balance of the account asked for only, other accounts left out', async () => {
   const userId = await seedUser()
+  const person = await contextFor(userId)
   await accountWithOneExpense(userId)
-  await createAccount({
-    userId,
+  await createAccount(person, {
     name: 'Livret',
     behavior: 'savings',
-    openingBalance: 500,
+    openingBalance: '500',
     openedOn: '2026-03-01',
   })
   const reply = await call(userId, { account: 'Livret', from: '2026-03-05', to: '2026-03-05' })
@@ -169,17 +168,21 @@ test('a window longer than 366 days, reversed, or an unknown account is refused'
 test('an account named past 200 characters is not looked up', async () => {
   const userId = await seedUser()
   const name = 'x'.repeat(201)
-  await createAccount({ userId, name, behavior: 'payment', openedOn: '2026-03-01' })
+  // Straight in the table: no entry takes a name this long.
+  await db()`
+    insert into ledger.account (user_id, name, behavior, opened_on)
+    values (${userId}, ${name}, 'payment', '2026-03-01')
+  `
   assert.equal((await call(userId, { account: name, from: '2026-03-01', to: '2026-03-02' })).isError, true)
 })
 
 test('the curve of an investment account counts what its operations moved, and ends on its balance', async () => {
   const userId = await seedUser()
-  const broker = await createAccount({
-    userId,
+  const person = await contextFor(userId)
+  const broker = await createAccount(person, {
     name: 'PEA',
     behavior: 'investment',
-    openingBalance: 100,
+    openingBalance: '100',
     openedOn: '2026-03-01',
   })
   await recordOperations(userId, [

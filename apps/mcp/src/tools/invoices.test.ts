@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { contextFor, Refusal } from '@abacus/application'
+import { contextFor, createActor, Refusal } from '@abacus/application'
 import { db } from '@abacus/core/db'
-import { createActor } from '@abacus/core/services/actors'
 import { createActivity } from '@abacus/core/services/catalog'
 import { listInvoices } from '@abacus/core/services/invoices'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
@@ -43,8 +42,9 @@ async function declareInvoices(userId: string, invoices: Record<string, unknown>
 
 test('declare_invoices records the lines around those refused, by the old code or by the application layer', async (t) => {
   const userId = await seedUser()
+  const person = await contextFor(userId)
   await createActivity(userId, { name: 'Freelance', kind: 'business', startedOn: '2026-01-01' })
-  await createActor(userId, { name: 'Studio Nord' })
+  await createActor(person, { name: 'Studio Nord' })
   const invoice = (reference: string, activity = 'Freelance') => ({
     activity,
     client: 'Studio Nord',

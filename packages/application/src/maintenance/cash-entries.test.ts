@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, mock, test } from 'node:test'
-import { createAccount } from '@abacus/core/services/accounts'
 import { declareAsset, deleteOperation, recordOperations } from '@abacus/core/services/investments'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
-import { catchUpCashEntries } from '../index.ts'
+import { catchUpCashEntries, contextFor, createAccount } from '../index.ts'
 
 assertTestDatabase(process.env.DATABASE_URL ?? 'postgresql://unset/')
 
@@ -23,7 +22,7 @@ beforeEach(async () => {
     await db()`
       insert into auth_user (id, name, email, "emailVerified") values (${id}, ${id}, ${`${id}@test.local`}, true)
     `
-    accounts[id] = (await createAccount({ userId: id, name: 'Broker', behavior: 'investment' })).id
+    accounts[id] = (await createAccount(await contextFor(id), { name: 'Broker', behavior: 'investment' })).id
   }
 })
 after(async () => {

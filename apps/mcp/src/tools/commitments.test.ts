@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { contextFor, Refusal } from '@abacus/application'
+import { contextFor, createAccount, createActor, createCategory, Refusal } from '@abacus/application'
 import { db } from '@abacus/core/db'
-import { createAccount } from '@abacus/core/services/accounts'
-import { createActor } from '@abacus/core/services/actors'
-import { createActivity, createCategory } from '@abacus/core/services/catalog'
+import { createActivity } from '@abacus/core/services/catalog'
 import { createFinancing, createSubscription } from '@abacus/core/services/commitments'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { AuthInfo } from '@modelcontextprotocol/server'
@@ -60,19 +58,19 @@ async function commitments(userId: string): Promise<Line[]> {
 
 test('list_commitments says who a commitment pays, how it is filed, and what comes back a month', async () => {
   const userId = await seedUser()
-  const account = await createAccount({
-    userId,
+  const person = await contextFor(userId)
+  const account = await createAccount(person, {
     name: 'Courant',
     behavior: 'payment',
-    openingBalance: 500,
+    openingBalance: '500',
     openedOn: '2026-01-01',
   })
-  const leisure = await createCategory(userId, 'Loisirs')
+  const leisure = await createCategory(person, { name: 'Loisirs' })
   const workshop = await createActivity(userId, { name: 'Atelier' })
-  const stream = await createActor(userId, { name: 'Streamflix' })
-  const gym = await createActor(userId, { name: 'Salle' })
-  const shop = await createActor(userId, { name: 'Magasin' })
-  const paul = await createActor(userId, { name: 'Paul' })
+  const stream = await createActor(person, { name: 'Streamflix' })
+  const gym = await createActor(person, { name: 'Salle' })
+  const shop = await createActor(person, { name: 'Magasin' })
+  const paul = await createActor(person, { name: 'Paul' })
   await createSubscription(userId, {
     label: 'Streaming',
     actorId: stream.id,
@@ -129,13 +127,13 @@ test('list_commitments says who a commitment pays, how it is filed, and what com
 
 test('a judgment note is counted in characters: 500 emojis are kept, 501 refused', async () => {
   const userId = await seedUser()
-  const account = await createAccount({
-    userId,
+  const person = await contextFor(userId)
+  const account = await createAccount(person, {
     name: 'Courant',
     behavior: 'payment',
     openedOn: '2026-03-01',
   })
-  const provider = await createActor(userId, { name: 'Diffuseur' })
+  const provider = await createActor(person, { name: 'Diffuseur' })
   await createSubscription(userId, {
     label: 'Streaming',
     actorId: provider.id,
@@ -159,13 +157,13 @@ test('a judgment note is counted in characters: 500 emojis are kept, 501 refused
 
 test('confirm_due_movements settles the lines around one the application layer refuses', async (t) => {
   const userId = await seedUser()
-  const account = await createAccount({
-    userId,
+  const person = await contextFor(userId)
+  const account = await createAccount(person, {
     name: 'Courant',
     behavior: 'payment',
     openedOn: '2026-01-01',
   })
-  const provider = await createActor(userId, { name: 'Streamflix' })
+  const provider = await createActor(person, { name: 'Streamflix' })
   for (const label of ['Before', 'Refused', 'After'])
     await createSubscription(userId, {
       label,

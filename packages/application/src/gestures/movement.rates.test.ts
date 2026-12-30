@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, type TestContext, test } from 'node:test'
-import { closeAccount, createAccount, listAccounts } from '@abacus/core/services/accounts'
-import { createCard } from '@abacus/core/services/cards'
 import { listMovements } from '@abacus/core/services/movements'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
+  accounts,
   type Context,
+  closeAccount,
   contextFor,
   correctMovement,
+  createAccount,
   createActor,
+  createCard,
   declareMovement,
   listActors,
   Refusal,
@@ -75,7 +77,7 @@ const ON_THE_2ND = [{ quotedOn: '2026-01-02', price: 0.9 }]
 
 /** An expense of 99 dollars on January 2nd, and what it is declared with. */
 async function inDollars() {
-  const checking = await createAccount({ userId, name: 'Checking', behavior: 'payment' })
+  const checking = await createAccount(person, { name: 'Checking', behavior: 'payment' })
   const shop = await createActor(person, { name: 'Shop' })
   const expense = {
     happenedOn: '2026-01-02',
@@ -112,8 +114,8 @@ test('declares an expense in USD: EUR counter-value at the day rate, original ke
     select kind from market.instrument where price_source_ref = 'USDEUR=X'
   `
   assert.equal(pair?.kind, 'currency')
-  const account = (await listAccounts(userId)).find(({ id }) => id === checking.id)
-  assert.equal(account?.balance, '-89.10')
+  const account = (await accounts(person, {})).find(({ id }) => id === checking.id)
+  assert.deepEqual(account?.balance, eur('-89.10'))
 })
 
 test('a non-trading day reads the last close before it, without refetching', async (t) => {
@@ -140,7 +142,7 @@ test('the euros the bank moved win over the computed rate, without any fetch', a
 
 test('refuses a foreign transfer, a needless eurAmount and an unknown rate', async (t) => {
   const { expense } = await inDollars()
-  const savings = await createAccount({ userId, name: 'Savings', behavior: 'savings' })
+  const savings = await createAccount(person, { name: 'Savings', behavior: 'savings' })
   const asked = quoting(t, [])
 
   await assert.rejects(
@@ -205,7 +207,7 @@ test('corrects the euros alone, redeclares the paid side, or drops a wrong origi
 
 test('correcting a foreign expense into a transfer drops the original', async (t) => {
   const { checking, expense } = await inDollars()
-  const savings = await createAccount({ userId, name: 'Savings', behavior: 'savings' })
+  const savings = await createAccount(person, { name: 'Savings', behavior: 'savings' })
   quoting(t, ON_THE_2ND)
   const { id, amount } = await declared(expense)
 
@@ -225,7 +227,7 @@ test('correcting a foreign expense into a transfer drops the original', async (t
 /** An expense account with a card cut off on the 25th, debited at the end of the month. */
 async function withDeferredCard() {
   const { checking, expense } = await inDollars()
-  const card = await createCard(userId, {
+  const card = await createCard(person, {
     name: 'Gold',
     accountId: checking.id,
     expiryMonth: '2029-09',
@@ -309,7 +311,7 @@ test('the source is asked with no transaction open', async (t) => {
 
 test('a refused gesture writes no movement and keeps the closes it read', async (t) => {
   const { checking, expense } = await inDollars()
-  await closeAccount(userId, checking.id, '2026-01-01')
+  await closeAccount(person, { id: checking.id, closedOn: '2026-01-01' })
   const asked = quoting(t, BY_MONTH)
   const abroad = { ...expense, targetActor: { name: 'Diner', create: true } }
 

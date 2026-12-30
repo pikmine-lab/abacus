@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { closeAccount, contextFor, createActor, listActors } from '@abacus/application'
+import { closeAccount, contextFor, createAccount, createActor, listActors } from '@abacus/application'
 import { db } from '@abacus/core/db'
-import { createAccount } from '@abacus/core/services/accounts'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { AuthInfo } from '@modelcontextprotocol/server'
 import { createMcpHandler } from '@modelcontextprotocol/server'
@@ -40,7 +39,8 @@ const longestNote = '🙂'.repeat(500)
 
 test('a check note is counted in characters: 500 emojis are kept, 501 refused', async () => {
   const userId = await seedUser()
-  await createAccount({ userId, name: 'Courant', behavior: 'payment', openedOn: '2026-03-01' })
+  const person = await contextFor(userId)
+  await createAccount(person, { name: 'Courant', behavior: 'payment', openedOn: '2026-03-01' })
   const record = (note: string) =>
     call(userId, 'record_balance_check', { account: 'Courant', balance: 0, date: '2026-03-02', note })
   const kept = await record(longestNote)
@@ -66,8 +66,9 @@ async function answer(userId: string, tool: string, args: Record<string, unknown
 
 test('a check is recorded, settled, corrected and deleted, each answer saying where it stands', async () => {
   const userId = await seedUser()
-  await createAccount({ userId, name: 'Courant', behavior: 'payment' })
-  await createActor(await contextFor(userId), { name: 'Inconnu' })
+  const person = await contextFor(userId)
+  await createAccount(person, { name: 'Courant', behavior: 'payment' })
+  await createActor(person, { name: 'Inconnu' })
 
   const recorded = await answer(userId, 'record_balance_check', {
     account: 'courant',
@@ -131,7 +132,8 @@ test('a check is recorded, settled, corrected and deleted, each answer saying wh
 
 test('a list cut short says where the older checks start, beside the checks it gives', async () => {
   const userId = await seedUser()
-  const { id } = await createAccount({ userId, name: 'Courant', behavior: 'payment' })
+  const person = await contextFor(userId)
+  const { id } = await createAccount(person, { name: 'Courant', behavior: 'payment' })
   await db()`
     insert into ledger.balance_check (user_id, account_id, checked_on, declared_balance, computed_balance)
     select ${userId}, ${id}, date '2026-01-01' + n, n, 0 from generate_series(1, 51) n
@@ -154,7 +156,7 @@ test('a list cut short says where the older checks start, beside the checks it g
 test('what cannot be recorded says why, and leaves nothing behind', async () => {
   const userId = await seedUser()
   const person = await contextFor(userId)
-  const { id } = await createAccount({ userId, name: 'Courant', behavior: 'payment' })
+  const { id } = await createAccount(person, { name: 'Courant', behavior: 'payment' })
   const refused = async (tool: string, args: object, text: string) => {
     const reply = await call(userId, tool, { ...args })
     assert.deepEqual([reply.isError, reply.text], [true, text])

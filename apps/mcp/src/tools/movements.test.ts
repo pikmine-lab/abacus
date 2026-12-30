@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { contextFor, Refusal, recordBalanceCheck, settleCheckGap } from '@abacus/application'
+import {
+  contextFor,
+  createAccount,
+  createActor,
+  declareMovement,
+  listActors,
+  Refusal,
+  recordBalanceCheck,
+  settleCheckGap,
+} from '@abacus/application'
 import { db } from '@abacus/core/db'
-import { createAccount } from '@abacus/core/services/accounts'
-import { createActor, listActors } from '@abacus/core/services/actors'
 import { createActivity } from '@abacus/core/services/catalog'
 import { confirmNextOccurrence, createSubscription } from '@abacus/core/services/commitments'
 import { declareInvoice, settleInvoice } from '@abacus/core/services/invoices'
-import { declareMovement } from '@abacus/core/services/movements'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { AuthInfo } from '@modelcontextprotocol/server'
 import { createMcpHandler } from '@modelcontextprotocol/server'
@@ -58,21 +64,21 @@ const links = ({ activity, commitment, invoice, origin }: Row) => ({ activity, c
 
 test('list_movements names the activity of a movement, and nothing it does not carry', async () => {
   const userId = await seedUser()
-  const account = await createAccount({
-    userId,
+  const person = await contextFor(userId)
+  const account = await createAccount(person, {
     name: 'Courant',
     behavior: 'payment',
-    openingBalance: 500,
+    openingBalance: '500',
     openedOn: '2026-01-01',
   })
   const workshop = await createActivity(userId, { name: 'Atelier' })
-  const shop = await createActor(userId, { name: 'Quincaillerie' })
+  const shop = await createActor(person, { name: 'Quincaillerie' })
   const spent = (happenedOn: string, activityId?: string) =>
-    declareMovement(userId, {
+    declareMovement(person, {
       happenedOn,
-      amount: 10,
+      amount: '10',
       sourceAccountId: account.id,
-      targetActorId: shop.id,
+      targetActor: { id: shop.id },
       activityId,
     })
   await spent('2026-03-01', workshop.id)
@@ -93,15 +99,15 @@ test('list_movements names the activity of a movement, and nothing it does not c
 
 test('list_movements ties an occurrence and the refund of its share to their commitment', async () => {
   const userId = await seedUser()
-  const account = await createAccount({
-    userId,
+  const person = await contextFor(userId)
+  const account = await createAccount(person, {
     name: 'Courant',
     behavior: 'payment',
-    openingBalance: 500,
+    openingBalance: '500',
     openedOn: '2026-01-01',
   })
-  const stream = await createActor(userId, { name: 'Streamflix' })
-  const paul = await createActor(userId, { name: 'Paul' })
+  const stream = await createActor(person, { name: 'Streamflix' })
+  const paul = await createActor(person, { name: 'Paul' })
   const subscription = await createSubscription(userId, {
     label: 'Streaming',
     actorId: stream.id,
@@ -112,17 +118,17 @@ test('list_movements ties an occurrence and the refund of its share to their com
     refundShares: [{ debtorActorId: paul.id, amount: 5 }],
   })
   const { movement: occurrence } = await confirmNextOccurrence(userId, subscription.id)
-  await declareMovement(userId, {
+  await declareMovement(person, {
     happenedOn: '2026-03-08',
-    amount: 5,
-    sourceActorId: paul.id,
+    amount: '5',
+    sourceActor: { id: paul.id },
     targetAccountId: account.id,
     refundsMovementId: occurrence.id,
   })
-  await declareMovement(userId, {
+  await declareMovement(person, {
     happenedOn: '2026-03-09',
-    amount: 30,
-    sourceActorId: paul.id,
+    amount: '30',
+    sourceActor: { id: paul.id },
     targetAccountId: account.id,
     reservesCommitmentId: subscription.id,
   })
@@ -136,11 +142,11 @@ test('list_movements ties an occurrence and the refund of its share to their com
 
 test('list_movements names the invoice an income settles, and the balance check an adjustment settles', async () => {
   const userId = await seedUser()
-  const account = await createAccount({
-    userId,
+  const person = await contextFor(userId)
+  const account = await createAccount(person, {
     name: 'Pro',
     behavior: 'payment',
-    openingBalance: 100,
+    openingBalance: '100',
     openedOn: '2026-01-01',
   })
   const freelance = await createActivity(userId, {
@@ -149,7 +155,7 @@ test('list_movements names the invoice an income settles, and the balance check 
     startedOn: '2026-01-01',
     accountIds: [account.id],
   })
-  const client = await createActor(userId, { name: 'ACME', activityId: freelance.id })
+  const client = await createActor(person, { name: 'ACME', activityId: freelance.id })
   const invoice = await declareInvoice(userId, {
     activityId: freelance.id,
     actorId: client.id,
@@ -159,8 +165,7 @@ test('list_movements names the invoice an income settles, and the balance check 
     vatRate: 0,
   })
   await settleInvoice(userId, invoice.id, { accountId: account.id, date: '2026-03-15' })
-  const unknown = await createActor(userId, { name: 'Inconnu' })
-  const person = await contextFor(userId)
+  const unknown = await createActor(person, { name: 'Inconnu' })
   const check = await recordBalanceCheck(person, {
     accountId: account.id,
     declaredBalance: '1090',
@@ -182,11 +187,11 @@ test('list_movements names the invoice an income settles, and the balance check 
 /** A user with `n` advanced expenses each paid back, and `n` invoices each settled. */
 async function linkedRows(n: number): Promise<string> {
   const userId = await seedUser(`user-${n}`)
-  const account = await createAccount({
-    userId,
+  const person = await contextFor(userId)
+  const account = await createAccount(person, {
     name: 'Pro',
     behavior: 'payment',
-    openingBalance: 100,
+    openingBalance: '100',
     openedOn: '2026-01-01',
   })
   const freelance = await createActivity(userId, {
@@ -195,22 +200,22 @@ async function linkedRows(n: number): Promise<string> {
     startedOn: '2026-01-01',
     accountIds: [account.id],
   })
-  const client = await createActor(userId, { name: 'ACME', activityId: freelance.id })
-  const paul = await createActor(userId, { name: 'Paul' })
-  const shop = await createActor(userId, { name: 'Quincaillerie' })
+  const client = await createActor(person, { name: 'ACME', activityId: freelance.id })
+  const paul = await createActor(person, { name: 'Paul' })
+  const shop = await createActor(person, { name: 'Quincaillerie' })
   for (let i = 1; i <= n; i++) {
     const on = `2026-03-${String(i).padStart(2, '0')}`
-    const expense = await declareMovement(userId, {
+    const { movement: expense } = await declareMovement(person, {
       happenedOn: on,
-      amount: 20,
+      amount: '20',
       sourceAccountId: account.id,
-      targetActorId: shop.id,
-      refundShares: [{ debtorActorId: paul.id, amount: 10 }],
+      targetActor: { id: shop.id },
+      refundShares: [{ debtor: { id: paul.id }, amount: '10' }],
     })
-    await declareMovement(userId, {
+    await declareMovement(person, {
       happenedOn: on,
-      amount: 10,
-      sourceActorId: paul.id,
+      amount: '10',
+      sourceActor: { id: paul.id },
       targetAccountId: account.id,
       refundsMovementId: expense.id,
     })
@@ -254,8 +259,9 @@ test('list_movements reads the same number of queries for ten times the linked r
 
 test('declare_movements records the lines around one whose currency nobody quotes', async () => {
   const userId = await seedUser()
-  await createAccount({ userId, name: 'Courant', behavior: 'payment', openedOn: '2026-01-01' })
-  await createActor(userId, { name: 'Quincaillerie' })
+  const person = await contextFor(userId)
+  await createAccount(person, { name: 'Courant', behavior: 'payment', openedOn: '2026-01-01' })
+  await createActor(person, { name: 'Quincaillerie' })
   const today = new Date().toISOString().slice(0, 10)
   const spent = (note: string, currency?: string) => ({
     type: 'expense',
@@ -292,8 +298,9 @@ test('declare_movements records the lines around one whose currency nobody quote
 
 test('declare_movements records the lines around one the application layer refuses', async (t) => {
   const userId = await seedUser()
-  await createAccount({ userId, name: 'Courant', behavior: 'payment', openedOn: '2026-01-01' })
-  await createActor(userId, { name: 'Quincaillerie' })
+  const person = await contextFor(userId)
+  await createAccount(person, { name: 'Courant', behavior: 'payment', openedOn: '2026-01-01' })
+  await createActor(person, { name: 'Quincaillerie' })
   const spent = (note: string) => ({
     type: 'expense',
     date: '2026-03-01',
@@ -339,8 +346,9 @@ async function declaring(userId: string, lines: object[], createUnknownActors?: 
 /** Someone with a current account and one shop, and an expense of 30 euros at it to declare. */
 async function atTheShop() {
   const userId = await seedUser()
-  await createAccount({ userId, name: 'Courant', behavior: 'payment', openedOn: '2026-01-01' })
-  await createActor(userId, { name: 'Quincaillerie' })
+  const person = await contextFor(userId)
+  await createAccount(person, { name: 'Courant', behavior: 'payment', openedOn: '2026-01-01' })
+  await createActor(person, { name: 'Quincaillerie' })
   const spent = {
     type: 'expense',
     date: '2026-03-01',
@@ -348,7 +356,7 @@ async function atTheShop() {
     account: 'Courant',
     actor: 'Quincaillerie',
   }
-  const known = async () => (await listActors(userId)).map(({ name }) => name).sort()
+  const known = async () => (await listActors(person, {})).actors.map(({ name }) => name).sort()
   return { userId, spent, known }
 }
 

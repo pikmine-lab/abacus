@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import { createAccount } from '@abacus/core/services/accounts'
 import { createActivity } from '@abacus/core/services/catalog'
 import { declareInvoice, listInvoices, settleInvoice } from '@abacus/core/services/invoices'
-import { declareMovement, listMovements } from '@abacus/core/services/movements'
+import { listMovements } from '@abacus/core/services/movements'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
   contextFor,
+  createAccount,
   createActor,
+  declareMovement,
   listActors,
   mergeActors,
   Refusal,
@@ -47,11 +48,11 @@ test('merging reassigns references and keeps the absorbed name as alias', async 
   const freelance = await createActivity(userId, { name: 'Freelance' })
   const keep = await createActor(person, { name: 'ACME', activityId: freelance.id })
   const duplicate = await createActor(person, { name: 'ACME Corp' })
-  const account = await createAccount({ userId, name: 'Main', behavior: 'payment' })
-  await declareMovement(userId, {
+  const account = await createAccount(person, { name: 'Main', behavior: 'payment' })
+  await declareMovement(person, {
     happenedOn: '2026-01-10',
-    amount: 500,
-    sourceActorId: duplicate.id,
+    amount: '500',
+    sourceActor: { id: duplicate.id },
     targetAccountId: account.id,
   })
 
@@ -65,7 +66,7 @@ test('merging reassigns references and keeps the absorbed name as alias', async 
 test('the invoices of the absorbed actor follow, paid or not, with what was paid on them', async () => {
   const { userId } = person
   const activity = await createActivity(userId, { name: 'Freelance', kind: 'business' })
-  const account = await createAccount({ userId, name: 'Main', behavior: 'payment' })
+  const account = await createAccount(person, { name: 'Main', behavior: 'payment' })
   const keep = await createActor(person, { name: 'ACME' })
   const duplicate = await createActor(person, { name: 'ACME Corp' })
   const invoice = (issuedOn: string, baseAmount: number) =>
@@ -89,19 +90,18 @@ test('the invoices of the absorbed actor follow, paid or not, with what was paid
 })
 
 test('a refused merge moves nothing', async () => {
-  const { userId } = person
-  const account = await createAccount({ userId, name: 'Main', behavior: 'payment' })
+  const account = await createAccount(person, { name: 'Main', behavior: 'payment' })
   const shop = await createActor(person, { name: 'Shop' })
   const keep = await createActor(person, { name: 'ACME' })
   const duplicate = await createActor(person, { name: 'ACME Corp' })
   // A third actor answers to the name the merge would keep as an alias.
   await createActor(person, { name: 'Holding', aliases: ['acme corp'] })
-  await declareMovement(userId, {
+  await declareMovement(person, {
     happenedOn: '2026-03-01',
-    amount: 90,
+    amount: '90',
     sourceAccountId: account.id,
-    targetActorId: shop.id,
-    refundShares: [keep, duplicate].map(({ id }) => ({ debtorActorId: id, amount: 30 })),
+    targetActor: { id: shop.id },
+    refundShares: [keep, duplicate].map(({ id }) => ({ debtor: { id }, amount: '30' })),
   })
   const left = async () => [
     await listActors(person, {}),

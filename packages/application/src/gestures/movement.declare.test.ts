@@ -1,22 +1,25 @@
 import assert from 'node:assert/strict'
 import { after, afterEach, beforeEach, mock, test } from 'node:test'
-import { createAccount, listAccounts } from '@abacus/core/services/accounts'
-import { confirmStatement, createCard } from '@abacus/core/services/cards'
 import { closeActivity, createActivity, setActivityAccounts } from '@abacus/core/services/catalog'
 import { listMovements } from '@abacus/core/services/movements'
-import { balanceSeries, flowTotals } from '@abacus/core/services/reports'
+import { flowTotals } from '@abacus/core/services/reports'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
+  accounts,
   type Context,
   contextFor,
+  createAccount,
   createActor,
+  createCard,
+  dailyBalance,
   declareMovement,
   listActors,
   Refusal,
   type RefusalCode,
   recordBalanceCheck,
   setTimeZone,
+  validateStatement,
 } from '../index.ts'
 
 assertTestDatabase(process.env.DATABASE_URL ?? 'postgresql://unset/')
@@ -51,7 +54,7 @@ after(async () => {
 const refusal = (code: RefusalCode) => (error: unknown) => error instanceof Refusal && error.code === code
 
 const accountOf = (name: string, behavior: 'payment' | 'savings' = 'payment') =>
-  createAccount({ userId, name, behavior })
+  createAccount(person, { name, behavior })
 
 /** Declares, and gives the movement alone. */
 const declared = async (input: Parameters<typeof declareMovement>[1]) =>
@@ -62,14 +65,13 @@ const known = async () => (await listActors(person, {})).actors.map(({ name }) =
 
 /** An account opened on 1000 euros, its card cut off on the 25th and debited on the last working day. */
 async function deferredCard() {
-  const checking = await createAccount({
-    userId,
+  const checking = await createAccount(person, {
     name: 'Checking',
     behavior: 'payment',
-    openingBalance: 1000,
+    openingBalance: '1000',
     openedOn: '2026-01-01',
   })
-  const card = await createCard(userId, {
+  const card = await createCard(person, {
     name: 'Gold',
     accountId: checking.id,
     expiryMonth: '2029-09',
@@ -436,7 +438,7 @@ test('a deferred purchase belongs to the activity it was bought under, and says 
 
   // Declared after its statement was validated, it is already in the balance.
   const [stored] = await listMovements(userId)
-  await confirmStatement(userId, stored?.cardStatementId ?? '', '2026-07-31')
+  await validateStatement(person, { id: stored?.cardStatementId ?? '', debitedOn: '2026-07-31' })
   const late = await declared({ ...bought, happenedOn: '2026-07-02', amount: '10' })
   assert.equal(late.happenedOn, '2026-07-31')
   assert.equal(late.awaitingDebit, false)
@@ -507,8 +509,8 @@ test('an attached movement counts in its month for analysis and in its day for b
 
   // The money is still on the account the day it arrived, and not before: no
   // reading of the analysis moves a euro.
-  const [firstOfSeptember] = await balanceSeries(userId, '2026-09-01', '2026-09-01')
-  assert.equal(firstOfSeptember?.balance, '0.00')
+  const [firstOfSeptember] = await dailyBalance(person, { from: '2026-09-01', to: '2026-09-01' })
+  assert.equal(firstOfSeptember?.balance.amount, '0.00')
   const check = await recordBalanceCheck(person, {
     accountId: account.id,
     declaredBalance: '0',
@@ -522,14 +524,14 @@ test('an expense of the day counts in the balance of the day', async () => {
   mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-31T23:30:00Z') })
   await setTimeZone(person, { timeZone: 'Pacific/Auckland' })
   const aucklander = await contextFor(userId)
-  const checking = await createAccount({
-    userId,
+  const checking = await createAccount(person, {
     name: 'Checking',
     behavior: 'payment',
-    openingBalance: 1000,
+    openingBalance: '1000',
     openedOn: '2026-01-01',
   })
-  const balance = async () => (await listAccounts(userId)).find(({ id }) => id === checking.id)?.balance
+  const balance = async () =>
+    (await accounts(await contextFor(userId), {})).find(({ id }) => id === checking.id)?.balance.amount
 
   await declareMovement(aucklander, {
     happenedOn: aucklander.today,

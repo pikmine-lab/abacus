@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import { createAccount } from '@abacus/core/services/accounts'
 import { openClaims } from '@abacus/core/services/advances'
-import { createCategory } from '@abacus/core/services/catalog'
 import { listMovements, refundShare } from '@abacus/core/services/movements'
 import { flowTotals } from '@abacus/core/services/reports'
 import { closeDb, db, inTransaction } from '@abacus/platform'
@@ -11,7 +9,9 @@ import {
   type Context,
   contextFor,
   correctMovement,
+  createAccount,
   createActor,
+  createCategory,
   declareMovement,
   listActors,
   Refusal,
@@ -59,7 +59,7 @@ const known = async () => (await listActors(person, {})).actors.map(({ name }) =
 
 /** An expense of 90 euros at a shop, with what the test adds to it. */
 async function expense(input: Partial<Parameters<typeof declareMovement>[1]> = {}) {
-  const checking = await createAccount({ userId, name: 'Checking', behavior: 'payment' })
+  const checking = await createAccount(person, { name: 'Checking', behavior: 'payment' })
   const shop = await createActor(person, { name: 'Shop' })
   const { movement } = await declareMovement(person, {
     happenedOn: '2026-02-10',
@@ -72,7 +72,7 @@ async function expense(input: Partial<Parameters<typeof declareMovement>[1]> = {
 }
 
 test('what a correction does not state stays, and null clears', async () => {
-  const dining = await createCategory(userId, 'Dining')
+  const dining = await createCategory(person, { name: 'Dining' })
   const { movement } = await expense({ categoryId: dining.id, note: 'diner', accrualMonth: '2026-01' })
 
   // An interface passes on what it was not given as undefined.
@@ -147,9 +147,9 @@ test('only its owner corrects a movement', async () => {
 })
 
 test('correcting a movement re-derives its kind and keeps its origin links', async () => {
-  const savings = await createAccount({ userId, name: 'Savings', behavior: 'savings' })
+  const savings = await createAccount(person, { name: 'Savings', behavior: 'savings' })
   const friend = await createActor(person, { name: 'Friend' })
-  const dining = await createCategory(userId, 'Dining')
+  const dining = await createCategory(person, { name: 'Dining' })
   const { movement: advance } = await expense({
     categoryId: dining.id,
     refundShares: [{ debtor: { id: friend.id }, amount: '90' }],
@@ -216,7 +216,7 @@ test('a claim is correctable, unless a refund already contradicts the correction
 })
 
 test('a movement is marked and unmarked after the fact, and a date fix keeps the mark', async () => {
-  const account = await createAccount({ userId, name: 'Checking', behavior: 'payment' })
+  const account = await createAccount(person, { name: 'Checking', behavior: 'payment' })
   const { movement } = await declareMovement(person, {
     happenedOn: '2026-08-12',
     amount: '3200',

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import { createAccount } from '@abacus/core/services/accounts'
 import { openClaims } from '@abacus/core/services/advances'
 import { confirmNextOccurrence, createFinancing, financingSchedule } from '@abacus/core/services/commitments'
 import { listMovements } from '@abacus/core/services/movements'
@@ -9,6 +8,7 @@ import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
   contextFor,
+  createAccount,
   createActor,
   declareMovement,
   deleteMovement,
@@ -48,7 +48,7 @@ const refusal = (code: RefusalCode) => (error: unknown) => error instanceof Refu
 
 /** An expense of 60 euros, all of it owed by a friend. */
 async function advance() {
-  const checking = await createAccount({ userId, name: 'Checking', behavior: 'payment' })
+  const checking = await createAccount(person, { name: 'Checking', behavior: 'payment' })
   const friend = await createActor(person, { name: 'Friend' })
   const { movement } = await declareMovement(person, {
     happenedOn: '2026-03-01',
@@ -86,7 +86,7 @@ test('what the deleted movement was owed goes with it', async () => {
 })
 
 test('the installment a deleted movement settled is owed again', async () => {
-  const checking = await createAccount({ userId, name: 'Checking', behavior: 'payment' })
+  const checking = await createAccount(person, { name: 'Checking', behavior: 'payment' })
   const shop = await createActor(person, { name: 'Shop' })
   const { id } = await createFinancing(userId, {
     label: 'Laptop',

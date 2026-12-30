@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import { createAccount } from '@abacus/core/services/accounts'
 import { createActivity } from '@abacus/core/services/catalog'
-import { declareMovement, listMovements } from '@abacus/core/services/movements'
+import { listMovements } from '@abacus/core/services/movements'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
   contextFor,
+  createAccount,
   createActor,
+  declareMovement,
   editActor,
   listActors,
   Refusal,
@@ -46,12 +47,12 @@ const refusal = (code: RefusalCode) => (error: unknown) => error instanceof Refu
 test('an actor corrects its name and its activity, and the history stays put', async () => {
   const { userId } = person
   const freelance = await createActivity(userId, { name: 'Freelance' })
-  const account = await createAccount({ userId, name: 'Courant', behavior: 'payment' })
+  const account = await createAccount(person, { name: 'Courant', behavior: 'payment' })
   const actor = await createActor(person, { name: 'ACME Crop' })
-  await declareMovement(userId, {
+  await declareMovement(person, {
     happenedOn: '2026-02-10',
-    amount: 900,
-    sourceActorId: actor.id,
+    amount: '900',
+    sourceActor: { id: actor.id },
     targetAccountId: account.id,
   })
 
