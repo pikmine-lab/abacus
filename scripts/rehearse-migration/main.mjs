@@ -122,14 +122,17 @@ async function rehearseOnCopy({ container, file, compressed, previous, copy }) {
       say(`Plus ancienne que la version en service : ${caughtUp.applied.join(', ')} d'abord.`)
 
     const people = await mustDo('La version en service ne lit pas la copie', ask(previous, 'before', copy))
-    const [{ movements }] = await sql`select count(*)::int as movements from movement`
+    const [{ movements }] = await sql`select count(*)::int as movements from ledger.movement`
     if (!movements || !people.some(({ accounts }) => accounts.length))
       throw new Stop("Cette sauvegarde ne contient aucun mouvement : il n'y a rien à comparer.")
     const tables = await readTables(sql)
 
     const migration = await mustDo('La migration échoue', ask(ROOT, 'migrate', copy), true)
-    if (!migration.applied.length) throw new Stop("Cette branche n'ajoute aucune migration.")
-    say(`Migration : ${migration.applied.join(', ')}, en ${migration.milliseconds} ms.`)
+    say(
+      migration.applied.length
+        ? `Migration : ${migration.applied.join(', ')}, en ${migration.milliseconds} ms.`
+        : "Migration : aucune, cette branche n'en ajoute pas.",
+    )
 
     const after = await mustDo(
       'La nouvelle version ne lit pas la copie migrée',

@@ -24,10 +24,10 @@ import { checkOut } from './rehearse-migration/previous-version.mjs'
 import { run } from './rehearse-migration/processes.mjs'
 
 /**
- * The version the migrations of the branch are applied over: the last commit
- * of `main` before 0037. It moves with what `read.mjs` calls in each version.
+ * The version the branch is rehearsed over: a commit of `main`, so that CI can
+ * reach it. It moves with what `read.mjs` calls in each version.
  */
-const BEFORE = '666ee7094ca5053b371d31423b8f9d215afc4c73'
+const BEFORE = '84ae290911624ea241e35693d47dbd1a7507505d'
 /** One quick test file of that version, in place of the forty the real run plays. */
 const PREVIOUS_TESTS = 'test/referential.test.ts'
 
@@ -137,25 +137,28 @@ before(async () => {
   for (const file of ['packages/platform/src/migrate.ts', 'packages/data-seed/src/main.ts'])
     await run(process.execPath, [join(previous, file)], { env })
 
-  // An account opened ahead of today, which the demo has not, and what a
-  // production database carries: an owner and a reader this server knows not.
+  // An account opened ahead of today, which the demo has not and which the
+  // window of the curve stretches to, and what a production database carries:
+  // an owner and a reader this server knows not.
   await psql(
     seeded,
-    `insert into account (user_id, name, behavior, opening_balance, opened_on)
+    `insert into ledger.account (user_id, name, behavior, opening_balance, opened_on)
      select id, 'Livret à venir', 'savings', 4321.09, current_date + 40 from auth_user`,
     `create role ${role}`,
-    `alter table category owner to ${role}`,
-    `grant select on movement to ${role}`,
+    `alter table ledger.category owner to ${role}`,
+    `grant select on ledger.movement to ${role}`,
   )
   await dump(seeded, backup)
   await psql(seeded, `reassign owned by ${role} to abacus`, `drop owned by ${role}`, `drop role ${role}`)
 
   const sql = connect(seeded)
   const texts = `
-    select name from account union select institution from account
-    union select name from actor union select note from actor union select alias from actor_alias
-    union select name from category union select group_label from category union select name from card
-    union select note from movement union select note from balance_check union select label from commitment
+    select name from ledger.account union select institution from ledger.account
+    union select name from ledger.actor union select note from ledger.actor
+    union select alias from ledger.actor_alias
+    union select name from ledger.category union select group_label from ledger.category
+    union select name from ledger.card union select note from ledger.movement
+    union select note from ledger.balance_check union select label from commitment
     union select name from activity union select name from asset union select reference from invoice
     union select name from auth_user union select email from auth_user`
   names = (await sql.unsafe(texts)).map(({ name }) => name).filter(Boolean)
@@ -224,7 +227,11 @@ function saying(child, text) {
   })
 }
 
-test('the demo goes through, a second run beside it: what was expected is counted apart, nothing else is said', async () => {
+/** What a rehearsal says of its migration, whether the branch adds one or not. */
+const MIGRATION =
+  "Migration : (aucune, cette branche n'en ajoute pas|\\d{4}_\\w+\\.sql(, \\d{4}_\\w+\\.sql)*, en \\d+ ms)\\."
+
+test('the demo goes through, a second run beside it: everything is identical, nothing else is said', async () => {
   const child = start(backup)
   const end = finished(child)
   await saying(child, 'Sauvegarde restaurée')
@@ -237,15 +244,18 @@ test('the demo goes through, a second run beside it: what was expected is counte
     output,
     new RegExp(
       `^${[
-        "Avant : 666ee70\\. Après : [0-9a-f]+( et ce qui n'est pas commité)?\\.",
+        "Avant : 84ae290\\. Après : [0-9a-f]+( et ce qui n'est pas commité)?\\.",
         'Sauvegarde restaurée\\.',
-        'Migration : 0037_ledger\\.sql(, \\d{4}_\\w+\\.sql)*, en \\d+ ms\\.',
+        MIGRATION,
         '',
         'Soldes du jour : identique',
-        "  attendu, V6 \\(une ouverture datée dans le futur ne compte qu'à partir de son jour\\) : 1 compte",
         'Courbe des soldes : identique',
-        "  attendu, V1 \\(la courbe d'un compte de placement compte l'argent de ses opérations\\) : 3 comptes",
         'Totaux mensuels : identique',
+        'Échéances en attente : identique',
+        'Coût mensuel : identique',
+        'Attendu en retour : identique',
+        'Avancement des financements : identique',
+        'Réserves et couvertures : identique',
         'Liens : identique',
         'Autres valeurs enregistrées : identique',
         'Valeurs que les nouvelles bornes refusent : aucune',
@@ -276,6 +286,45 @@ test('a cent more on one movement stops the delivery', async () => {
   assert.match(output, /^Autres valeurs enregistrées : 1 écart\n {2}movement [0-9a-f-]{36}$/m)
 })
 
+test('a monthly cost a cent off is counted apart, two cents off stops the delivery', async () => {
+  const from = branchWith(
+    'cost',
+    `with monthly as (
+       select id, row_number() over (order by id) as n from commitment
+       where kind = 'subscription' and period_unit = 'month' and period_count = 1
+         and currency = 'EUR' and cancelled_on is null)
+     update commitment c set amount = c.amount + 0.01 * monthly.n
+     from monthly where c.id = monthly.id and monthly.n <= 2;`,
+  )
+  const { code, output, last } = await rehearse(backup, { from })
+  assert.equal(code, 1, output)
+  assert.match(last, REFUSED)
+  assert.match(
+    output,
+    /^Coût mensuel : 1 écart\n {2}engagement [0-9a-f-]{36}, utilisateur \w+\n {2}à part, écart d'un centime : 1 engagement$/m,
+  )
+  assert.match(output, /^Échéances en attente : 2 écarts$/m)
+})
+
+test('a schedule, a share or a reserve that changes shows in what the commitments compute', async () => {
+  const from = branchWith(
+    'commitments',
+    `update financing_installment set amount = amount + 1
+     where id = (select id from financing_installment where movement_id is null
+                 order by commitment_id, position limit 1);
+     update advance_share set amount = amount - 1 where per_occurrence;
+     update ledger.movement set amount = amount + 1 where reserves_commitment_id is not null;`,
+  )
+  const { code, output, last } = await rehearse(backup, { from })
+  assert.equal(code, 1, output)
+  assert.match(last, REFUSED)
+  for (const title of ['Attendu en retour', 'Avancement des financements', 'Réserves et couvertures'])
+    assert.match(
+      output,
+      new RegExp(`^${title} : \\d+ écarts?\\n {2}engagement [0-9a-f-]{36}, utilisateur \\w+$`, 'm'),
+    )
+})
+
 test('one link lost stops the delivery, though no balance moves', async () => {
   const from = branchWith(
     'link',
@@ -292,8 +341,8 @@ test('one link lost stops the delivery, though no balance moves', async () => {
 test('a note too long and a blank name, which nothing refused until now, stop the delivery', async () => {
   const file = await backupWith(
     'bounds',
-    `update movement set note = repeat('x', 10001) where id = (select id from movement order by id limit 1)`,
-    `update category set group_label = '  ' where id = (select id from category order by id limit 1)`,
+    `update ledger.movement set note = repeat('x', 10001) where id = (select id from ledger.movement order by id limit 1)`,
+    `update ledger.category set group_label = '  ' where id = (select id from ledger.category order by id limit 1)`,
   )
   const { code, output, last } = await rehearse(file)
   assert.equal(code, 1, output)
@@ -320,14 +369,14 @@ test('a migration that fails stops the delivery, and its message, which may quot
 test('the version in service failing on the migrated database stops the delivery', async () => {
   const from = branchWith(
     'incompatible',
-    `alter table ledger.category add column colour text not null default 'grey';
-     alter table ledger.category alter column colour drop default;`,
+    `alter table activity add column colour text not null default 'grey';
+     alter table activity alter column colour drop default;`,
   )
   const { code, output, last } = await rehearse(backup, { from })
   assert.equal(code, 1, output)
   assert.match(last, REFUSED)
   assert.match(output, /^Liens : identique$/m)
-  // Every test that creates a category: a run where none is played also counts a failure.
+  // Every test that creates an activity: a run where none is played also counts a failure.
   assert.match(output, /^Tests de la version en service .+ : \d+ échecs?\n {2}(?!aucun test)/m)
 })
 
@@ -338,7 +387,7 @@ test('a restore that fails is told without the rows it quotes, on the screen and
     'broken',
     `alter database ${seeded}_broken set abacus.checked = 'yes'`,
     `set abacus.checked = 'yes';
-     alter table account add constraint ${constraint} check (coalesce(current_setting('abacus.checked', true), '') = 'yes')`,
+     alter table ledger.account add constraint ${constraint} check (coalesce(current_setting('abacus.checked', true), '') = 'yes')`,
   )
   const since = new Date().toISOString()
   const { code, output, last } = await rehearse(file)
@@ -368,30 +417,29 @@ test('a file that is not a whole backup is refused, an encrypted one included', 
 test('a backup older than the version in service is brought to it first, one already migrated is refused', async () => {
   const older = await backupWith(
     'older',
-    `alter table market.instrument set schema public;
-     alter table market.instrument_price set schema public;
-     alter table market.instrument_quote set schema public;
-     drop schema market;
-     alter table instrument add constraint instrument_kind_check check (true),
-       add constraint instrument_price_source_check check (true);
-     alter table instrument_price add constraint instrument_price_price_check check (true);
-     alter table instrument_quote add constraint instrument_quote_price_check check (true);
-     delete from schema_migrations where name = '0036_market.sql'`,
+    `alter table ledger.account add constraint account_behavior_check check (true)`,
+    `alter table ledger.movement add constraint movement_amount_check check (true),
+       add constraint movement_original_amount_check check (true)`,
+    `alter table ledger.card add constraint card_debit_mode_check check (true)`,
+    `delete from schema_migrations where name = '0038_ledger_checks.sql'`,
   )
   const { code, output } = await rehearse(older)
   assert.equal(code, 0, output)
   assert.match(
     output,
-    /^Plus ancienne que la version en service : 0036_market\.sql d'abord\.\nMigration : 0037/m,
+    new RegExp(
+      `^Plus ancienne que la version en service : 0038_ledger_checks\\.sql d'abord\\.\\n${MIGRATION}$`,
+      'm',
+    ),
   )
 
   const migrated = await backupWith(
     'migrated',
-    `insert into schema_migrations (name) values ('0037_ledger.sql')`,
+    `insert into schema_migrations (name) values ('9998_later.sql')`,
   )
   const refused = await rehearse(migrated)
   assert.equal(refused.code, 2, refused.output)
-  assert.match(refused.output, /^Cette sauvegarde est déjà passée par 0037_ledger\.sql\.$/m)
+  assert.match(refused.output, /^Cette sauvegarde est déjà passée par 9998_later\.sql\.$/m)
 })
 
 test('a server that is not the local container is refused before anything is written', async () => {
@@ -425,7 +473,7 @@ for (const [signal, code] of [
 
 test('nothing is left, and no output said a name or an amount', async () => {
   assert.deepEqual(await leftovers(), [])
-  assert.ok(outputs.length >= 17)
+  assert.ok(outputs.length >= 19)
   for (const output of outputs) assertSaysNothing(output)
   assert.ok(existsSync(backup), 'the backup is the person’s: it stays')
 })

@@ -3,8 +3,8 @@
 // that version. Its own process, because each version brings its own modules.
 //
 // The figures are those of the functions the interfaces end up calling, not of
-// queries rewritten here. The next migration to rehearse changes what each
-// version calls: `before` is the code in service, `after` that of the branch.
+// queries rewritten here. Both versions are read through the same ones, until a
+// migration to rehearse changes what one of them calls.
 
 import { realpathSync } from 'node:fs'
 import { join } from 'node:path'
@@ -48,73 +48,88 @@ async function monthsOf({ monthlyFlows }, userId, { from, to }) {
   return months
 }
 
-async function before() {
-  const { db } = await load('packages/core/src/db/client.ts')
-  const { currentDayOf } = await load('packages/core/src/services/day.ts')
-  const { listAccountsWithBalance } = await load('packages/core/src/db/datasources/accounts.ts')
-  const { accountBalance, listMovements } = await load('packages/core/src/db/datasources/movements.ts')
-  const reports = await load('packages/core/src/services/reports.ts')
-  const sql = db()
+/** No source is asked: a foreign amount reads the last rate the copy holds. */
+const noHistory = async () => []
 
-  const people = []
-  for (const { id: userId } of await sql`select id from auth_user order by id`) {
-    const today = await currentDayOf(userId)
-    const accounts = await listAccountsWithBalance(sql, userId, today)
-    const [newest] = await listMovements(sql, userId, { limit: 1 })
-    const last = [today, newest?.happenedOn, ...accounts.map(({ openedOn }) => openedOn)]
-      .filter(Boolean)
-      .sort()
-      .at(-1)
-    const window = windowOf(today, (await reports.firstDeclaredDay(userId)) ?? today, last)
-    const points = await reports.balanceSeries(userId, window.from, window.to)
-    const days = [...new Set(points.map(({ day }) => day))]
-
-    // What this version gives to a balance check, operations included: what
-    // the new curve has to show for its difference to be the expected one.
-    const checked = {}
-    for (const { id } of accounts.filter(
-      ({ behavior, closedOn }) => behavior === 'investment' && !closedOn,
-    )) {
-      checked[id] = []
-      for (const day of days) checked[id].push(await accountBalance(sql, id, day))
-    }
-
-    people.push({
-      userId,
-      today,
-      window,
-      days,
-      accounts: accounts.map(({ id, balance, openingBalance, openedOn }) => ({
-        id,
-        balance,
-        opening: openingBalance,
-        openedOn,
-      })),
-      curve: curvesOf(points, ({ balance }) => balance),
-      checked,
-      months: await monthsOf(reports, userId, window),
-    })
+/**
+ * What the commitment screens compute, commitment by commitment. Both versions
+ * read it from `core`.
+ */
+async function commitmentsOf(commitments, userId, today) {
+  const pending = {}
+  for (const occurrence of await commitments.pendingOccurrencesOn(userId, today, today)) {
+    const { commitment, dueOn, amount, accountId, ahead } = occurrence
+    pending[commitment.id] ??= []
+    pending[commitment.id].push([dueOn, amount.toFixed(2), accountId, ahead].join(' '))
   }
-  return people
+  const listed = await commitments.listCommitmentsWithProgress(userId, false, noHistory)
+  return listed.map((commitment) => {
+    const { id, progress, reserve, nextDueOn } = commitment
+    return {
+      id,
+      // Two of one day come in no order that means anything.
+      pending: (pending[id] ?? []).sort(),
+      monthly: commitments.monthlyEquivalentEur(commitment).toFixed(2),
+      expectedBack: commitments.monthlyExpectedRefundEur(commitment).toFixed(2),
+      progress: progress && {
+        paid: progress.paidInstallments,
+        paidTotal: progress.paidTotal,
+        remainingDue: progress.remainingDue,
+        nextDueOn,
+        nextAmount: progress.nextAmount,
+      },
+      reserve,
+      coverage: progress?.coverage ?? null,
+    }
+  })
 }
 
-async function after(readBefore) {
+/** The figures of one person, by the code of the version loaded. */
+async function figuresOf({ application, reports, commitments }, context) {
+  const { userId, today } = context
+  const accounts = await application.accounts(context, {})
+  const [newest] = (await application.movements(context, { limit: 1 })).movements
+  const last = [today, newest?.happenedOn, ...accounts.map(({ openedOn }) => openedOn)]
+    .filter(Boolean)
+    .sort()
+    .at(-1)
+  const window = windowOf(today, (await reports.firstDeclaredDay(userId)) ?? today, last)
+  const points = await application.dailyBalance(context, window)
+  return {
+    userId,
+    today,
+    window,
+    days: [...new Set(points.map(({ day }) => day))],
+    accounts: accounts.map(({ id, balance }) => ({ id, balance: balance.amount })),
+    curve: curvesOf(points, ({ balance }) => balance.amount),
+    months: await monthsOf(reports, userId, window),
+    commitments: await commitmentsOf(commitments, userId, today),
+  }
+}
+
+async function loadVersion() {
   const application = await load('packages/application/src/index.ts')
   const { db } = await load('packages/core/src/db/client.ts')
   const reports = await load('packages/core/src/services/reports.ts')
+  const commitments = await load('packages/core/src/services/commitments.ts')
+  return { application, reports, commitments, sql: db() }
+}
 
+async function before() {
+  const version = await loadVersion()
   const people = []
-  for (const { userId, today, window } of readBefore) {
-    const context = { ...(await application.contextFor(userId)), today }
-    const accounts = await application.accounts(context, {})
-    people.push({
-      userId,
-      accounts: accounts.map(({ id, balance }) => ({ id, balance: balance.amount })),
-      curve: curvesOf(await application.dailyBalance(context, window), ({ balance }) => balance.amount),
-      months: await monthsOf(reports, userId, window),
-    })
-  }
-  return { people, refused: await refusedValues(db(), application) }
+  for (const { id } of await version.sql`select id from auth_user order by id`)
+    people.push(await figuresOf(version, await version.application.contextFor(id)))
+  return people
+}
+
+/** The same figures on the migrated copy, on the day each person was first read. */
+async function after(readBefore) {
+  const version = await loadVersion()
+  const people = []
+  for (const { userId, today } of readBefore)
+    people.push(await figuresOf(version, { ...(await version.application.contextFor(userId)), today }))
+  return { people, refused: await refusedValues(version.sql, version.application) }
 }
 
 process.once('message', async (input) => {
