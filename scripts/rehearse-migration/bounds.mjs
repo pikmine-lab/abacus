@@ -6,6 +6,11 @@
 // schemas of the entries themselves (packages/application/src/gestures). The
 // test goes through every gesture: a field that is neither here nor in
 // NOT_STORED fails it.
+//
+// A commitment is corrected without its name, its period or its schedule being
+// refused for what they were before they had bounds. What only its declaration
+// refuses, with the code `lifted` names, is therefore told apart. Any other
+// refusal counts, the correction's own included.
 
 const field = (table, column, ...fields) => ({ table, column, fields })
 /** Postgres gives a decimal as a text, and these fields take a number. */
@@ -78,7 +83,8 @@ export const BOUNDS = [
       from advance_share where movement_id is not null group by movement_id`,
   },
 
-  field('commitments.commitment', 'label', ...onCommitment('label'), 'commitment.edit.label'),
+  { ...field('commitments.commitment', 'label', ...onCommitment('label')), lifted: 'bad_label' },
+  field('commitments.commitment', 'label', 'commitment.edit.label'),
   field('commitments.commitment', 'direction', 'subscription.create.direction'),
   field(
     'commitments.commitment',
@@ -89,12 +95,11 @@ export const BOUNDS = [
   ),
   field('commitments.commitment', 'currency', ...onPayment('currency'), 'commitment.change-price.currency'),
   field('commitments.commitment', 'period_unit', ...onCommitment('periodUnit'), 'commitment.edit.periodUnit'),
-  numeric(
-    'commitments.commitment',
-    'period_count',
-    ...onCommitment('periodCount'),
-    'commitment.edit.periodCount',
-  ),
+  {
+    ...numeric('commitments.commitment', 'period_count', ...onCommitment('periodCount')),
+    lifted: 'bad_period',
+  },
+  numeric('commitments.commitment', 'period_count', 'commitment.edit.periodCount'),
   field(
     'commitments.commitment',
     'next_due_on',
@@ -115,7 +120,10 @@ export const BOUNDS = [
     'subscription.create.engagedUntil',
     'commitment.edit.engagedUntil',
   ),
-  numeric('commitments.commitment', 'installments_total', 'financing.create.installmentsTotal'),
+  {
+    ...numeric('commitments.commitment', 'installments_total', 'financing.create.installmentsTotal'),
+    lifted: 'schedule_too_long',
+  },
   field('commitments.commitment', 'total_amount', 'financing.create.totalAmount'),
   field('commitments.commitment', 'cancelled_on', 'commitment.cancel.effectiveOn'),
   field(
@@ -127,6 +135,7 @@ export const BOUNDS = [
   // A schedule is declared whole: one value per financing.
   {
     ...field('commitments.financing_installment', 'amount', 'financing.create.installments'),
+    lifted: 'schedule_too_long',
     query: `
       select commitment_id::text as id,
              json_agg(json_build_object('dueOn', due_on::text, 'amount', amount::text)) as value
@@ -177,20 +186,34 @@ function schemaOf({ entries }, path) {
   return entries.find(({ entryName }) => entryName === path.slice(0, at)).input.shape[path.slice(at + 1)]
 }
 
-/** Whether one of the entries that write this column would refuse the value it holds. */
-export function isRefused(application, { fields, read = (value) => value }, value) {
-  return fields.some((path) => !schemaOf(application, path).safeParse(read(value)).success)
+/** The codes the entries that write this column refuse the value it holds with: none when they all take it. */
+function refusalsOf(application, { fields, read = (value) => value }, value) {
+  return fields.flatMap((path) => {
+    const { error } = schemaOf(application, path).safeParse(read(value))
+    return error ? error.issues.map(({ params }) => params?.refusal ?? 'invalid_input') : []
+  })
 }
 
-/** The rows that hold a value the entries refuse, as `<table>.<column> <id>`. */
+/** Whether one of the entries that write this column would refuse the value it holds. */
+export const isRefused = (application, bound, value) => refusalsOf(application, bound, value).length > 0
+
+/** Whether they refuse it for nothing but the bound a correction lifts. */
+export const isLifted = (application, bound, value) =>
+  refusalsOf(application, bound, value).every((code) => code === bound.lifted)
+
+/**
+ * The rows that hold a value the entries refuse, as `<table>.<column> <id>`:
+ * those that can no longer be saved again, and those only a declaration refuses.
+ */
 export async function refusedValues(sql, application) {
-  const refused = []
+  const found = { refused: [], lifted: [] }
   for (const bound of BOUNDS) {
     const { table, column } = bound
     const query =
       bound.query ?? `select id::text, ${column}::text as value from ${table} where ${column} is not null`
     for (const { id, value } of await sql.unsafe(`${query} order by 1`))
-      if (isRefused(application, bound, value)) refused.push(`${table}.${column} ${id}`)
+      if (isRefused(application, bound, value))
+        found[isLifted(application, bound, value) ? 'lifted' : 'refused'].push(`${table}.${column} ${id}`)
   }
-  return refused
+  return found
 }

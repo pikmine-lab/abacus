@@ -3,13 +3,14 @@
 // that version. Its own process, because each version brings its own modules.
 //
 // The figures are those of the functions the interfaces end up calling, not of
-// queries rewritten here. Both versions are read through the same ones, until a
-// migration to rehearse changes what one of them calls.
+// queries rewritten here. Both versions are read through the same ones, but for
+// the commitments (`commitments.mjs`), which each reads its own way.
 
 import { realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { refusedValues } from './bounds.mjs'
+import { commitmentsReader } from './commitments.mjs'
 import { describe } from './processes.mjs'
 
 const [folder, task] = process.argv.slice(2)
@@ -48,57 +49,8 @@ async function monthsOf({ monthlyFlows }, userId, { from, to }) {
   return months
 }
 
-/** No source is asked: a foreign amount reads the last rate the copy holds. */
-const noHistory = async () => []
-
-/**
- * What the commitment screens compute, commitment by commitment. Both versions
- * read it from `core`.
- */
-async function commitmentsOf(commitments, userId, today) {
-  const pending = {}
-  for (const occurrence of await commitments.pendingOccurrencesOn(userId, today, today)) {
-    const { commitment, dueOn, amount, accountId, ahead } = occurrence
-    pending[commitment.id] ??= []
-    pending[commitment.id].push([dueOn, amount.toFixed(2), accountId, ahead].join(' '))
-  }
-  const listed = await commitments.listCommitmentsWithProgress(userId, false, noHistory)
-  return listed.map((commitment) => {
-    const { id, progress, reserve, nextDueOn } = commitment
-    return {
-      id,
-      // Two of one day come in no order that means anything.
-      pending: (pending[id] ?? []).sort(),
-      monthly: commitments.monthlyEquivalentEur(commitment).toFixed(2),
-      expectedBack: commitments.monthlyExpectedRefundEur(commitment).toFixed(2),
-      progress: progress && {
-        paid: progress.paidInstallments,
-        paidTotal: progress.paidTotal,
-        remainingDue: progress.remainingDue,
-        nextDueOn,
-        nextAmount: progress.nextAmount,
-      },
-      reserve,
-      coverage: progress?.coverage ?? null,
-      // What a list says of it besides its figures: most of it is computed on
-      // read, so the comparison of stored rows does not cover it.
-      listed: {
-        nextDueOn,
-        accountId: commitment.accountId,
-        nextAccountMove: commitment.nextAccountMove,
-        cancelledOn: commitment.cancelledOn,
-        settledOn: commitment.settledOn,
-        cardId: commitment.cardId,
-        assetId: commitment.assetId,
-        targetAccountId: commitment.targetAccountId,
-        remainingDueEur: progress?.remainingDueEur ?? null,
-      },
-    }
-  })
-}
-
 /** The figures of one person, by the code of the version loaded. */
-async function figuresOf({ application, reports, commitments }, context) {
+async function figuresOf({ application, reports, commitmentsOf }, context) {
   const { userId, today } = context
   const accounts = await application.accounts(context, {})
   const [newest] = (await application.movements(context, { limit: 1 })).movements
@@ -116,16 +68,24 @@ async function figuresOf({ application, reports, commitments }, context) {
     accounts: accounts.map(({ id, balance }) => ({ id, balance: balance.amount })),
     curve: curvesOf(points, ({ balance }) => balance.amount),
     months: await monthsOf(reports, userId, window),
-    commitments: await commitmentsOf(commitments, userId, today),
+    commitments: await commitmentsOf(context),
+  }
+}
+
+/** An entry may ask a source for a rate and store it: the copy is read at the rates it holds, and stays as it is. */
+function goOffline() {
+  globalThis.fetch = async () => {
+    throw new Error('a rehearsal asks no source')
   }
 }
 
 async function loadVersion() {
+  goOffline()
   const application = await load('packages/application/src/index.ts')
   const { db } = await load('packages/core/src/db/client.ts')
   const reports = await load('packages/core/src/services/reports.ts')
-  const commitments = await load('packages/core/src/services/commitments.ts')
-  return { application, reports, commitments, sql: db() }
+  const commitmentsOf = await commitmentsReader(application, load)
+  return { application, reports, commitmentsOf, sql: db() }
 }
 
 async function before() {
@@ -142,7 +102,7 @@ async function after(readBefore) {
   const people = []
   for (const { userId, today } of readBefore)
     people.push(await figuresOf(version, { ...(await version.application.contextFor(userId)), today }))
-  return { people, refused: await refusedValues(version.sql, version.application) }
+  return { people, values: await refusedValues(version.sql, version.application) }
 }
 
 process.once('message', async (input) => {

@@ -17,7 +17,7 @@ import { compare, isClean, report } from './compare.mjs'
 import * as postgres from './local-postgres.mjs'
 import { checkOut, testPrevious } from './previous-version.mjs'
 import { attempt, describe, endAll, launch, run, Stop } from './processes.mjs'
-import { readTables } from './tables.mjs'
+import { readPayments, readTables } from './tables.mjs'
 
 const HELP = `Usage : scripts/rehearse-migration.sh <fichier de sauvegarde>
 
@@ -125,7 +125,7 @@ async function rehearseOnCopy({ container, file, compressed, previous, copy }) {
     const [{ movements }] = await sql`select count(*)::int as movements from ledger.movement`
     if (!movements || !people.some(({ accounts }) => accounts.length))
       throw new Stop("Cette sauvegarde ne contient aucun mouvement : il n'y a rien à comparer.")
-    const tables = await readTables(sql)
+    const [tables, payments] = [await readTables(sql), await readPayments(sql)]
 
     const migration = await mustDo('La migration échoue', ask(ROOT, 'migrate', copy), true)
     say(
@@ -140,10 +140,14 @@ async function rehearseOnCopy({ container, file, compressed, previous, copy }) {
       true,
     )
     return [
-      ...compare({ people, tables }, { people: after.people, tables: await readTables(sql, tables) }),
+      ...compare(
+        { people, tables, payments },
+        { people: after.people, tables: await readTables(sql, tables), payments: await readPayments(sql) },
+      ),
       {
         title: 'Valeurs que les nouvelles bornes refusent',
-        gaps: after.refused,
+        gaps: after.values.refused,
+        apart: { bounds: after.values.lifted },
         none: 'aucune',
         some: 'valeur',
       },
