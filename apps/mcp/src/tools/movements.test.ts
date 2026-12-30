@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { contextFor, Refusal } from '@abacus/application'
+import { contextFor, Refusal, recordBalanceCheck, settleCheckGap } from '@abacus/application'
 import { db } from '@abacus/core/db'
 import { createAccount } from '@abacus/core/services/accounts'
 import { createActor, listActors } from '@abacus/core/services/actors'
-import { createAdjustment, recordBalanceCheck } from '@abacus/core/services/balanceChecks'
 import { createActivity } from '@abacus/core/services/catalog'
 import { confirmNextOccurrence, createSubscription } from '@abacus/core/services/commitments'
 import { declareInvoice, settleInvoice } from '@abacus/core/services/invoices'
@@ -161,8 +160,13 @@ test('list_movements names the invoice an income settles, and the balance check 
   })
   await settleInvoice(userId, invoice.id, { accountId: account.id, date: '2026-03-15' })
   const unknown = await createActor(userId, { name: 'Inconnu' })
-  const check = await recordBalanceCheck(userId, account.id, 1090, '2026-03-31')
-  await createAdjustment(userId, check.check.id, { actorId: unknown.id })
+  const person = await contextFor(userId)
+  const check = await recordBalanceCheck(person, {
+    accountId: account.id,
+    declaredBalance: '1090',
+    checkedOn: '2026-03-31',
+  })
+  await settleCheckGap(person, { checkId: check.id, actor: { id: unknown.id } })
   const rows = await movements(userId)
   assert.deepEqual(rows.map(links), [
     {

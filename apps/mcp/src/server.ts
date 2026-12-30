@@ -42,7 +42,7 @@ export function buildServer(context: Context): McpServer {
   )
   registerOverviewTools(server, context)
   registerMovementTools(server, context)
-  registerBalanceCheckTools(server, userId)
+  registerBalanceCheckTools(server, context)
   registerBalanceTools(server, context)
   registerCommitmentTools(server, userId)
   registerAccountTools(server, context)
