@@ -216,8 +216,9 @@ export async function priceRateNeeds(
  * costs, and is revised instead.
  *
  * Refuses with `commitment_not_found`, what a currency cannot be, on a financing
- * `financing_keeps_currency` or `financing_price_is_its_schedule`, and
- * `bad_amount`. `rates` gives what `priceRateNeeds` asked for.
+ * `financing_keeps_currency` or `financing_price_is_its_schedule`, on a plan
+ * `plan_stays_eur`, and `bad_amount`. `rates` gives what `priceRateNeeds` asked
+ * for.
  */
 export async function changeAmount(
   tx: Executor,
@@ -240,6 +241,8 @@ export async function changeAmount(
           'financing_price_is_its_schedule',
           'What an installment costs is written in the schedule: revise the schedule',
         )
+  if (changed && before.kind === 'investment_plan' && currency !== 'EUR')
+    throw new Refusal('plan_stays_eur', 'A scheduled placement moves euros between two accounts')
   const amount = kept(toCents(said.amount))
   await recordPriceChanged(tx, id, { on: said.effectiveOn, amount, currency })
   return { before, after: await update(tx, userId, id, { amount, currency }, today) }

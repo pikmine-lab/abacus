@@ -412,3 +412,14 @@ test('a commitment out of bounds is still corrected, judged, moved, priced and c
   assert.equal((await price(RENT, '950')).after.amount, '950.00')
   assert.equal((await cancel(RENT)).periodCount, 1000)
 })
+
+test('a plan stays in euros', async () => {
+  await refuses('plan_stays_eur', () => price(PLAN, '60', 'USD'))
+  await refuses('no_exchange_rate', () => price(PLAN, '60', 'ZZZ'))
+  assert.equal((await price(PLAN, '60', 'eur')).after.amount, '60.00')
+
+  // One already recorded in dollars is priced as before, and comes back to euros.
+  await db()`update commitments.commitment set currency = 'USD' where id = ${PLAN}`
+  assert.equal((await price(PLAN, '70')).after.currency, 'USD')
+  assert.equal((await price(PLAN, '70', 'EUR')).after.currency, 'EUR')
+})
