@@ -14,7 +14,7 @@ export function unevenPlan(today: string): { dueOn: string; amount: number }[] {
     { dueOn: addDays(today, -24), amount: 620 },
     { dueOn: addDays(today, 9), amount: 410 },
     { dueOn: addDays(today, 47), amount: 380 },
-    { dueOn: addDays(today, 71), amount: 190 },
+    { dueOn: addDays(today, 73), amount: 190 },
   ]
 }
 
