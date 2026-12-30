@@ -6,7 +6,7 @@ import { useActionState, useEffect, useState } from 'react'
 import { AmountInput } from '@/components/amount-input'
 import { ActionForm, DateField, Field, FormSelect, SubmitButton, TextField } from '@/components/forms'
 import { RowMenu } from '@/components/row-menu'
-import { type Page, type ReadPage, ShowMore, usePages } from '@/components/show-more'
+import { type Page, pageIn, type ReadPage, ShowMore, usePages } from '@/components/show-more'
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -52,16 +52,10 @@ export interface SettleOptions {
 /** The checks of an account older than a place in its history, a page at a time. */
 const olderChecks =
   (accountId: string): ReadPage<CheckEntry> =>
-  async (after, _limit, signal) => {
-    const response = await fetch(
-      `/api/balance-checks?${new URLSearchParams({ account: accountId, after })}`,
-      {
-        signal,
-      },
+  async (after, _limit, signal) =>
+    pageIn(
+      await fetch(`/api/balance-checks?${new URLSearchParams({ account: accountId, after })}`, { signal }),
     )
-    if (!response.ok) throw new Error(`balance checks: ${response.status}`)
-    return await response.json()
-  }
 
 /**
  * What was pointed on an account, and how to repair it. A check is a claim

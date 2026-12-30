@@ -1,5 +1,6 @@
 'use client'
 
+import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 
@@ -12,6 +13,16 @@ export interface Page<Row> {
 
 /** Reads what follows a place in the list, `limit` rows at most when its source can tell. */
 export type ReadPage<Row> = (after: string, limit: number, signal: AbortSignal) => Promise<Page<Row>>
+
+/** The session ended since the page was opened. */
+class SignedOut extends Error {}
+
+/** The page a route of the app answered with. */
+export async function pageIn<Row>(response: Response): Promise<Page<Row>> {
+  if (response.status === 401) throw new SignedOut()
+  if (!response.ok) throw new Error(`${new URL(response.url).pathname}: ${response.status}`)
+  return await response.json()
+}
 
 /** How many rows are asked for at a time, and the most one request brings when many are read again. */
 const PAGE_SIZE = 100
@@ -27,13 +38,25 @@ function once<Row extends { id: string }>(rows: Row[]): Row[] {
  * A list the page gives the start of, and whose rest is read when it is asked
  * for. A gesture on any row gives the page a new `first`: as many rows as were
  * shown are then read again after it, so that a corrected row never keeps its
- * former figures. For another selection, give the component another `key`: what
- * was read, and what is being read, goes with it.
+ * former figures. Once the session ended, asking leads to the sign-in page.
+ *
+ * `selection` names what is listed, where the same component can go from one
+ * selection to another: what was read, and what is being read, goes with the
+ * former one. A `key` would do it too, but would build again what is around the
+ * rows, and the header whose press chose the order would lose the focus.
  */
-export function usePages<Row extends { id: string }>(first: Page<Row>, read: ReadPage<Row>) {
+export function usePages<Row extends { id: string }>(first: Page<Row>, read: ReadPage<Row>, selection = '') {
+  const router = useRouter()
+  const [listed, setListed] = useState(selection)
   const [asked, setAsked] = useState({ rows: first.rows.length })
   const [list, setList] = useState({ of: first, ...first })
   const [status, setStatus] = useState<'idle' | 'reading' | 'failed'>('idle')
+  if (listed !== selection) {
+    setListed(selection)
+    setAsked({ rows: first.rows.length })
+    setList({ of: first, ...first })
+    setStatus('idle')
+  }
   const known = list.of === first ? list : { of: first, ...first }
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a reading starts when more is asked for or the page changes, from what is known then
@@ -58,9 +81,10 @@ export function usePages<Row extends { id: string }>(first: Page<Row>, read: Rea
         setList(whole)
         setStatus('idle')
       })
-      .catch(() => {
+      .catch((error) => {
         // Aborted, the newer reading owns the state.
         if (controller.signal.aborted) return
+        if (error instanceof SignedOut) return router.push('/login')
         // What was read after a former `first` is not shown as if it were up to date.
         setList(known)
         setStatus('failed')

@@ -4,7 +4,7 @@ import type { MovementSortField } from '@abacus/application/vocabulary'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { MovementOpener } from '@/components/movement-opener'
-import { type Page, type ReadPage, ShowMore, usePages } from '@/components/show-more'
+import { type Page, pageIn, type ReadPage, ShowMore, usePages } from '@/components/show-more'
 import { SortButton, SortHead } from '@/components/sort'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useFormat } from '@/lib/format'
@@ -18,16 +18,15 @@ import type { Sorter } from '@/lib/sort'
  */
 export const movementsOf =
   (selection: MovementSelection): ReadPage<MovementRow> =>
-  async (after, limit, signal) => {
-    const response = await fetch('/api/movements', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ...selection, after: after || undefined, limit }),
-      signal,
-    })
-    if (!response.ok) throw new Error(`movements: ${response.status}`)
-    return await response.json()
-  }
+  async (after, limit, signal) =>
+    pageIn(
+      await fetch('/api/movements', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...selection, after: after || undefined, limit }),
+        signal,
+      }),
+    )
 
 function MoreMovements({ pages, total }: { pages: ReturnType<typeof usePages<MovementRow>>; total: number }) {
   const t = useTranslations('movements.list')
@@ -42,10 +41,7 @@ function MoreMovements({ pages, total }: { pages: ReturnType<typeof usePages<Mov
   )
 }
 
-/**
- * The ledger, on what the page read of it and what is asked for after. Give it
- * the selection as its key: another selection is another list.
- */
+/** The ledger, on what the page read of it and what is asked for after. */
 export function MovementList({
   selection,
   sorter,
@@ -59,7 +55,7 @@ export function MovementList({
   total: number
 }) {
   const t = useTranslations('movements')
-  const pages = usePages(first, movementsOf(selection))
+  const pages = usePages(first, movementsOf(selection), JSON.stringify(selection))
   // A column that would be empty on every row says nothing: what is owed only
   // takes its place in the table when a row shown holds a live claim.
   const owedInList = pages.rows.some((m) => owedOn(m).length > 0)

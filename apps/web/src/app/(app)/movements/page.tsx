@@ -224,13 +224,7 @@ export default async function MovementsPage({
               </div>
             )}
 
-            <MovementList
-              key={JSON.stringify(selection)}
-              selection={selection}
-              sorter={sort}
-              first={first}
-              total={count}
-            />
+            <MovementList selection={selection} sorter={sort} first={first} total={count} />
           </div>
         </PageBody>
       </MovementPanel>

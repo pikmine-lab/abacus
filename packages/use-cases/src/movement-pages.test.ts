@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
 import { after, before, test } from 'node:test'
 import type { CaseUser, Steps } from '@abacus/use-case-language'
 import { eur } from '@abacus/use-case-language'
@@ -18,6 +19,9 @@ type Session = Awaited<ReturnType<typeof signedInPage>>
 let session: Session
 /** Whom the tests that only read share. */
 let reader: CaseUser
+
+/** Whose payee takes a very long name. */
+let longNamed: string
 
 const API = '**/api/movements'
 const COUNT = 250
@@ -171,11 +175,101 @@ onThePage('a filter chosen while a page loads leaves no line of the former selec
   await shows(25)
   release()
   await page.waitForLoadState('networkidle')
-  assert.deepEqual(
-    await amounts(),
-    upTo(250).filter((amount) => amount % 10 === 6),
-  )
+  assert.deepEqual(await amounts(), upTo(COUNT).filter(isIncome))
 })
+
+/** Whether the nth movement, by its amount, is an income. */
+const isIncome = (amount: number) => amount % 10 === 6
+
+onThePage('the next lines of a filtered list keep to its filter', async () => {
+  const expenses = upTo(COUNT).filter((amount) => !isIncome(amount))
+  await open('?type=expense')
+  assert.deepEqual(await amounts(), expenses.slice(0, 100))
+  await more().click()
+  await shows(200)
+  assert.deepEqual(await amounts(), expenses.slice(0, 200))
+})
+
+onThePage(
+  'sorting from the keyboard keeps the focus on the column, which a second press reverses',
+  async (page) => {
+    const sorted = (way: string) => page.getByRole('button', { name: `Montant, tri ${way}` })
+    const biggest = upTo(COUNT).reverse()
+    await open()
+    await more().click()
+    await shows(200)
+
+    await page.getByRole('button', { name: 'Trier par Montant' }).focus()
+    await page.keyboard.press('Enter')
+    await sorted('décroissant').waitFor()
+    // Another order is another list: it starts again from its first page.
+    await shows(100)
+    assert.deepEqual(await amounts(), biggest.slice(0, 100))
+    assert.match(await more().innerText(), /100 sur 250/)
+
+    // Pressed where the focus is, not where the button would be found.
+    await page.keyboard.press('Enter')
+    await sorted('croissant').waitFor()
+    await page.waitForFunction("document.activeElement?.getAttribute('aria-label')?.startsWith('Montant')")
+    assert.deepEqual(await amounts(), upTo(100))
+
+    await more().click()
+    await shows(200)
+    assert.deepEqual(await amounts(), upTo(200))
+  },
+)
+
+onThePage(
+  'another order chosen while a page loads, or after one failed, starts from nothing',
+  async (page) => {
+    await open()
+    await page.route(API, (route) => route.abort())
+    await more().click()
+    await page.getByText(/ne s’est pas chargée/).waitFor()
+    await page.getByRole('button', { name: 'Trier par Montant' }).click()
+    await page.getByRole('button', { name: 'Montant, tri décroissant' }).waitFor()
+    await page.getByText(/ne s’est pas chargée/).waitFor({ state: 'detached' })
+    await page.unroute(API)
+
+    const { release } = await heldBack()
+    await more().click()
+    await page.getByRole('button', { name: 'Chargement…' }).waitFor()
+    await page.getByRole('button', { name: 'Montant, tri décroissant' }).click()
+    await page.getByRole('button', { name: 'Montant, tri croissant' }).waitFor()
+    await more().waitFor()
+    release()
+    await page.waitForLoadState('networkidle')
+    assert.deepEqual(await amounts(), upTo(100))
+  },
+)
+
+onThePage(
+  'the list sorted on names goes on after one longer than a name can be today',
+  async (page) => {
+    // Written as it was before the names had a length: no gesture takes one so long any more.
+    const postgres = createRequire(new URL('../../platform/package.json', import.meta.url))('postgres')
+    const sql = postgres(process.env.DATABASE_URL, { onnotice: () => {} })
+    try {
+      const long = 'é'.repeat(400)
+      const renamed = await sql`
+        update ledger.actor set name = ${long} where user_id = ${longNamed} and name = 'Primeur'
+      `
+      assert.equal(renamed.count, 1)
+    } finally {
+      await sql.end()
+    }
+    await open('?sort=counterparty-asc')
+    await more().click()
+    await shows(200)
+    assert.equal(new Set(await amounts()).size, 200)
+    assert.equal(await page.getByText(/ne s’est pas chargée/).count(), 0)
+  },
+  async () => {
+    const user = await someone()
+    longNamed = user.id
+    return user
+  },
+)
 
 onThePage('a page that did not load says so, and can be asked again', async (page) => {
   await open()
