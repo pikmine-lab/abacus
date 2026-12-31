@@ -117,6 +117,28 @@ test('what is left of a reserve becomes an income on the day the commitment ends
   assert.equal((await flowTotals(user, '2026-03-01', '2026-03-31', 'accrual')).income, '150.00')
 })
 
+test('a ghost income gets back its part of what a commitment leaves, and no analysis counts it', async () => {
+  const { user, parent, gym, received } = await fixture()
+  const { id } = await gym()
+  const counted = await received(100, '2026-01-02', id)
+  await received(150, '2026-02-15', id, true)
+  await confirmOccurrence(user, id)
+  await cancelCommitment(user, id, '2026-03-10')
+  // What is left goes back to the latest money first: 150 to the ghost, 21 to the other one.
+  assert.equal((await netOf(db(), user)).reserves.get(id)?.remaining, '171.00')
+
+  for (const reading of ['cash', 'accrual'] as const) {
+    const { income, incomeCount } = await flowTotals(user, ...YEAR, reading)
+    assert.deepEqual([income, incomeCount], ['21.00', '1'], reading)
+    const { movements } = await flowMovements(user, ...YEAR, 'income', reading, { actorId: parent.id }, 10)
+    assert.deepEqual(
+      movements.map((movement) => [movement.id, movement.net]),
+      [[counted.id, '21.00']],
+      reading,
+    )
+  }
+})
+
 test('a financing paid off releases what its reserve holds beyond what it cost, in the month it ends', async () => {
   const { user, account, shop, received } = await fixture()
   const bike = await createFinancing(user, {
