@@ -74,12 +74,19 @@ export async function readMovements(application, context) {
 }
 
 /**
- * What each expense costs in the analyses, once what came back is deducted: the
- * list does not say what a claim on a whole purchase covers of each payment.
+ * What the analyses count of each movement, by its id. Of an expense, what it
+ * costs once what came back is deducted: the list does not say what a claim on a
+ * whole purchase covers of each payment. Of an income, what was earned, or what a
+ * commitment that ended gives back of it: the months only say what all of them
+ * got back together.
  */
 export async function readNets(reports, userId, { from, to }) {
-  const { movements } = await reports.flowMovements(userId, from, to, 'expense', 'cash', {}, ALL)
-  return Object.fromEntries(movements.map(({ id, net }) => [id, net]))
+  const nets = {}
+  for (const kind of ['expense', 'income']) {
+    const { movements } = await reports.flowMovements(userId, from, to, kind, 'cash', {}, ALL)
+    for (const { id, net } of movements) nets[id] = net
+  }
+  return nets
 }
 
 const claimByService = ({ share, movement, commitment, plan, ...claim }) => ({

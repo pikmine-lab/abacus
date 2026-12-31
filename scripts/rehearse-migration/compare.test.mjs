@@ -160,6 +160,7 @@ function before() {
         ],
         commitments: commitments(),
         returned: returned(),
+        linked: {},
         nets: { [MOVEMENT]: '70.00', [FIRST]: '0.00', [SECOND]: '16.66' },
         claims: claims(),
       },
@@ -299,6 +300,7 @@ test('what came back on a movement and moves is a gap, named by the movement alo
   const changes = [
     [MOVEMENT, (p) => (p.nets[MOVEMENT] = '70.01')],
     [FIRST, (p) => delete p.nets[FIRST]],
+    [FUNDING, (p) => (p.nets[FUNDING] = '0.01')],
     [MOVEMENT, (p) => (p.returned[MOVEMENT].refunded = '20.01')],
     [FIRST, (p) => (p.returned[FIRST].drawn = '33.32')],
     [MOVEMENT, (p) => (p.returned[MOVEMENT].lastRefundedOn = '2026-03-03')],
@@ -764,14 +766,18 @@ test('the cent left in the reserve of a purchase paid out of order moves the inc
     old.people[0].commitments[1].reserve = reserve
     person.commitments[1].reserve = { ...reserve, drawn: '49.99', remaining: '0.01' }
     person.months[3].income = '5.01'
+    // The income that fed it gets that cent back.
+    person.nets[FUNDING] = '0.01'
     return { old, now, person }
   }
   const { old, now } = settled()
   assert.deepEqual(gapsOf(compare(old, now)), {})
   const further = settled()
   further.person.months[3].income = '5.03'
+  further.person.nets[FUNDING] = '0.03'
   assert.deepEqual(gapsOf(compare(further.old, further.now)), {
     'Totaux mensuels': ['2026-04 (accrual), utilisateur user-1'],
+    'Net par mouvement': [`movement ${FUNDING}, utilisateur user-1`],
   })
 })
 

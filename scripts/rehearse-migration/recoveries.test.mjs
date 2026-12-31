@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { claimsReader, readMovements } from './recoveries.mjs'
+import { claimsReader, readMovements, readNets } from './recoveries.mjs'
 
 const euros = (amount) => ({ amount, currency: 'EUR' })
 const CONTEXT = { userId: 'user-1', today: '2026-03-10' }
@@ -112,6 +112,18 @@ test('a claim reads the same through the service and through the entry', async (
     },
   ])
   assert.deepEqual(byEntry, byService)
+})
+
+test('the nets are those of the expenses and of the incomes the analyses count, over the whole window', async () => {
+  const rows = { expense: [{ id: 'm1', net: '8.00' }], income: [{ id: 'm2', net: '4.00' }] }
+  const reports = {
+    flowMovements: async (userId, from, to, kind) => {
+      assert.deepEqual([userId, from, to], ['user-1', '2026-01-01', '2026-03-31'])
+      return { movements: rows[kind] }
+    },
+  }
+  const nets = await readNets(reports, 'user-1', { from: '2026-01-01', to: '2026-03-31' })
+  assert.deepEqual(nets, { m1: '8.00', m2: '4.00' })
 })
 
 test('the movements are read to the last page, and only those that something came back on are kept', async () => {

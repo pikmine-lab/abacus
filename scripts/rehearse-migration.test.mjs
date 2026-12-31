@@ -566,6 +566,41 @@ test('a version that gives what came back to the last payment first stops the de
   assert.doesNotMatch(output, /à part, achat payé dans un autre ordre/)
 })
 
+/** This version of the repository, giving what an ended commitment leaves back to the first money received. */
+function givingBackTheFirst() {
+  const copy = branchWith('first-back')
+  const rule = join(copy, 'packages/recoveries/src/net.ts')
+  const latestFirst = 'of funds.toReversed()'
+  const code = readFileSync(rule, 'utf8')
+  assert.ok(code.includes(latestFirst), 'who gets back what is left is no longer said there')
+  writeFileSync(rule, code.replace(latestFirst, 'of funds'))
+  return copy
+}
+
+test('what an ended commitment leaves given back to the wrong income stops the delivery, though no month moves', async () => {
+  // Two people paid ahead for a subscription that ended before its money was spent.
+  const file = await backupWith(
+    'given_back',
+    `insert into ledger.movement (user_id, happened_on, amount, source_actor_id, target_account_id, reserves_commitment_id)
+     select c.user_id, (select min(happened_on) from ledger.movement where commitment_id = c.id) - 3 + a.n, 900 - 200 * a.n, a.id,
+            c.account_id, c.id
+     from commitments.commitment c
+     cross join lateral (select id, row_number() over (order by id)::int as n from ledger.actor
+                         where user_id = c.user_id order by id limit 2) a
+     where c.label = 'Journal en ligne' and c.cancelled_on is not null`,
+  )
+  const right = await rehearse(file)
+  assert.equal(right.code, 0, right.output)
+  assert.match(right.output, /^Net par mouvement : identique$/m)
+
+  const { code, output, last } = await rehearse(file, { from: givingBackTheFirst() })
+  assert.equal(code, 1, output)
+  assert.match(last, REFUSED)
+  assert.match(output, /^Totaux mensuels : identique$/m)
+  assert.match(output, /^Réserves et couvertures : identique$/m)
+  assert.match(output, /^Net par mouvement : 2 écarts\n( {2}movement [0-9a-f-]{36}, utilisateur \w+\n){2}/m)
+})
+
 test('shares, refunds and plans already over a rule are named, and the delivery goes', async () => {
   const shares = 'select id from advance_share where not per_occurrence'
   const file = await backupWith(

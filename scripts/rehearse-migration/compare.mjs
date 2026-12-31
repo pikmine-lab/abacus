@@ -123,7 +123,18 @@ function compareMonths(old, now, on) {
   }
 }
 
-/** What each movement costs once what came back is deducted, and what its row says came back. */
+/**
+ * The purchase paid out of order that an income was received for, when what it
+ * gets back once the purchase is over moves by the rounding left in the reserve
+ * and nothing else of it does.
+ */
+function givenBackByOrder(id, old, now, { reordered }) {
+  const purchase = reordered.get(old.linked[id]?.funds)
+  if (!purchase || !isDeepStrictEqual(old.returned[id], now.returned[id])) return
+  return within(moved(old.nets[id], now.nets[id]), BigInt(purchase.payments.length)) ? purchase : undefined
+}
+
+/** What the analyses count of each movement, and what its row says came back. */
 function compareNets(old, now, on) {
   const purchaseOf = new Map(
     [...on.reordered.values()].flatMap((purchase) => purchase.payments.map(({ id }) => [id, purchase])),
@@ -132,7 +143,8 @@ function compareNets(old, now, on) {
   const ids = union(...[old, now].flatMap(({ nets, returned }) => [Object.keys(nets), Object.keys(returned)]))
   for (const id of ids) {
     if (old.nets[id] === now.nets[id] && isDeepStrictEqual(old.returned[id], now.returned[id])) continue
-    if (purchaseOf.has(id)) apart.add(purchaseOf.get(id))
+    const purchase = purchaseOf.get(id) ?? givenBackByOrder(id, old, now, on)
+    if (purchase) apart.add(purchase)
     else on.gap(`movement ${id}`)
   }
   for (const { id, payments } of apart)
