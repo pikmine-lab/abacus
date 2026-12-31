@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, type TestContext, test } from 'node:test'
-import { contextFor, movements } from '@abacus/application'
+import { commitments, contextFor, movements } from '@abacus/application'
 import { eur, type Steps } from '@abacus/use-case-language'
 import { signedInPage } from '@abacus/web/driver'
 import { preparationDriver } from './drivers.ts'
@@ -9,8 +9,8 @@ import { environment } from './environment/index.ts'
 
 /**
  * What the screens say of the shares others owe: why a plan cannot be, in the
- * panel it was typed in; and that a claim is already paid back, on a page that
- * still offers it.
+ * panel it was typed in; that a claim is already paid back, on a page that still
+ * offers it; and how much a percentage comes to, which is what gets recorded.
  */
 
 type Session = Awaited<ReturnType<typeof signedInPage>>
@@ -250,4 +250,80 @@ test('a refund of nothing, or on a day that is none, is refused for what it is, 
   await refusal(page).getByText(WORDS.fr.day, { exact: true }).waitFor()
   assert.ok(await line.isVisible())
   assert.ok(!(await refunds()).includes('33.00'))
+})
+
+/** Names someone who owes a part, in the first box of a panel: their share, and its percentage. */
+async function owing(panel: Locator) {
+  await panel.getByRole('button', { name: 'Attendre un remboursement' }).click()
+  const debtor = panel.getByRole('combobox', { name: 'Qui doit ?' })
+  await debtor.fill('Alex')
+  await debtor.press('Tab')
+  return {
+    share: panel.getByRole('textbox', { name: 'Sa part (€)' }),
+    percent: panel.getByRole('textbox', { name: 'ou en %' }),
+  }
+}
+
+test('a share typed in percent is recorded as it is shown, exact to the cent', async (t) => {
+  const page = await openTab(t, '/movements')
+  await page.getByRole('button', { name: 'Déclarer', exact: true }).click()
+  const panel = page.getByRole('dialog', { name: 'Déclarer un mouvement' })
+  await panel.getByRole('textbox', { name: 'Montant' }).fill('129,70')
+  await chooseIn(panel, 'Compte débité', 'Compte courant')
+  const payee = panel.getByRole('combobox', { name: 'Payé à (acteur)' })
+  await payee.fill('Caviste')
+  await payee.press('Tab')
+  const { share, percent } = await owing(panel)
+  // The first person to owe something usually owes all of it.
+  assert.deepEqual([await share.inputValue(), await percent.inputValue()], ['129,7', '100'])
+
+  // Either one left empty states nothing yet, and the other one reads 0.
+  await percent.fill('')
+  assert.equal(await share.inputValue(), '0')
+  await share.fill('')
+  assert.equal(await percent.inputValue(), '0')
+  await share.fill('43,20')
+  assert.equal(await percent.inputValue(), '33,3')
+
+  // 19.455 euros, which a float holds just under.
+  await percent.fill('15')
+  assert.equal(await share.inputValue(), '19,46')
+  await panel.getByRole('button', { name: 'Déclarer', exact: true }).click()
+  await panel.getByText('✓').waitFor()
+  const recorded = (await movements(context, { advances: 'open' })).movements
+    .filter(({ amount }) => amount.amount === '129.70')
+    .map(({ shares }) => shares.map(({ amount }) => amount.amount))
+  assert.deepEqual(recorded, [['19.46']])
+})
+
+test('a percentage of an installment is one of what it is worth, before any rounding', async (t) => {
+  const page = await openTab(t, '/recurring-expenses')
+  await page.getByRole('button', { name: 'Ajouter', exact: true }).click()
+  const panel = page.getByRole('dialog', { name: 'Nouvelle dépense récurrente' })
+  await panel.getByRole('tab', { name: 'Paiement en X fois' }).click()
+  await panel.getByRole('textbox', { name: 'Ce qui est financé' }).fill('Lave-linge')
+  const creditor = panel.getByRole('combobox', { name: 'Acteur (qui prélève)' })
+  await creditor.fill('Électro Dupont')
+  await creditor.press('Tab')
+  await chooseIn(panel, 'Compte prélevé', 'Compte courant')
+  await panel.getByRole('textbox', { name: 'Montant total' }).fill('100')
+  await panel.getByRole('textbox', { name: 'Nombre d’échéances' }).fill('7')
+  const { share, percent } = await owing(panel)
+  // Half of 14.2857 euros: half of 14.29 would be a cent more.
+  await percent.fill('50')
+  assert.equal(await share.inputValue(), '7,14')
+  // The same half, of the total.
+  await panel.getByRole('tab', { name: 'Sur le total' }).click()
+  await percent.fill('50')
+  assert.equal(await share.inputValue(), '50')
+
+  await panel.getByRole('tab', { name: 'À chaque échéance' }).click()
+  await percent.fill('50')
+  await panel.getByRole('button', { name: 'Créer le financement' }).click()
+  await panel.getByText('✓').waitFor()
+  const financing = (await commitments(context, {})).commitments.find(({ label }) => label === 'Lave-linge')
+  assert.deepEqual(
+    financing?.shares.map(({ amount, perOccurrence }) => [amount.amount, perOccurrence]),
+    [['7.14', true]],
+  )
 })

@@ -1,5 +1,6 @@
 'use client'
 
+import { percentOfShare, shareFromPercent } from '@abacus/application/vocabulary'
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
 import { Field } from '@/components/forms'
@@ -18,12 +19,18 @@ import { useFormat } from '@/lib/format'
  */
 export function RefundShare({
   expense,
+  payments = 1,
   defaultAmount,
   name = 'expectedRefundAmount',
   label,
   blank,
 }: {
   expense: number
+  /**
+   * How many equal payments the expense is split into, for a share of one of them:
+   * rounded once, where a payment already rounded would move it by a cent.
+   */
+  payments?: number
   defaultAmount?: number
   /** The field the euros travel in. */
   name?: string
@@ -43,9 +50,10 @@ export function RefundShare({
   )
 
   const typed = value.trim() === '' ? 0 : format.parse(value)
-  const usable = Number.isFinite(expense) && expense > 0 && Number.isFinite(typed)
-  const euros = unit === 'eur' ? typed : usable ? Math.round(expense * typed) / 100 : Number.NaN
-  const percent = unit === 'pct' ? typed : usable ? (typed / expense) * 100 : Number.NaN
+  const euros =
+    unit === 'eur' ? typed : Number(shareFromPercent(String(expense), typed / payments) ?? Number.NaN)
+  const percent =
+    unit === 'pct' ? typed : (percentOfShare(String(expense), String(typed)) ?? Number.NaN) * payments
 
   /** The value the user is not editing, without trailing zeros to fight the caret. */
   const mirror = format.editable

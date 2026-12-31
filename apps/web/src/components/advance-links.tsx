@@ -180,6 +180,17 @@ function RemoveButton({
   )
 }
 
+/**
+ * What a share owed on every occurrence is a part of. A financing being declared
+ * gives one of its payments as the total over their number, seldom in whole cents:
+ * the share is then read on the total, for that number of payments.
+ */
+function partOfOne(cost: number, totalCost = Number.NaN): { expense: number; payments?: number } {
+  const payments = Math.round(totalCost / cost)
+  const inCents = Math.round(cost * 100) / 100 === cost
+  return inCents || !(payments > 1) ? { expense: cost } : { expense: totalCost, payments }
+}
+
 function ShareBox({
   row,
   blank,
@@ -260,7 +271,7 @@ function ShareBox({
         key={onTotal ? 'total' : 'each'}
         name="shareAmount"
         label={t('share')}
-        expense={onTotal ? (totalCost ?? Number.NaN) : cost}
+        {...(onTotal ? { expense: totalCost ?? Number.NaN } : partOfOne(cost, totalCost))}
         defaultAmount={Number.isFinite(row.amount) ? row.amount : undefined}
         blank={blank}
       />
