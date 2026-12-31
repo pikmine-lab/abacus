@@ -17,6 +17,7 @@ export const REFUSAL_CODES = [
   'note_too_long',
   'bad_label',
   'bad_period',
+  'bad_count',
   'advance_needs_amount',
   'advance_amount_invalid',
   'account_not_found',

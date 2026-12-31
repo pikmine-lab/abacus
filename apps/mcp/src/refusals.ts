@@ -34,6 +34,7 @@ export const REFUSALS: Readonly<Record<RefusalCode, string>> = {
   note_too_long: `A note holds ${NOTE_MAX_LENGTH} characters at most`,
   bad_label: `The name of a commitment holds 1 to ${MAX_LABEL_LENGTH} characters. Shorten it and retry.`,
   bad_period: `The time between two occurrences is a whole number of weeks, months or years, from 1 to ${MAX_PERIODS}. Check periodUnit and periodCount with the user.`,
+  bad_count: 'A plan has a whole, positive number of payments.',
   advance_needs_amount:
     'Each share in expectedRefunds says how much that person owes back. Ask the user for it if it was not stated, rather than assuming an even split or the whole expense.',
   advance_amount_invalid: 'The amount expected back must be a positive number of euros.',
@@ -146,7 +147,7 @@ export const REFUSALS: Readonly<Record<RefusalCode, string>> = {
     'The plan does not add up to what is owed: the total of a financing, or the amount of a claim. Fix one or the other: a plan that does not sum to it would make the remaining due, or the lateness of a claim, wrong.',
   schedule_length_mismatch:
     'The schedule you passed has a different number of installments than installmentsTotal: make them match.',
-  schedule_too_long: `The schedule of a financing holds ${MAX_INSTALLMENTS} installments at most. Check the number of installments with the user.`,
+  schedule_too_long: `A schedule holds ${MAX_INSTALLMENTS} lines at most, that of a financing as the plan of a claim. Check the number with the user.`,
   installment_not_found:
     'No installment with that id in this financing. Call manage_financing_schedule with action show to get the current ids: they change when a line is dropped.',
   installment_repeated:
@@ -262,7 +263,6 @@ const SAID_BY_THEIR_MESSAGE: ReadonlySet<string> = new Set<RefusalCode>([
  */
 export const GUIDANCE: Readonly<Record<string, string>> = {
   ...Object.fromEntries(Object.entries(REFUSALS).filter(([code]) => !SAID_BY_THEIR_MESSAGE.has(code))),
-  bad_count: 'A plan has a whole, positive number of payments.',
   actor_has_no_activity:
     'This actor has no activity, so there is nothing to reattach its history to: attach one with update first.',
   asset_has_plans:
