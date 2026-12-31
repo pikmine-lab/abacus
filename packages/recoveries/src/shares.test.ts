@@ -334,6 +334,10 @@ test('an installment of a financing owed on its total only leaves the rest of it
   await shareCommitment(SOFA, [ofTotal(LEA, '100')])
   await assert.rejects(share(SOFA_PAID, [owes(MARC, '66.68')]), refused('advance_amount_too_large'))
   await share(SOFA_PAID, [owes(MARC, '66.67')])
+  // What is owed of each installment is a rule for the next ones, and takes nothing of one already paid.
+  await shareCommitment(SOFA, [ofTotal(LEA, '100'), ofEach(SHOP, '10')])
+  await share(SOFA_PAID, [])
+  await share(SOFA_PAID, [owes(MARC, '66.67')])
   await shareCommitment(SOFA, [ofTotal(LEA, '300')])
   await share(SOFA_PAID, [owes(MARC, '50')])
   await share(SOFA_PAID, [])
@@ -804,15 +808,15 @@ test('a share is dropped once the incomes that paid it back are held', TIMEOUT, 
 })
 
 test('the shares of a merge are held by ascending id', TIMEOUT, async () => {
-  await share(DINNER, [owes(LEA, '30')])
-  await shareCommitment(PHONE, [ofEach(LEA, '10')])
-  await shareCommitment(SOFA, [ofTotal(MARC, '10')])
-  const [low, ...higher] = (await sharesOn(db(), OWNER, { ...ON_DINNER, commitmentIds: [PHONE, SOFA] }))
-    .map(({ id }) => id)
-    .toSorted()
+  const [low, high] = [id(41), id(42)]
+  // The highest one comes first in the table: an update alone would take it first.
+  await db()`
+    insert into recoveries.advance_share (id, user_id, movement_id, commitment_id, per_occurrence, debtor_actor_id, amount)
+    values (${high}, ${OWNER}, ${DINNER}, null, false, ${LEA}, 30), (${low}, ${OWNER}, null, ${PHONE}, true, ${LEA}, 10)
+  `
   await meanwhile(
-    (tx) => tx`select from recoveries.advance_share where id = ${low!} for update`,
+    (tx) => tx`select from recoveries.advance_share where id = ${low} for update`,
     () => inTransaction((tx) => reassignDebtor(tx, OWNER, LEA, MARC)),
-    (tx) => tx`select from recoveries.advance_share where id = any(${higher}) for update nowait`,
+    (tx) => tx`select from recoveries.advance_share where id = ${high} for update nowait`,
   )
 })
