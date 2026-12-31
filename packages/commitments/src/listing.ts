@@ -22,6 +22,8 @@ export interface ListedCommitment extends Commitment {
   amountEur: string | null
   /** What it costs or brings a month, in euros; null like `amountEur`. */
   monthlyEur: string | null
+  /** What `amountEur` was converted at: what else is billed in its currency converts the same. Null in euros. */
+  rate: Rate | null
   /** Financing only. Amounts are in its own currency, but for `remainingDueEur`. */
   progress: {
     paid: number
@@ -161,6 +163,7 @@ export async function listWithProgress(
         amountEur === null
           ? null
           : monthlyEquivalent(amountEur, EUR, commitment.periodUnit, commitment.periodCount),
+      rate: rates.get(commitment.currency) ?? null,
       progress: schedule
         ? {
             paid: schedule.paid,

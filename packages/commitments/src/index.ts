@@ -5,14 +5,16 @@
  * here and nowhere else.
  *
  * - `commitmentOf` reads one commitment as it stands on a day, and refuses with
- *   `commitment_not_found` what is missing or someone else's. `holdCommitment`
- *   holds it too, until the transaction ends.
+ *   `commitment_not_found` what is missing or someone else's. `commitmentsOf`
+ *   reads several and leaves those out. `holdCommitment` holds one too, until
+ *   the transaction ends.
  * - `commitmentsOnCard` counts those charged to a card, and `reassignActor`
  *   gives those of an actor to another one.
  * - declare.ts creates them, changes.ts corrects and cancels them.
  * - occurrences.ts says what falls next, confirms it or skips it, and
  *   schedule.ts revises the schedule of a financing.
- * - payments.ts keeps which movement paid which commitment.
+ * - payments.ts keeps which movement paid which commitment, and `occurrencesOf`
+ *   gives all that paid some of them.
  * - listing.ts lists them with their progress, and figures.ts says what they
  *   cost.
  *
@@ -36,6 +38,7 @@ export * from './payments.ts'
 export {
   type Commitment,
   commitmentOf,
+  commitmentsOf,
   commitmentsOnCard,
   holdCommitment,
   type Installment,

@@ -160,6 +160,16 @@ test('a commitment is listed with its cost a month in euros, at the last rate st
   )
 })
 
+test('a commitment comes with the rate its euros were converted at, and none in euros or without one stored', async () => {
+  await quote('USD', '0.5')
+  await subscription('Euros')
+  await subscription('Dollars', { amount: '100', currency: 'USD' })
+  await subscription('Francs', { currency: 'CHF' })
+  const rates = new Map((await list()).map(({ label, rate }) => [label, rate]))
+  assert.deepEqual(rates.get('Dollars'), { from: 'USD', to: 'EUR', value: '0.50000000', on: '2026-03-13' })
+  assert.deepEqual([rates.get('Euros'), rates.get('Francs')], [null, null])
+})
+
 test('the currencies are those of the commitments listed, whatever else is billed in', async () => {
   await subscription('Dollars', { currency: 'USD', cardId: CARD })
   await subscription('More dollars', { currency: 'USD' })
