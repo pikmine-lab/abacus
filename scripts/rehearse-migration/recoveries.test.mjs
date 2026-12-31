@@ -81,7 +81,36 @@ test('a claim reads the same through the service and through the entry', async (
   }
   const byService = await (await claimsReader({}, async () => service))(CONTEXT)
   const byEntry = await (await claimsReader(entry))(CONTEXT)
-  assert.equal(byService.length, 2)
+  assert.deepEqual(byService, [
+    {
+      id: 's1',
+      debtorActorId: 'a1',
+      amount: '45.00',
+      refunded: '20.00',
+      remaining: '25.00',
+      lastRefundedOn: '2026-03-02',
+      accountId: 'c1',
+      movementId: 'm1',
+      commitmentId: null,
+      plan: [{ dueOn: '2026-03-02', amount: '45.00' }],
+      nextDue: { dueOn: '2026-03-02', amount: '25.00' },
+      late: '25.00',
+    },
+    {
+      id: 's2',
+      debtorActorId: 'a2',
+      amount: '30.00',
+      refunded: '0.00',
+      remaining: '30.00',
+      lastRefundedOn: null,
+      accountId: 'c1',
+      movementId: null,
+      commitmentId: 'e1',
+      plan: [],
+      nextDue: null,
+      late: '0.00',
+    },
+  ])
   assert.deepEqual(byEntry, byService)
 })
 
@@ -103,12 +132,23 @@ test('the movements are read to the last page, and only those that something cam
     shares: [],
     ...figures,
   })
+  const share = {
+    id: 's1',
+    debtorActorId: 'a1',
+    amount: euros('6.00'),
+    refunded: euros('4.00'),
+    state: 'open',
+    lastRefundedOn: '2026-03-02',
+  }
   const pages = {
     first: {
       movements: [movement('m1'), movement('m2', { drawn: euros('5.00'), commitmentId: 'e1' })],
       next: 'second',
     },
-    second: { movements: [movement('m3', { refunded: euros('0.00') })], next: 'third' },
+    second: {
+      movements: [movement('m3', { refunded: euros('4.00'), claimState: 'open', shares: [share] })],
+      next: 'third',
+    },
     third: { movements: [movement('m4', { refundsMovementId: 'm3', refundsShareId: 's1' })], next: null },
   }
   const { returned, linked } = await readMovements(
@@ -117,7 +157,8 @@ test('the movements are read to the last page, and only those that something cam
   )
   assert.deepEqual(Object.keys(returned), ['m2', 'm3', 'm4'])
   assert.equal(returned.m2.drawn, '5.00')
-  assert.equal(returned.m3.refunded, '0.00')
+  assert.equal(returned.m3.refunded, '4.00')
+  assert.deepEqual(returned.m3.shares, [{ ...share, amount: '6.00', refunded: '4.00' }])
   assert.deepEqual(Object.keys(linked), ['m2', 'm4'])
   assert.deepEqual(linked.m4, { amount: '12.00', kind: 'expense', ghost: false, share: 's1', funds: null })
 })

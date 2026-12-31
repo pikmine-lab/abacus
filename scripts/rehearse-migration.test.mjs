@@ -428,24 +428,69 @@ test('a refund or money received lost, added or moved stops the delivery, wherev
   assert.match(output, new RegExp(`^${movement} vers un autre engagement$`, 'm'))
 })
 
-test('a refund a cent off, a share of someone else and a plan that moves show in what they compute', async () => {
-  const from = branchWith(
-    'shares',
-    `update ledger.movement set amount = amount - 0.01
-     where id = (select id from ledger.movement where refunds_share_id is not null and not ghost order by id limit 1);
-     update advance_share s set debtor_actor_id =
-       (select a.id from ledger.actor a where a.user_id = s.user_id and a.id <> s.debtor_actor_id
-        and not exists (select from advance_share o where o.debtor_actor_id = a.id) order by a.id limit 1)
-     where s.id = (select id from advance_share where movement_id is not null order by id limit 1);
-     update advance_share_installment set due_on = due_on + 1;`,
-  )
-  const { code, output, last } = await rehearse(backup, { from })
-  assert.equal(code, 1, output)
-  assert.match(last, REFUSED)
-  assert.match(output, /^Remboursements : identique$/m)
-  assert.match(output, /^Net par mouvement : \d+ écarts?\n {2}movement [0-9a-f-]{36}, utilisateur \w+$/m)
-  assert.match(output, /^Créances : \d+ écarts?\n {2}advance_share [0-9a-f-]{36}, utilisateur \w+$/m)
-})
+/** One row of what the demo shares: a month of transport paid back in full, or the whole of a laptop still owed. */
+async function sharedInTheDemo() {
+  const sql = connect(seeded)
+  try {
+    const [month] = await sql`
+      select m.id as movement, s.id as share, r.id as refund from ledger.movement m
+      join commitment c on c.id = m.commitment_id join advance_share s on s.movement_id = m.id
+      join ledger.movement r on r.refunds_share_id = s.id
+      where c.label = 'Abonnement transports' order by m.happened_on limit 1`
+    const [laptop] = await sql`
+      select s.id as share from advance_share s join commitment c on c.id = s.commitment_id
+      where c.label = 'Ordinateur pour Nora'`
+    return { month, laptop }
+  } finally {
+    await sql.end()
+  }
+}
+
+const owedBySomeoneElse = (share) => `
+  update advance_share s set debtor_actor_id =
+    (select a.id from ledger.actor a where a.user_id = s.user_id and a.id <> s.debtor_actor_id order by a.id limit 1)
+  where s.id = '${share}';`
+
+for (const [name, change, gaps] of [
+  [
+    'a refund a cent off',
+    ({ month }) => `update ledger.movement set amount = amount - 0.01 where id = '${month.refund}';`,
+    ({ month }) => ({ net: [`movement ${month.movement}`], claims: [`advance_share ${month.share}`] }),
+  ],
+  [
+    'a share of an expense owed by someone else',
+    ({ month }) => owedBySomeoneElse(month.share),
+    ({ month }) => ({ net: [`movement ${month.movement}`], claims: [] }),
+  ],
+  [
+    'a claim owed by someone else',
+    ({ laptop }) => owedBySomeoneElse(laptop.share),
+    ({ laptop }) => ({ net: [], claims: [`advance_share ${laptop.share}`] }),
+  ],
+  [
+    'a plan a day late',
+    ({ laptop }) =>
+      `update advance_share_installment set due_on = due_on + 1 where share_id = '${laptop.share}';`,
+    ({ laptop }) => ({ net: [], claims: [`advance_share ${laptop.share}`] }),
+  ],
+])
+  test(`${name} stops the delivery, and names what it changed`, async () => {
+    const shared = await sharedInTheDemo()
+    const from = branchWith(name.replaceAll(' ', '-'), change(shared))
+    const { code, output, last } = await rehearse(backup, { from })
+    assert.equal(code, 1, output)
+    assert.match(last, REFUSED)
+    const { net, claims } = gaps(shared)
+    assert.deepEqual(gapsUnder(output, 'Net par mouvement'), net)
+    assert.deepEqual(gapsUnder(output, 'Créances'), claims)
+    assert.deepEqual(gapsUnder(output, 'Remboursements'), [])
+  })
+
+/** What a check names, without the user it belongs to. */
+function gapsUnder(output, title) {
+  const [, rows] = new RegExp(`^${title} : .+\\n((?: .*\\n)*)`, 'm').exec(output)
+  return rows.split('\n').flatMap((row) => (row ? [row.trim().replace(/, utilisateur \w+$/, '')] : []))
+}
 
 /** Gives the two first lines of these purchases, both paid, each other's place in the contract. */
 const swapped = (labels) => {
@@ -744,7 +789,7 @@ for (const [signal, code] of [
 
 test('nothing is left, and no output said a name or an amount', async () => {
   assert.deepEqual(await leftovers(), [])
-  assert.ok(outputs.length >= 29)
+  assert.ok(outputs.length >= 32)
   for (const output of outputs) assertSaysNothing(output)
   assert.ok(existsSync(backup), 'the backup is the person’s: it stays')
 })
