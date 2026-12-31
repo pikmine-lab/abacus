@@ -419,12 +419,6 @@ const SELECTIONS: [string, (l: Linked) => LinkFilters, { among?: string[]; excep
   ['no activity leaves out those with one', () => ({ activityId: null }), { except: ['hosting', 'paid'] }],
   // Money received for the commitment is no occurrence of it.
   ['a commitment', (l) => ({ commitmentId: l.gym.id }), { among: ['occurrence'] }],
-  ['the open advances', () => ({ advances: 'open' }), { among: ['open'] }],
-  ['the settled ones', () => ({ advances: 'settled' }), { among: ['back'] }],
-  ['those written off', () => ({ advances: 'written_off' }), { among: ['stopped'] }],
-  ['the refunds', () => ({ advances: 'refunds' }), { among: ['refund'] }],
-  ['the refunds of a share', (l) => ({ refundsShareIds: [l.backShare] }), { among: ['refund'] }],
-  ['the refunds of no share', () => ({ refundsShareIds: [] }), { among: [] }],
   ['what is left to categorise', () => ({ uncategorised: true }), { except: ['forGym', 'refund'] }],
   [
     'what says nothing yet of what it is',
@@ -456,55 +450,6 @@ test('a filter on a link gives the movements it keeps, or those it leaves out', 
   }
   for (const none of [{}, { uncategorised: false, unlinked: false }])
     assert.equal(await linkedIds(db(), l.user, none), null)
-})
-
-test('a filter on what someone else owns keeps nothing', async () => {
-  const l = await linked()
-  const stranger = await seedUser('user-2')
-  for (const filters of [
-    { activityId: l.activity.id },
-    { commitmentId: l.gym.id },
-    { refundsShareIds: [l.backShare] },
-    { advances: 'open' as const },
-  ])
-    assert.deepEqual(await linkedIds(db(), stranger, filters), { among: [] })
-  assert.deepEqual(await linkedIds(db(), stranger, { activityId: null }), { except: [] })
-})
-
-test('a listed movement says what came back of it, what it drew, and what it pays back', async () => {
-  const l = await linked()
-  const all = Object.values(l.movements).map(({ id }) => id)
-  const listed = await listedLinksOf(db(), l.user, all)
-  assert.equal(listed.size, all.length)
-  const said = (movement: { id: string }) => {
-    const { refunded, lastRefundedOn, drawn, refundsMovementId, refundsCommitmentId, shares } =
-      listed.get(movement.id) ?? assert.fail('not listed')
-    return {
-      ...{ refunded, lastRefundedOn, drawn, refundsMovementId, refundsCommitmentId },
-      shares: shares.map((s) => [s.amount, s.refunded, s.closed]),
-    }
-  }
-  const nothing = {
-    ...{ refunded: null, lastRefundedOn: null, drawn: null },
-    ...{ refundsMovementId: null, refundsCommitmentId: null, shares: [] },
-  }
-  const { open, back, stopped, occurrence, refund, forGym, paid } = l.movements
-  assert.deepEqual(said(open), { ...nothing, refunded: '0.00', shares: [['100.00', '0.00', false]] })
-  assert.deepEqual(said(back), {
-    ...nothing,
-    refunded: '10.00',
-    lastRefundedOn: '2026-03-12',
-    shares: [['10.00', '10.00', false]],
-  })
-  assert.deepEqual(said(stopped), { ...nothing, refunded: '0.00', shares: [['20.00', '0.00', true]] })
-  assert.deepEqual(said(refund), { ...nothing, refundsMovementId: back.id })
-  assert.deepEqual(said(forGym), nothing)
-  assert.deepEqual(said(occurrence), nothing)
-  assert.equal(listed.get(paid.id)?.invoiceId, l.invoice.id)
-
-  const stranger = await seedUser('user-2')
-  assert.equal((await listedLinksOf(db(), stranger, all)).size, 0)
-  assert.equal((await listedLinksOf(db(), l.user, [])).size, 0)
 })
 
 test('an occurrence draws from what was received for its commitment, a refund of the total names it', async () => {

@@ -338,6 +338,52 @@ test('a financing says how far it has gone, what covers it, and what its reserve
   assert.equal(sofa.monthlyExpectedBack, null)
 })
 
+test('a reserve covers a financing nobody owes anything of', async () => {
+  const { checking, friend, financing } = await ledger()
+  const { id } = await financing('Sofa', [100, 100])
+  await declareMovement(me, {
+    ...{ happenedOn: '2026-03-01', amount: '60', sourceActor: { id: friend.id } },
+    ...{ targetAccountId: checking.id, reservesCommitmentId: id },
+  })
+  const { reserve, coverage } = await listed('Sofa')
+  assert.deepEqual(reserve, {
+    ...{ received: eur('60.00'), drawn: eur('0.00'), remaining: eur('60.00') },
+    releasedOn: null,
+  })
+  assert.deepEqual(coverage, { covered: eur('0.00'), ahead: eur('60.00'), refunds: null })
+  // The money is for that one only.
+  await financing('Oven', [50, 50])
+  const oven = await listed('Oven')
+  assert.deepEqual([oven.reserve, oven.coverage], [null, null])
+})
+
+test('what is owed, received or expected back of a commitment is that of its owner', async () => {
+  const mine = await ledger()
+  const theirs = await ledger(other)
+  for (const [person, { friend, subscription }, amount] of [
+    [me, mine, '5'],
+    [other, theirs, '8'],
+  ] as const) {
+    const { id } = await subscription('Music', 20, { refundShares: [{ debtor: { id: friend.id }, amount }] })
+    await declareMovement(person, {
+      ...{ happenedOn: '2026-03-01', amount: `${amount}0`, sourceActor: { id: friend.id } },
+      ...{ targetAccountId: (person === me ? mine : theirs).checking.id, reservesCommitmentId: id },
+    })
+  }
+  for (const [person, amount] of [
+    [me, '5'],
+    [other, '8'],
+  ] as const) {
+    const { shares, reserve, monthlyExpectedBack } = await listed('Music', {}, person)
+    assert.deepEqual(
+      shares.map((share) => share.amount),
+      [eur(`${amount}.00`)],
+    )
+    assert.deepEqual([reserve?.received, monthlyExpectedBack], [eur(`${amount}0.00`), eur(`${amount}.00`)])
+    assert.deepEqual((await commitments(person, {})).totals.expectedBack, eur(`${amount}.00`))
+  }
+})
+
 test('what has ended is listed only when asked for, and counts in no account, no total and no occurrence', async () => {
   const { friend, subscription, financing } = await ledger()
   await subscription('Running', 10)
@@ -653,6 +699,11 @@ async function addCommitments(from: number, to: number, currencyOf = "'EUR'"): P
                                    reserves_commitment_id)
       select 'first', '2026-02-01', 5, friend.id, checking.id, d.id from declared d, friend, checking
       where d.kind = 'financing'
+      returning id, reserves_commitment_id
+    ),
+    funded as (
+      insert into recoveries.reserve_funding (movement_id, commitment_id)
+      select id, reserves_commitment_id from received
     )
     insert into advance_share (user_id, commitment_id, debtor_actor_id, amount, per_occurrence)
     select 'first', d.id, friend.id, 10, d.kind = 'subscription' from declared d, friend

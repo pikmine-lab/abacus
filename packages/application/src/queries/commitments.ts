@@ -1,8 +1,8 @@
 import * as module from '@abacus/commitments'
-import { advancesOn } from '@abacus/core/services/commitmentAdvances'
 import { commitmentLinksOf } from '@abacus/core/services/commitmentLinks'
 import { refreshRates } from '@abacus/market'
 import { Refusal } from '@abacus/platform'
+import * as recoveries from '@abacus/recoveries'
 import * as z from 'zod'
 import { amountOutput, dayOutput } from '../account-output.ts'
 import { defineEntry } from '../entry.ts'
@@ -160,16 +160,22 @@ const totals = z.object({
 const euros = (amount: string) => ({ amount, currency: 'EUR' })
 const eurosOrNull = (amount: string | null) => (amount === null ? null : euros(amount))
 
-type Advances = Awaited<ReturnType<typeof advancesOn>>['byId']
+/** What others pay of the commitments listed, each by commitment. */
+interface Recovered {
+  shares: ReadonlyMap<string | null, recoveries.ShareState[]>
+  expected: ReturnType<typeof recoveries.expectedBack>['byId']
+  net: recoveries.Net
+}
 type Links = Awaited<ReturnType<typeof commitmentLinksOf>>
 
 function readOf(
   c: module.ListedCommitment,
-  advances: Advances,
+  { shares, expected, net }: Recovered,
   links: Links,
 ): z.input<typeof commitmentRead> {
   const inItsCurrency = (amount: string) => ({ amount, currency: c.currency })
-  const { shares = [], monthlyRefundEur = null, reserve, coverage: covers } = advances.get(c.id) ?? {}
+  const reserve = net.reserves.get(c.id)
+  const covers = net.coverages.get(c.id)
   const covered = (part: { covered: string; ahead: string }) => ({
     covered: euros(part.covered),
     ahead: euros(part.ahead),
@@ -190,12 +196,12 @@ function readOf(
     },
     // A share of an occurrence is in the currency billed. One of a total is in
     // euros, which only a financing in euros takes: the same currency again.
-    shares: shares.map((share) => ({
+    shares: (shares.get(c.id) ?? []).map((share) => ({
       ...share,
       amount: inItsCurrency(share.amount),
       refunded: inItsCurrency(share.refunded),
     })),
-    monthlyExpectedBack: eurosOrNull(monthlyRefundEur),
+    monthlyExpectedBack: eurosOrNull(expected.get(c.id)?.monthly ?? null),
     reserve: reserve
       ? {
           received: euros(reserve.received),
@@ -261,8 +267,18 @@ export const commitments = defineEntry({
       throughLegacy(() => commitmentLinksOf(sql, userId)),
       module.pendingOccurrences(sql, userId, { today, until }),
     ])
-    const { byId, monthlyExpectedBack } = await throughLegacy(() => advancesOn(sql, userId, listed, today))
-    const reads = new Map(listed.map((c) => [c.id, readOf(c, byId, links)]))
+    const commitmentIds = listed.map((c) => c.id)
+    const [shares, net] = await Promise.all([
+      recoveries.sharesOn(sql, userId, { commitmentIds }),
+      recoveries.netOf(sql, userId, { commitmentIds }),
+    ])
+    const expected = recoveries.expectedBack(listed, shares)
+    const recovered = {
+      shares: Map.groupBy(shares, (share) => share.commitmentId),
+      expected: expected.byId,
+      net,
+    }
+    const reads = new Map(listed.map((c) => [c.id, readOf(c, recovered, links)]))
     const shown = (lines: readonly module.ListedCommitment[]) => lines.map((c) => reads.get(c.id)!)
 
     const kinds = {
@@ -310,7 +326,7 @@ export const commitments = defineEntry({
         financings: euros(sums.financings),
         remainingDue: euros(sums.remainingDue),
         savable: euros(sums.savable),
-        expectedBack: euros(monthlyExpectedBack),
+        expectedBack: euros(expected.monthly),
         monthlyIncome: euros(sums.monthlyIncome),
         yearlyIncome: euros(sums.yearlyIncome),
         monthlyInvested: euros(sums.monthlyInvested),
