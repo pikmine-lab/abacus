@@ -123,6 +123,16 @@ export async function commitmentsOf(
 }
 
 /**
+ * Every commitment of a person, those cancelled or paid off included: the money
+ * received for one that has ended still counts in what it cost. It holds
+ * nothing. One query, in no order.
+ */
+export async function commitmentIdsOf(sql: Executor, userId: string): Promise<string[]> {
+  const rows = await sql<{ id: string }[]>`select id from commitments.commitment where user_id = ${userId}`
+  return rows.map(({ id }) => id)
+}
+
+/**
  * The same as `commitmentOf`, held until the transaction ends. Every gesture that
  * changes a commitment, its history or its schedule starts here: held first,
  * then read, so what a transaction it waited for wrote is seen, its history
