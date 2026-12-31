@@ -2,6 +2,7 @@ import type { Installment, Money, Rhythm, Steps } from '@abacus/use-case-languag
 import type { Locator } from 'playwright'
 import { amountsIn, dayShown } from './accounts.ts'
 import { gestureRefusal, moneyOf, typed, type WebContext } from './context.ts'
+import { detach, stateShares } from './ledger.ts'
 
 type View = Awaited<ReturnType<Steps['readCommitment']>>
 
@@ -47,12 +48,28 @@ function rhythmShown({ unit, count }: Rhythm): string {
   return `${unit === 'week' ? 'toutes' : 'tous'} les ${count} ${units[unit]}`
 }
 
+/** Writes a plan line by line, in a form that already has as many lines. */
+export async function writeLines({ pickDate }: WebContext, panel: Locator, plan: Installment[]) {
+  for (const [index, line] of plan.entries()) {
+    const amount = panel.getByRole('textbox', { name: `Montant de l’échéance ${index + 1}`, exact: true })
+    // The line's day is the button just before its amount.
+    const day = amount.locator('xpath=preceding::button[1]')
+    const shown = await day.innerText()
+    if (longDay(shown) !== line.dueOn) {
+      const row = amount.locator('xpath=ancestor::*[.//button][1]')
+      await pickDate(row, shown, line.dueOn)
+    }
+    await amount.fill(typed(line.amount))
+  }
+}
+
 /** The screens a commitment lives on: subscriptions and financings, incomes, placements. */
 const EXPENSES = '/recurring-expenses'
 const INCOMES = '/recurring-income'
 const PLACEMENTS = '/investments'
 
-export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext): Partial<Steps> {
+export function commitmentsSteps(ctx: WebContext): Partial<Steps> {
+  const { page, visit, pickDate, settle } = ctx
   /** Picks an option of a select, by its label. */
   async function choose(scope: Locator, label: string, option: string) {
     await scope.getByRole('combobox', { name: label, exact: true }).click()
@@ -109,21 +126,6 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
     for (const amount of await amounts.all())
       days.push(longDay(await amount.locator('xpath=preceding::button[1]').innerText()))
     return days
-  }
-
-  /** Writes a plan line by line, in a form that already has as many lines. */
-  async function writeLines(panel: Locator, plan: Installment[]) {
-    for (const [index, line] of plan.entries()) {
-      const amount = panel.getByRole('textbox', { name: `Montant de l’échéance ${index + 1}`, exact: true })
-      // The line's day is the button just before its amount.
-      const day = amount.locator('xpath=preceding::button[1]')
-      const shown = await day.innerText()
-      if (longDay(shown) !== line.dueOn) {
-        const row = amount.locator('xpath=ancestor::*[.//button][1]')
-        await pickDate(row, shown, line.dueOn)
-      }
-      await amount.fill(typed(line.amount))
-    }
   }
 
   /** The placements section folds behind its title: unfolded, as a person opens it to read it. */
@@ -290,7 +292,8 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
       await panel.getByRole('button', { name: 'Créer le versement' }).click()
       await settle(panel)
     },
-    async createFinancing({ label, creditor, account, total, instalments, firstDueOn, plan, card }) {
+    async createFinancing(financing) {
+      const { label, creditor, account, total, instalments, firstDueOn, plan, card, shares } = financing
       await visit(EXPENSES)
       await page.getByRole('button', { name: 'Ajouter', exact: true }).click()
       const panel = page.getByRole('dialog', { name: 'Nouvelle dépense récurrente' })
@@ -306,8 +309,9 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
       // Last: the total, the count, the first day and the rhythm redraw the lines.
       if (plan) {
         await panel.getByRole('button', { name: 'Ajuster chaque échéance' }).click()
-        await writeLines(panel, plan)
+        await writeLines(ctx, panel, plan)
       }
+      if (shares) await stateShares(panel, shares)
       const warnings = await warningsOf(panel)
       await panel.getByRole('button', { name: 'Créer le financement' }).click()
       await planSettled(panel, warnings)
@@ -325,7 +329,7 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
       while ((await amounts.count()) < plan.length)
         await panel.getByRole('button', { name: 'Ajouter une échéance' }).click()
       while ((await amounts.count()) > plan.length) await remove(await amounts.count())
-      await writeLines(panel, plan)
+      await writeLines(ctx, panel, plan)
       const warnings = await warningsOf(panel)
       await panel.getByRole('button', { name: 'Enregistrer l’échéancier' }).click()
       await planSettled(panel, warnings)
@@ -455,6 +459,7 @@ export function commitmentsSteps({ page, visit, pickDate, settle }: WebContext):
       await panel.getByRole('button', { name: 'Déclarer', exact: true }).click()
       await settle(panel)
     },
+    unlinkFromCommitment: (income) => detach(ctx, income, 'versement'),
     async readCommitment(label) {
       const { row, account } = await locate(label)
       const text = await row.innerText()

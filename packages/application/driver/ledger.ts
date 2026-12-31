@@ -17,7 +17,7 @@ import {
   preferences,
 } from '../src/index.ts'
 import { DEFAULT_MOVEMENT_SORT, MOVEMENT_SORTS } from '../src/vocabulary.ts'
-import type { PreparationContext } from './context.ts'
+import { type PreparationContext, refusalOf } from './context.ts'
 
 type MovementRef = Parameters<Steps['deleteMovement']>[0]
 type MovementFilter = Parameters<Steps['readMovements']>[0]
@@ -150,7 +150,7 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
         targetAccountId: await accountId(to),
       })
     },
-    async declareSharedExpense({ account, amount, payee, on, shares }) {
+    async declareSharedExpense({ account, amount, payee, on, shares, refundedNow }) {
       const refundShares = []
       for (const share of shares)
         refundShares.push({ debtor: { id: await actorId(share.debtor) }, amount: share.amount.amount })
@@ -160,6 +160,7 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
         sourceAccountId: await accountId(account),
         targetActor: { id: await actorId(payee) },
         refundShares,
+        refundedNow,
       })
     },
     async declareRefund({ account, amount, debtor, on, refunds }) {
@@ -170,6 +171,28 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
         targetAccountId: await accountId(account),
         refundsMovementId: (await movementOf(user.id, refunds)).id,
       })
+    },
+    async declareClaimPayment({ account, amount, payer, on, claim }) {
+      const [{ shares }, { actors }] = await Promise.all([
+        movementOf(user.id, claim.expense),
+        listActors(await contextFor(user.id), {}),
+      ])
+      const debtor = actors.find((a) => a.name === claim.debtor)
+      const share = shares.find((s) => s.debtorActorId === debtor?.id)
+      if (!share) throw new Error(`${claim.debtor} owes nothing on "${claim.expense.counterparty}"`)
+      const targetAccountId = await accountId(account)
+      return refusalOf(() =>
+        declare({
+          happenedOn: on,
+          ...amount,
+          sourceActor: { name: payer, create: true },
+          targetAccountId,
+          refundsShareId: share.id,
+        }),
+      )
+    },
+    async linkRefund({ refund, refunds }) {
+      await correct(refunds, { refundedBy: [(await movementOf(user.id, refund)).id] })
     },
     async correctMovementAmount({ movement, amount }) {
       await correct(movement, { amount: amount.amount })
@@ -202,6 +225,15 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
     },
     async attachMovementToMonth({ movement, month }) {
       await correct(movement, { accrualMonth: month })
+    },
+    async readListedReturns(expense) {
+      const { shares, drawn } = await movementOf(user.id, expense)
+      const over = shares.filter((s) => s.state !== 'open')
+      const refunded = over.reduce((sum, s) => sum + Number(s.refunded.amount), 0)
+      return {
+        ...(over.length > 0 ? { refunded: eur(refunded.toFixed(2)) } : {}),
+        ...(drawn ? { drawn } : {}),
+      }
     },
     async readMovements(filter) {
       const lines = await readPage(await selectionOf(filter))

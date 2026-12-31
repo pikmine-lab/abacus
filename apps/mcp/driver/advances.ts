@@ -1,6 +1,6 @@
 import { eur, type Steps } from '@abacus/use-case-language'
-import type { McpContext } from './context.ts'
-import { movementOf } from './ledger.ts'
+import { type McpContext, refusalOf } from './context.ts'
+import { claimIdOf, movementOf } from './ledger.ts'
 
 type ShareRef = Parameters<Steps['removeShare']>[0]
 
@@ -10,28 +10,41 @@ interface Outstanding {
   debtor: string
   remaining: number
   account: string
-  advancedOn: { paidTo?: string; date?: string }
+  /** An expense, or a financing claimed on its total. */
+  advancedOn: { paidTo?: string; date?: string; financing?: string }
   nextDueOn?: string
   nextDueAmount?: number
+  late?: number
 }
+
+const money = (value: number) => eur(value.toFixed(2))
+
+/** What is left of a claim, and what its plan says of it. */
+const leftOf = ({ remaining, nextDueOn, nextDueAmount, late }: Outstanding) => ({
+  remaining: money(remaining),
+  ...(!nextDueOn || nextDueAmount === undefined
+    ? {}
+    : late
+      ? { late: { since: nextDueOn, amount: money(late) } }
+      : { nextDue: { on: nextDueOn, amount: money(nextDueAmount) } }),
+})
 
 export function advancesSteps(ctx: McpContext): Partial<Steps> {
   const { call, batch } = ctx
 
-  /** The claim of that person on that expense, as its history carries it. */
-  async function claimId({ expense, debtor }: ShareRef): Promise<string> {
-    const claim = (await movementOf(ctx, expense)).claims?.find((c) => c.debtor === debtor)
-    if (!claim) throw new Error(`${debtor} owes nothing on "${expense.counterparty}" of ${expense.on}`)
-    return claim.claimId
-  }
+  const claimId = (share: ShareRef) => claimIdOf(ctx, share)
+  const outstanding = () => call<Outstanding[]>('list_outstanding_advances', {})
 
   return {
     async refundShare({ amount, on, ...share }) {
       // The way the tools say a refund arrived: an income from the debtor, on
       // the account the claim names, paying that claim.
-      const id = await claimId(share)
-      const claims = await call<Outstanding[]>('list_outstanding_advances', {})
-      const claim = claims.find((c) => c.claimId === id)
+      const id = 'financing' in share ? undefined : await claimId(share)
+      const claim = (await outstanding()).find((c) =>
+        'financing' in share
+          ? c.advancedOn.financing === share.financing && c.debtor === share.debtor
+          : c.claimId === id,
+      )
       if (!claim) throw new Error(`the claim of ${share.debtor} is not awaited`)
       await batch('declare_movements', {
         movements: [
@@ -41,16 +54,35 @@ export function advancesSteps(ctx: McpContext): Partial<Steps> {
             amount: Number(amount.amount),
             account: claim.account,
             actor: share.debtor,
-            claimId: id,
+            claimId: claim.claimId,
           },
         ],
       })
     },
+    async correctShare({ expense, debtor, amount }) {
+      // The tool takes every share of the expense, restated whole.
+      const { id, claims = [] } = await movementOf(ctx, expense)
+      return refusalOf(
+        call('fix_movement', {
+          movement: id,
+          action: 'correct',
+          expectedRefunds: claims.map((c) => ({
+            from: c.debtor,
+            amount: c.debtor === debtor ? Number(amount.amount) : c.owed,
+          })),
+        }),
+      )
+    },
     async removeShare(share) {
       await call('manage_claims', { claimId: await claimId(share), action: 'remove' })
     },
-    async planShare({ count, firstDueOn, ...share }) {
-      await call('manage_claims', { claimId: await claimId(share), action: 'plan', count, firstDueOn })
+    async planShare({ count, firstDueOn, plan, ...share }) {
+      const lines = plan?.map((line) => ({ dueOn: line.dueOn, amount: Number(line.amount.amount) }))
+      await call('manage_claims', {
+        claimId: await claimId(share),
+        action: 'plan',
+        ...(lines ? { lines } : { count, firstDueOn }),
+      })
     },
     async dropSharePlan(share) {
       await call('manage_claims', { claimId: await claimId(share), action: 'drop_plan' })
@@ -59,15 +91,20 @@ export function advancesSteps(ctx: McpContext): Partial<Steps> {
       await call('close_advance', { claimId: await claimId(share) })
     },
     async readOpenClaims() {
-      const claims = await call<Outstanding[]>('list_outstanding_advances', {})
-      return claims.map((c) => ({
-        debtor: c.debtor,
-        expense: { counterparty: c.advancedOn.paidTo ?? '?', on: c.advancedOn.date ?? '?' },
-        remaining: eur(c.remaining.toFixed(2)),
-        ...(c.nextDueOn && c.nextDueAmount !== undefined
-          ? { nextDue: { on: c.nextDueOn, amount: eur(c.nextDueAmount.toFixed(2)) } }
-          : {}),
-      }))
+      return (await outstanding())
+        .filter((c) => c.advancedOn.financing === undefined)
+        .map((c) => ({
+          debtor: c.debtor,
+          expense: { counterparty: c.advancedOn.paidTo ?? '?', on: c.advancedOn.date ?? '?' },
+          ...leftOf(c),
+        }))
+    },
+    async readOpenFinancingClaims() {
+      return (await outstanding()).flatMap((c) =>
+        c.advancedOn.financing === undefined
+          ? []
+          : [{ debtor: c.debtor, financing: c.advancedOn.financing, ...leftOf(c) }],
+      )
     },
   }
 }

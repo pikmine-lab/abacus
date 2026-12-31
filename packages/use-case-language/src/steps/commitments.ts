@@ -1,5 +1,5 @@
 import type { Money } from '../index.ts'
-import type { ShareOwed } from './ledger.ts'
+import type { MovementRef, ShareOwed } from './ledger.ts'
 
 export type Judgment = 'essential' | 'reducible' | 'to_cancel'
 
@@ -39,6 +39,11 @@ export interface CommitmentTerms {
 export interface Installment {
   dueOn: string
   amount: Money
+}
+
+/** One person owing part of a financing back: of each instalment, or of its total. */
+export interface FinancingShareOwed extends ShareOwed {
+  onTotal?: boolean
 }
 
 /** How often a commitment falls: every `count` units. */
@@ -108,6 +113,7 @@ export interface CommitmentsSteps {
     plan?: Installment[]
     /** The card its instalments are charged to, which debits that account. */
     card?: string
+    shares?: FinancingShareOwed[]
   }): Promise<void>
   /**
    * Replaces the plan of a financing with the one given, whole and in order.
@@ -144,6 +150,8 @@ export interface CommitmentsSteps {
     amount: Money
     on: string
   }): Promise<void>
+  /** An income received for a commitment was not for it after all: it is a plain income. */
+  unlinkFromCommitment(income: MovementRef): Promise<void>
   /** A commitment still running, read where the person reads it. */
   readCommitment(label: string): Promise<CommitmentView>
   /** The names of the commitments still running, of every kind, in alphabetical order. */

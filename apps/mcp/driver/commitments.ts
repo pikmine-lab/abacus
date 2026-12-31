@@ -1,5 +1,6 @@
 import { eur, type Steps } from '@abacus/use-case-language'
 import type { McpContext } from './context.ts'
+import { movementOf } from './ledger.ts'
 
 const money = (value: number, currency = 'EUR') => ({ ...eur(value.toFixed(2)), currency })
 
@@ -26,7 +27,9 @@ interface ListedCommitment {
   monthlyExpectedRefund?: { amount: string; currency: string }
 }
 
-export function commitmentsSteps({ call, batch }: McpContext): Partial<Steps> {
+export function commitmentsSteps(ctx: McpContext): Partial<Steps> {
+  const { call, batch } = ctx
+
   /** Confirms or skips one occurrence; the tool answers line by line, a failed line with ok: false. */
   async function occurrence(item: Record<string, unknown>) {
     const { results } = await call<{ results: { ok?: boolean; error?: string }[] }>('confirm_due_movements', {
@@ -77,7 +80,8 @@ export function commitmentsSteps({ call, batch }: McpContext): Partial<Steps> {
         firstDueOn,
       })
     },
-    async createFinancing({ label, creditor, account, total, instalments, firstDueOn, plan, card }) {
+    async createFinancing(financing) {
+      const { label, creditor, account, total, instalments, firstDueOn, plan, card, shares } = financing
       await call('declare_financing', {
         label,
         actor: creditor,
@@ -88,6 +92,11 @@ export function commitmentsSteps({ call, batch }: McpContext): Partial<Steps> {
         installments: plan?.map((line) => ({ dueOn: line.dueOn, amount: Number(line.amount.amount) })),
         firstDueOn,
         card,
+        expectedRefunds: shares?.map(({ debtor, amount, onTotal }) => ({
+          from: debtor,
+          amount: Number(amount.amount),
+          onTotal,
+        })),
       })
     },
     async reviseSchedule({ financing, plan }) {
@@ -185,6 +194,13 @@ export function commitmentsSteps({ call, batch }: McpContext): Partial<Steps> {
           },
         ],
         createUnknownActors: true,
+      })
+    },
+    async unlinkFromCommitment(income) {
+      await call('fix_movement', {
+        movement: (await movementOf(ctx, income)).id,
+        action: 'correct',
+        forCommitment: 'none',
       })
     },
     async readRunningCommitments() {

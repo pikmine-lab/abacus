@@ -1,3 +1,4 @@
+import type { RefusalCode } from '@abacus/platform'
 import type { Money } from '../index.ts'
 
 /**
@@ -68,6 +69,17 @@ export interface MovementLine {
   amount: Money
 }
 
+/** What the list says came back on an expense, each absent when nothing did. */
+export interface ListedReturns {
+  /**
+   * What came back on its shares that are over, paid back or written off. Of
+   * one still awaited, the claim says what is left.
+   */
+  refunded?: Money
+  /** What an occurrence of a commitment drew from the money received for it. */
+  drawn?: Money
+}
+
 /** The steps of movements and their links. */
 export interface LedgerSteps {
   declareExpense(input: { account: string; amount: Money; payee: string; on: string }): Promise<void>
@@ -90,6 +102,8 @@ export interface LedgerSteps {
     payee: string
     on: string
     shares: ShareOwed[]
+    /** Everyone paid their share back that same day: the incomes are declared with the expense. */
+    refundedNow?: boolean
   }): Promise<void>
   /** An income from a debtor, declared as paying back their share of an expense. */
   declareRefund(input: {
@@ -99,6 +113,19 @@ export interface LedgerSteps {
     on: string
     refunds: MovementRef
   }): Promise<void>
+  /**
+   * An income declared as paying one person's claim back, whoever it comes
+   * from: the code of the refusal, or null once declared.
+   */
+  declareClaimPayment(input: {
+    account: string
+    amount: Money
+    payer: string
+    on: string
+    claim: { expense: MovementRef; debtor: string }
+  }): Promise<RefusalCode | null>
+  /** An income already declared turns out to pay an expense back: whoever paid it owed that much of it. */
+  linkRefund(input: { refund: MovementRef; refunds: MovementRef }): Promise<void>
   correctMovementAmount(input: { movement: MovementRef; amount: Money }): Promise<void>
   deleteMovement(movement: MovementRef): Promise<void>
   /** The income no longer pays back anything: it is a plain income again. */
@@ -111,6 +138,8 @@ export interface LedgerSteps {
   attachMovementToMonth(input: { movement: MovementRef; month: string }): Promise<void>
   /** What a movement is tied to, read on the movement itself. */
   readMovementLinks(movement: MovementRef): Promise<MovementLinks>
+  /** What came back on an expense, read on its line of the list. */
+  readListedReturns(expense: MovementRef): Promise<ListedReturns>
   /** The movements a filter keeps, all of them, in the order the list shows them. */
   readMovements(filter: MovementFilter): Promise<MovementLine[]>
   /** The start of that list: as much of it as the interface gives at once. */
