@@ -4,7 +4,7 @@ import { listWithProgress } from '@abacus/commitments'
 import type { CalendarDate } from '@abacus/kernel'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
-import { claimsAmong, expectedBack, openClaims } from './claims.ts'
+import { claimsAmong, expectedBack, openClaims, owedInAll } from './claims.ts'
 import { sharesOn } from './rows.ts'
 import { ADVANCE_FILTERS, claimState } from './vocabulary.ts'
 
@@ -253,6 +253,19 @@ test('neither what is written off, nor back in full, nor a rule for each occurre
     (await claims()).map((c) => c.id),
     [occurrence],
   )
+})
+
+test('what is still owed in all adds up what is left of each claim still awaited', async () => {
+  assert.equal(owedInAll(await claims()), '0.00')
+
+  await paidBack(await owed(100.1, { movementId: await spent(120) }), 0.2)
+  await owed(0.2, { movementId: await spent(20) })
+  await owed(300, { commitmentId: await laptop() })
+  // More than was owed came back: nobody owes less than nothing.
+  await paidBack(await owed(10, { movementId: await spent(20) }), 12)
+  await owed(50, { movementId: await spent(60), closed: true })
+  await theirs()
+  assert.equal(owedInAll(await claims()), '400.10')
 })
 
 test('the oldest claims come first, by the day of the purchase or of the next installment, then as stated', async () => {

@@ -82,6 +82,11 @@ export async function openClaims(sql: Executor, userId: string, on: CalendarDate
     .map(({ claim }) => claim)
 }
 
+/** What is left of all these claims together, in euros as each of them is. */
+export function owedInAll(claims: readonly Pick<OpenClaim, 'remaining'>[]): string {
+  return amountOf(claims.reduce((sum, { remaining }) => add(sum, read(remaining)), NOTHING))
+}
+
 /**
  * The movements on one side of what is owed, in no order: the expenses whose
  * claims stand in one state, as `claimState` says it, or the incomes that pay a
