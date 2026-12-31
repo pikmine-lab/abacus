@@ -4,20 +4,23 @@ import {
   type Context,
   cards as cardsOf,
   categories as categoriesOf,
+  closeShare,
   commitmentNames,
   correctMovement,
   decimalText,
   declareMovement,
   deleteMovement,
+  dropSharePlan,
   listActors,
   movements,
+  openClaims,
+  planShare,
   preferences,
+  removeShare,
 } from '@abacus/application'
-import { DEFAULT_MOVEMENT_SORT, MOVEMENT_SORTS } from '@abacus/application/vocabulary'
-import { ADVANCE_FILTERS } from '@abacus/core/domain/advance'
+import { ADVANCE_FILTERS, DEFAULT_MOVEMENT_SORT, MOVEMENT_SORTS } from '@abacus/application/vocabulary'
 import { DomainError } from '@abacus/core/domain/errors'
 import { resolveSort } from '@abacus/core/domain/sort'
-import { closeShare, openClaims, removeShare, setShareSchedule } from '@abacus/core/services/advances'
 import { listActivities } from '@abacus/core/services/catalog'
 import { listInvoices } from '@abacus/core/services/invoices'
 import type { McpServer } from '@modelcontextprotocol/server'
@@ -62,28 +65,27 @@ export const paidAbroad = ({ amount, currency }: Amount) => `${Number(amount)} $
  * The AI reading this never has to look up who or where.
  */
 export async function advancesView(context: Context) {
-  const { userId, today } = context
-  const [claims, { actors }, accounts] = await Promise.all([
-    openClaims(userId, today),
+  const [{ claims }, { actors }, accounts] = await Promise.all([
+    openClaims(context, {}),
     listActors(context, {}),
     accountsOf(context, {}),
   ])
   const actorName = new Map(actors.map((a) => [a.id, a.name]))
   const accountName = new Map(accounts.map((a) => [a.id, a.name]))
   return claims.map((c) => ({
-    claimId: c.share.id,
-    debtor: actorName.get(c.share.debtorActorId) ?? '?',
-    owed: Number(c.share.amount),
-    refunded: Number(c.share.refunded),
-    remaining: c.remaining,
+    claimId: c.id,
+    debtor: actorName.get(c.debtorActorId) ?? '?',
+    owed: Number(c.amount.amount),
+    refunded: Number(c.refunded.amount),
+    remaining: Number(c.remaining.amount),
     account: accountName.get(c.accountId) ?? '?',
     ...(c.movement
       ? {
           advancedOn: {
             movementId: c.movement.id,
             date: c.movement.purchasedOn ?? c.movement.happenedOn,
-            paidTo: actorName.get(c.movement.targetActorId!) ?? '?',
-            paid: Number(c.movement.amount),
+            paidTo: actorName.get(c.movement.actorId!) ?? '?',
+            paid: Number(c.movement.amount.amount),
             note: c.movement.note ?? undefined,
           },
         }
@@ -91,15 +93,17 @@ export async function advancesView(context: Context) {
           advancedOn: {
             financing: c.commitment!.label,
             commitmentId: c.commitment!.id,
-            total: Number(c.commitment!.totalAmount),
+            total: Number(c.commitment!.totalAmount.amount),
           },
         }),
     // Absent unless the debtor said when they would pay.
     ...(c.plan.length > 0
       ? {
-          plan: c.plan.map((line) => ({ dueOn: line.dueOn, amount: Number(line.amount) })),
-          ...(c.nextDueOn ? { nextDueOn: c.nextDueOn, nextDueAmount: c.nextDueAmount } : {}),
-          ...(c.lateAmount > 0 ? { late: c.lateAmount } : {}),
+          plan: c.plan.map((line) => ({ dueOn: line.dueOn, amount: Number(line.amount.amount) })),
+          ...(c.nextDue
+            ? { nextDueOn: c.nextDue.dueOn, nextDueAmount: Number(c.nextDue.amount.amount) }
+            : {}),
+          ...(Number(c.late.amount) > 0 ? { late: Number(c.late.amount) } : {}),
         }
       : {}),
   }))
@@ -558,8 +562,8 @@ export function registerMovementTools(server: McpServer, context: Context): void
     },
     async ({ claimId }) =>
       run(async () => {
-        const share = await closeShare(userId, claimId)
-        return ok({ claimId: share.id, closed: true })
+        await closeShare(context, { id: claimId })
+        return ok({ claimId, closed: true })
       }),
   )
 
@@ -584,31 +588,33 @@ export function registerMovementTools(server: McpServer, context: Context): void
     },
     async (c) =>
       run(async () => {
+        const id = c.claimId
         if (c.action === 'remove') {
-          const detached = await removeShare(userId, c.claimId)
-          return ok({ claimId: c.claimId, removed: true, refundsBecameIncomes: detached })
+          const { becameIncomes } = await removeShare(context, { id })
+          return ok({ claimId: id, removed: true, refundsBecameIncomes: becameIncomes })
         }
         if (c.action === 'drop_plan') {
-          await setShareSchedule(userId, c.claimId, null)
-          return ok({ claimId: c.claimId, plan: [] })
+          await dropSharePlan(context, { id })
+          return ok({ claimId: id, plan: [] })
         }
         if (!c.lines && !(c.count && c.firstDueOn))
           return fail('plan requires either lines, or count and firstDueOn.')
-        const plan = await setShareSchedule(
-          userId,
-          c.claimId,
+        const { plan } = await planShare(
+          context,
+          // The lines are the whole plan: a count given with them says nothing more.
           c.lines
-            ? { lines: c.lines }
+            ? { id, lines: c.lines.map((l) => ({ dueOn: l.dueOn, amount: decimalText(l.amount) })) }
             : {
-                count: c.count!,
-                firstDueOn: c.firstDueOn!,
+                id,
+                count: c.count,
+                firstDueOn: c.firstDueOn,
                 periodUnit: c.periodUnit,
                 periodCount: c.periodCount,
               },
         )
         return ok({
-          claimId: c.claimId,
-          plan: plan.map((l) => ({ dueOn: l.dueOn, amount: Number(l.amount) })),
+          claimId: id,
+          plan: plan.map((l) => ({ dueOn: l.dueOn, amount: Number(l.amount.amount) })),
         })
       }),
   )

@@ -10,6 +10,7 @@ import {
   createFinancing,
   createSubscription,
   declareMovement,
+  accounts as listAccounts,
   listActors,
   Refusal,
   recordBalanceCheck,
@@ -44,9 +45,10 @@ async function call(userId: string, tool: string, args: Record<string, unknown>)
   const reply = (await client.callTool({ name: tool, arguments: args })) as {
     isError?: boolean
     content: { text: string }[]
+    _meta?: { code?: string }
   }
   const text = reply.content[0]!.text
-  return { isError: reply.isError ?? false, text, json: () => JSON.parse(text) }
+  return { isError: reply.isError ?? false, text, code: reply._meta?.code, json: () => JSON.parse(text) }
 }
 
 interface Row {
@@ -805,4 +807,346 @@ test('fix_movement answers a movement it cannot reach by a refusal, never an err
       assert.equal(reply.isError, true)
       assert.equal(reply.text, REFUSALS[code], `${action} ${movement}`)
     }
+})
+
+interface Outstanding {
+  claimId: string
+  debtor: string
+  owed: number
+  refunded: number
+  remaining: number
+  account: string
+  advancedOn: object
+  plan?: { dueOn: string; amount: number }[]
+  nextDueOn?: string
+  nextDueAmount?: number
+  late?: number
+}
+
+/** What a tool answers, once it was not refused. */
+async function answer<T>(userId: string, tool: string, args: Record<string, unknown> = {}): Promise<T> {
+  const reply = await call(userId, tool, args)
+  assert.equal(reply.isError, false, reply.text)
+  return reply.json() as T
+}
+
+const outstanding = (userId: string) => answer<Outstanding[]>(userId, 'list_outstanding_advances')
+
+/** Someone who paid 90 for Alex and Sam, who owe 30 and 20 of it. */
+async function paidForTwo() {
+  const shop = await atTheShop()
+  const { userId, spent } = shop
+  const shares = [
+    { from: 'Alex', amount: 30 },
+    { from: 'Sam', amount: 20 },
+  ]
+  const bill = { ...spent, amount: 90, note: 'dinner', expectedRefunds: shares }
+  const [line] = await declaring(userId, [bill], true)
+  const [alex, sam] = await outstanding(userId)
+  assert.ok(line?.movementId && alex && sam)
+  /** An income of this amount from Alex, on that claim or on none. */
+  const received = (amount: number, claimId?: string) => ({
+    ...{ type: 'income', date: '2026-03-10', amount, account: 'Courant', actor: 'Alex' },
+    ...(claimId && { claimId }),
+  })
+  return { ...shop, expense: line.movementId, alex, sam, received }
+}
+
+test('list_outstanding_advances says a plan, what comes next and what is late only when there is one', async () => {
+  const { userId, expense, alex, sam, received } = await paidForTwo()
+  const person = await contextFor(userId)
+  const [account] = await listAccounts(person, {})
+  await createFinancing(person, {
+    label: 'Canapé',
+    actor: { name: 'Meubles', create: true },
+    accountId: account!.id,
+    totalAmount: '300',
+    installmentsTotal: 3,
+    firstDueOn: '2026-04-01',
+    refundShares: [{ debtor: { name: 'Paul', create: true }, amount: '100', perOccurrence: false }],
+  })
+  await declaring(userId, [received(12.5, alex.claimId)])
+  await answer(userId, 'manage_claims', {
+    claimId: alex.claimId,
+    action: 'plan',
+    lines: [
+      { dueOn: '2026-03-20', amount: 15 },
+      { dueOn: '2099-01-01', amount: 15 },
+    ],
+  })
+  await answer(userId, 'manage_claims', {
+    claimId: sam.claimId,
+    action: 'plan',
+    lines: [{ dueOn: '2099-01-01', amount: 20 }],
+  })
+  const onTheBill = {
+    movementId: expense,
+    date: '2026-03-01',
+    paidTo: 'Quincaillerie',
+    paid: 90,
+    note: 'dinner',
+  }
+  const claims = await outstanding(userId)
+  const sofa = claims[2]
+  assert.deepEqual(claims, [
+    {
+      ...{ claimId: alex.claimId, debtor: 'Alex', owed: 30, refunded: 12.5, remaining: 17.5 },
+      ...{ account: 'Courant', advancedOn: onTheBill },
+      plan: [
+        { dueOn: '2026-03-20', amount: 15 },
+        { dueOn: '2099-01-01', amount: 15 },
+      ],
+      ...{ nextDueOn: '2026-03-20', nextDueAmount: 2.5, late: 2.5 },
+    },
+    {
+      ...{ claimId: sam.claimId, debtor: 'Sam', owed: 20, refunded: 0, remaining: 20 },
+      ...{ account: 'Courant', advancedOn: onTheBill },
+      plan: [{ dueOn: '2099-01-01', amount: 20 }],
+      // On time: not said to be late by zero.
+      ...{ nextDueOn: '2099-01-01', nextDueAmount: 20 },
+    },
+    {
+      ...{ claimId: sofa?.claimId, debtor: 'Paul', owed: 100, refunded: 0, remaining: 100 },
+      account: 'Courant',
+      advancedOn: { financing: 'Canapé', commitmentId: idOfFinancing(sofa), total: 300 },
+    },
+  ])
+  const overview = await answer<{ outstandingAdvances: Outstanding[] }>(userId, 'get_overview')
+  assert.deepEqual(overview.outstandingAdvances, claims)
+})
+
+const idOfFinancing = (claim: Outstanding | undefined) =>
+  (claim?.advancedOn as { commitmentId?: string } | undefined)?.commitmentId
+
+test('manage_claims plans equal payments or those given, and forgets them', async () => {
+  const { userId, alex } = await paidForTwo()
+  const manage = (args: object) => answer<object>(userId, 'manage_claims', { claimId: alex.claimId, ...args })
+  assert.deepEqual(
+    await manage({ action: 'plan', count: 4, firstDueOn: '2026-01-15', periodUnit: 'week', periodCount: 2 }),
+    {
+      claimId: alex.claimId,
+      plan: ['2026-01-15', '2026-01-29', '2026-02-12', '2026-02-26'].map((dueOn) => ({ dueOn, amount: 7.5 })),
+    },
+  )
+  // The lines are the plan, whatever else is said with them.
+  const lines = [
+    { dueOn: '2026-04-02', amount: 10.01 },
+    { dueOn: '2026-04-01', amount: 19.99 },
+  ]
+  const both = { count: 3, firstDueOn: '2026-05-01', periodUnit: 'week', periodCount: 2 }
+  assert.deepEqual(await manage({ action: 'plan', lines, ...both }), { claimId: alex.claimId, plan: lines })
+  assert.deepEqual((await outstanding(userId))[0]?.plan, lines)
+  assert.deepEqual(await manage({ action: 'drop_plan' }), { claimId: alex.claimId, plan: [] })
+  assert.equal('plan' in (await outstanding(userId))[0]!, false)
+})
+
+test('manage_claims refuses an impossible plan in words, and keeps the one there is', async () => {
+  const { userId, alex } = await paidForTwo()
+  const plan = (args: object) =>
+    call(userId, 'manage_claims', { claimId: alex.claimId, action: 'plan', ...args })
+  assert.equal((await plan({ count: 2, firstDueOn: '2026-04-01' })).isError, false)
+  const before = await outstanding(userId)
+  const line = { dueOn: '2026-04-01', amount: 30 }
+  for (const [args, code] of [
+    [{ count: 2, firstDueOn: '2026-02-31' }, 'bad_day'],
+    [{ lines: [{ ...line, dueOn: '2026-02-31' }] }, 'bad_day'],
+    [
+      {
+        lines: [
+          { ...line, amount: 29.996 },
+          { ...line, amount: 0.004 },
+        ],
+      },
+      'bad_amount',
+    ],
+    [{ count: 1601, firstDueOn: '2026-04-01' }, 'schedule_too_long'],
+    [{ lines: Array(1601).fill(line) }, 'schedule_too_long'],
+    [{ count: 2, firstDueOn: '2026-04-01', periodCount: 121 }, 'bad_period'],
+    [{ count: 3, firstDueOn: '9999-12-01' }, 'bad_day'],
+    [{ lines: [{ ...line, amount: 29 }] }, 'schedule_sum_mismatch'],
+  ] as const) {
+    const reply = await plan(args)
+    const said = JSON.stringify(args).slice(0, 80)
+    assert.deepEqual([reply.isError, reply.text, reply.code], [true, REFUSALS[code], code], said)
+  }
+  assert.deepEqual(await outstanding(userId), before)
+})
+
+test('manage_claims asks for what a plan misses before it looks for the claim', async () => {
+  const { userId, alex } = await paidForTwo()
+  for (const args of [{}, { count: 3 }, { firstDueOn: '2026-04-01' }]) {
+    const reply = await call(userId, 'manage_claims', { claimId: alex.claimId, action: 'plan', ...args })
+    assert.deepEqual(
+      [reply.isError, reply.text],
+      [true, 'plan requires either lines, or count and firstDueOn.'],
+    )
+  }
+})
+
+test('a claim removed gives the incomes its refunds became, one written off keeps them', async () => {
+  const { userId, alex, sam, received } = await paidForTwo()
+  const paid = await declaring(userId, [received(10, alex.claimId), received(5, alex.claimId)])
+  const incomes = paid.map(({ movementId }) => movementId)
+  assert.deepEqual(await answer(userId, 'close_advance', { claimId: sam.claimId }), {
+    claimId: sam.claimId,
+    closed: true,
+  })
+  const removed = await answer<{ refundsBecameIncomes: string[] }>(userId, 'manage_claims', {
+    claimId: alex.claimId,
+    action: 'remove',
+  })
+  assert.deepEqual(
+    { ...removed, refundsBecameIncomes: removed.refundsBecameIncomes.toSorted() },
+    { claimId: alex.claimId, removed: true, refundsBecameIncomes: incomes.toSorted() },
+  )
+  assert.deepEqual(await outstanding(userId), [])
+  const { movements: refunds } = await answer<{ movements: Row[] }>(userId, 'list_movements', {
+    advances: 'refunds',
+  })
+  assert.deepEqual(refunds, [])
+  const { movements: writtenOff } = await answer<{ movements: { claims: { debtor: string }[] }[] }>(
+    userId,
+    'list_movements',
+    { advances: 'written_off' },
+  )
+  assert.deepEqual(
+    writtenOff.map(({ claims }) => claims.map(({ debtor }) => debtor)),
+    [['Sam']],
+  )
+})
+
+test('a claim nobody can reach is refused in words by each tool that takes one', async () => {
+  const { userId } = await atTheShop()
+  for (const [claimId, code] of [
+    ['the one of Alex', 'invalid_input'],
+    ['00000000-0000-4000-8000-000000000000', 'claim_not_found'],
+  ] as const)
+    for (const [tool, args] of ONE_CLAIM) {
+      const reply = await call(userId, tool, { claimId, ...args })
+      assert.deepEqual([reply.isError, reply.text, reply.code], [true, REFUSALS[code], code], tool)
+    }
+})
+
+/** Every way a tool names one claim. */
+const ONE_CLAIM = [
+  ['close_advance', {}],
+  ['manage_claims', { action: 'remove' }],
+  ['manage_claims', { action: 'drop_plan' }],
+  ['manage_claims', { action: 'plan', count: 2, firstDueOn: '2026-04-01' }],
+  ['manage_claims', { action: 'plan', lines: [{ dueOn: '2026-04-01', amount: 30 }] }],
+] as const
+
+test('the claims and the movements of someone else are those that do not exist', async () => {
+  const { userId, expense, alex, received } = await paidForTwo()
+  const [refund] = await declaring(userId, [received(10, alex.claimId)])
+  const read = async () => [await outstanding(userId), await movements(userId)]
+  const before = await read()
+
+  const other = await seedUser('user-2')
+  const person = await contextFor(other)
+  await createAccount(person, { name: 'Courant', behavior: 'payment', openedOn: '2026-01-01' })
+  for (const name of ['Alex', 'Quincaillerie']) await createActor(person, { name })
+  assert.deepEqual(await outstanding(other), [])
+  for (const [tool, args] of ONE_CLAIM) {
+    const reply = await call(other, tool, { claimId: alex.claimId, ...args })
+    assert.deepEqual(
+      [reply.isError, reply.code],
+      [true, 'claim_not_found'],
+      `${tool} ${JSON.stringify(args)}`,
+    )
+  }
+
+  const own = received(5)
+  const results = await declaring(other, [
+    own,
+    received(5, alex.claimId),
+    { ...own, refundsMovementId: expense },
+    own,
+  ])
+  assert.deepEqual(
+    results.map(({ ok, error }) => error ?? ok),
+    [true, REFUSALS.claim_not_found, REFUSALS.movement_not_found, true],
+  )
+  const income = results[0]?.movementId
+  for (const [movement, args, code] of [
+    [income, { claimId: alex.claimId }, 'claim_not_found'],
+    [income, { refundsMovementId: expense }, 'movement_not_found'],
+    [expense, { expectedRefunds: 'none' }, 'movement_not_found'],
+    [refund?.movementId, { claimId: 'none' }, 'movement_not_found'],
+    [refund?.movementId, { refundsMovementId: 'none' }, 'movement_not_found'],
+  ] as const) {
+    const reply = await call(other, 'fix_movement', { movement, action: 'correct', ...args })
+    assert.deepEqual([reply.isError, reply.text], [true, REFUSALS[code]], JSON.stringify(args))
+  }
+  assert.deepEqual(await read(), before)
+})
+
+test('declare_movements records the lines around the refunds it refuses, and says why of each', async () => {
+  const { userId, expense, alex, sam, received } = await paidForTwo()
+  const results = await declaring(userId, [
+    received(10, alex.claimId),
+    received(20.01, alex.claimId),
+    received(5, sam.claimId),
+    received(5, 'the one of Alex'),
+    { ...received(5, alex.claimId), refundsMovementId: 'the dinner' },
+    received(20, alex.claimId),
+    received(1, alex.claimId),
+    { ...received(1), refundsMovementId: expense },
+    received(1),
+  ])
+  assert.deepEqual(
+    results.map(({ ok, error }) => error ?? ok),
+    [
+      true,
+      REFUSALS.refund_above_share,
+      REFUSALS.refund_other_debtor,
+      REFUSALS.invalid_input,
+      REFUSALS.invalid_input,
+      true,
+      REFUSALS.refund_above_share,
+      REFUSALS.refund_above_share,
+      true,
+    ],
+  )
+})
+
+test('fix_movement takes a refund off its claim, and the rest of it is corrected all the same', async () => {
+  const { userId, expense, alex, received } = await paidForTwo()
+  const [line] = await declaring(userId, [received(10, alex.claimId)])
+  const movement = line?.movementId
+  const fix = (args: object) =>
+    answer<object>(userId, 'fix_movement', { movement, action: 'correct', ...args })
+  const left = async () => (await outstanding(userId)).find(({ debtor }) => debtor === 'Alex')?.remaining
+  assert.equal(await left(), 20)
+  assert.deepEqual(await fix({ claimId: 'none', amount: 12, date: '2026-03-11' }), {
+    ...{ movementId: movement, date: '2026-03-11', amount: 12, kind: 'income' },
+  })
+  assert.equal(await left(), 30)
+  await fix({ refundsMovementId: expense })
+  assert.equal(await left(), 18)
+  await fix({ refundsMovementId: 'none' })
+  assert.equal(await left(), 30)
+})
+
+test('list_outstanding_advances dates a purchase on a deferred card on the day it was made', async () => {
+  const { userId, spent } = await atTheShop()
+  const person = await contextFor(userId)
+  const [account] = await listAccounts(person, {})
+  await createCard(person, {
+    ...{ name: 'Gold', accountId: account!.id, expiryMonth: '2099-01', debitMode: 'deferred' },
+    ...{ statementDay: 25, debitDay: 27, statementShift: 'none', debitShift: 'none' },
+  })
+  const shared = { ...spent, card: 'Gold', expectedRefunds: [{ from: 'Alex', amount: 10 }] }
+  await declaring(userId, [shared], true)
+  const [row] = await answer<{ movements: { id: string; date: string }[] }>(userId, 'list_movements').then(
+    (listed) => listed.movements,
+  )
+  assert.equal(row?.date, '2026-03-27')
+  const [claim] = await outstanding(userId)
+  assert.deepEqual(claim?.advancedOn, {
+    movementId: row?.id,
+    date: '2026-03-01',
+    paidTo: 'Quincaillerie',
+    paid: 30,
+  })
 })
