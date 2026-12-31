@@ -438,6 +438,36 @@ test('an occurrence carries the share each person owes of it, at the rate it was
   assert.deepEqual(await owedOn({ movementIds: [SOFA_PAID] }), [])
 })
 
+test('shares of a whole occurrence in another currency never come to more than what was paid', async () => {
+  const ZOE = id(8)
+  await db()`insert into ledger.actor (id, user_id, name) values (${ZOE}, ${OWNER}, 'Zoe')`
+  /** What each owes once the occurrence is paid, of `billed` dollars that came to `paid` euros. */
+  const inEuros = async (shares: string[], paid: string, billed = '10') => {
+    await db()`delete from recoveries.advance_share where movement_id = ${CLOUD_PAID}`
+    await db()`update ledger.movement set amount = ${paid}, original_amount = ${billed} where id = ${CLOUD_PAID}`
+    await shareCommitment(CLOUD_IN_DOLLARS, [])
+    await shareCommitment(
+      CLOUD_IN_DOLLARS,
+      shares.map((amount, rank) => ofEach([LEA, MARC, ZOE, SHOP][rank]!, amount)),
+    )
+    const movement = await movementOf(CLOUD_PAID)
+    await inTransaction((tx) => createShares(tx, OWNER, CLOUD_IN_DOLLARS, movement))
+    return (await owedOn({ movementIds: [CLOUD_PAID] })).map(([, amount]) => amount)
+  }
+  // Each half is 4.265 €: both going up, they would come to 8.54.
+  assert.deepEqual(await inEuros(['5', '5'], '8.53'), ['4.27', '4.26'])
+  // Four times 2.135 €: two cents too many, taken from two shares.
+  assert.deepEqual(await inEuros(['2.5', '2.5', '2.5', '2.5'], '8.54'), ['2.14', '2.14', '2.13', '2.13'])
+  // The last one is owed a cent, and keeps it.
+  assert.deepEqual(await inEuros(['5', '4.99', '0.01'], '8.53'), ['4.27', '4.25', '0.01'])
+  // Nothing too much: each keeps its own rounding.
+  assert.deepEqual(await inEuros(['5', '4.9'], '8.53'), ['4.27', '4.18'])
+
+  // A cent does not split in two, and more was owed than what was billed.
+  await assert.rejects(inEuros(['5', '5'], '0.01'), refused('advance_amount_too_large'))
+  await assert.rejects(inEuros(['5', '5'], '8.53', '9.99'), refused('advance_amount_too_large'))
+})
+
 test('an occurrence paid less than what others owe of it is refused', async () => {
   await shareCommitment(PHONE, [ofEach(MARC, '15')])
   await db()`update ledger.movement set amount = 14.99 where id = ${PHONE_PAID}`

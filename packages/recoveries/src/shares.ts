@@ -334,16 +334,37 @@ export async function createShares(
   const shares = await ofEachOccurrence(tx, userId, commitmentId)
   if (shares.length === 0) return
   const { amount: paid, originalAmount } = movement
-  const inEuros = (amount: string) =>
-    originalAmount === null
-      ? amount
-      : amountOf(proportion(read(amount), wholeCents(read(paid)), wholeCents(read(originalAmount))))
+  const owed = originalAmount === null ? shares : inEuros(shares, read(paid), read(originalAmount))
   await setMovementShares(
     tx,
     userId,
     movement,
-    shares.map(({ debtorActorId, amount }) => ({ debtorActorId, amount: inEuros(amount) })),
+    owed.map(({ debtorActorId, amount }) => ({ debtorActorId, amount })),
   )
+}
+
+const CENT = read('0.01')
+
+/**
+ * What these shares of an amount billed in another currency come to in the euros it
+ * was paid in, each rounded on its own. Within what was billed, they may then still
+ * add up to more than what was paid: those cents are taken back, one a share from the
+ * last one, and never the only one a share has.
+ */
+function inEuros(shares: readonly SharesSaid[], paid: Money, billed: Money): SharesSaid[] {
+  const converted = shares.map(({ debtorActorId, amount }) => ({
+    debtorActorId,
+    amount: amountOf(proportion(read(amount), wholeCents(paid), wholeCents(billed))),
+  }))
+  if (compare(totalOf(shares), billed) > 0) return converted
+  let extra = wholeCents(subtract(totalOf(converted), paid))
+  for (const share of converted.toReversed()) {
+    if (extra <= 0) break
+    if (compare(read(share.amount), CENT) <= 0) continue
+    share.amount = amountOf(subtract(read(share.amount), CENT))
+    extra -= 1
+  }
+  return converted
 }
 
 async function ofEachOccurrence(tx: Executor, userId: string, commitmentId: string): Promise<ShareState[]> {
