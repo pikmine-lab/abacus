@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import { removeShare } from '@abacus/core/services/advances'
 import { correctMovement as correctMovementOfCore } from '@abacus/core/services/movements'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
@@ -18,6 +17,7 @@ import {
   movements,
   Refusal,
   recordBalanceCheck,
+  removeShare,
   reviseSchedule,
   settleCheckGap,
 } from '../index.ts'
@@ -72,6 +72,8 @@ async function paidOnce(name = 'Sofa') {
     }))
   return { id: commitment.id, movement: movement.id, checking: checking.id, lines }
 }
+type Paid = Awaited<ReturnType<typeof paidOnce>>
+type Line = Awaited<ReturnType<Paid['lines']>>[number]
 
 /** Waits until that many connections to this database wait for a lock. */
 async function waiting(wanted = 1): Promise<void> {
@@ -224,12 +226,12 @@ test('a share being removed waits for whoever corrects what paid it back, withou
   // As the correction of the income does: the income, then the share it pays back.
   await inTransaction(async (tx) => {
     await tx`select from ledger.movement where id = ${income.id} for no key update`
-    late = removeShare('first', share)
+    late = removeShare(person, { id: share })
     late.catch(() => {})
     await waiting()
     await tx`select from advance_share where id = ${share} for update nowait`
   })
-  assert.deepEqual(await late, [income.id])
+  assert.deepEqual(await late, { becameIncomes: [income.id] })
 })
 
 test('a movement whose line a revision drops meanwhile is not found by its correction', async () => {
@@ -257,45 +259,56 @@ test('a movement whose line a revision drops meanwhile is not found by its corre
   assert.equal((await lines()).length, 2)
 })
 
-test('a movement being deleted leaves its payment alone while the catch-up holds it', async () => {
-  const { id, movement } = await paidOnce()
-  let late: Promise<unknown> | undefined
-  // As the catch-up of the payments does: the movement first, then its payment.
-  await inTransaction(async (tx) => {
-    await tx`select from ledger.movement where id = ${movement} for key share`
-    late = deleteMovement(person, { id: movement })
-    late.catch(() => {})
-    await waiting()
-    await tx`
-      insert into commitments.payment (movement_id, commitment_id) values (${movement}, ${id})
-      on conflict (movement_id) do nothing
-    `
+for (const [how, gone] of Object.entries({
+  deleted: ({ movement }: Paid) => deleteMovement(person, { id: movement }),
+  'dropped by a revision': async ({ id, lines }: Paid) =>
+    reviseSchedule(person, { id, installments: (await lines()).slice(1) }),
+}))
+  test(`a movement being ${how} leaves its payment alone while the catch-up holds it`, async () => {
+    const paid = await paidOnce()
+    let late: Promise<unknown> | undefined
+    // As the catch-up of the payments does: the movement first, then its payment.
+    await inTransaction(async (tx) => {
+      await tx`select from ledger.movement where id = ${paid.movement} for key share`
+      late = gone(paid)
+      late.catch(() => {})
+      await waiting()
+      await tx`
+        insert into commitments.payment (movement_id, commitment_id) values (${paid.movement}, ${paid.id})
+        on conflict (movement_id) do nothing
+      `
+    })
+    await late
+    assert.deepEqual((await movements(person, {})).movements, [])
   })
-  await late
-  assert.deepEqual((await movements(person, {})).movements, [])
-})
 
-test('a revision that drops several paid lines takes their movements by ascending id', async () => {
-  const { id, lines } = await paidOnce()
-  await confirmOccurrence(person, { id })
-  const paid = async () =>
-    (await financingSchedule(person, { id })).installments.flatMap(({ movementId }) => movementId ?? [])
-  const [low, high] = (await paid()).toSorted()
-  const [first, second, last] = await lines()
-  // The contract in the other order than the ids.
-  if ((await paid())[0] === low) await reviseSchedule(person, { id, installments: [second!, first!, last!] })
-  assert.deepEqual(await paid(), [high, low])
+for (const [how, revised] of Object.entries({
+  drops: (lines: Line[]) => lines.slice(2),
+  corrects: (lines: Line[]) => lines.map((line) => ({ ...line, amount: '90' })),
+}))
+  test(`a revision that ${how} several paid lines takes their movements by ascending id`, async () => {
+    const { id, lines } = await paidOnce()
+    await confirmOccurrence(person, { id })
+    const paid = async () =>
+      (await financingSchedule(person, { id })).installments.flatMap(({ movementId }) => movementId ?? [])
+    const [low, high] = (await paid()).toSorted()
+    const [first, second, last] = await lines()
+    // The contract in the other order than the ids.
+    if ((await paid())[0] === low)
+      await reviseSchedule(person, { id, installments: [second!, first!, last!] })
+    assert.deepEqual(await paid(), [high, low])
 
-  let late: Promise<unknown> | undefined
-  await inTransaction(async (tx) => {
-    await tx`select from ledger.movement where id = ${low!} for no key update`
-    late = reviseSchedule(person, { id, installments: [last!] })
-    late.catch(() => {})
-    await waiting()
-    await tx`select from ledger.movement where id = ${high!} for no key update nowait`
+    const installments = revised(await lines())
+    let late: Promise<unknown> | undefined
+    await inTransaction(async (tx) => {
+      await tx`select from ledger.movement where id = ${low!} for no key update`
+      late = reviseSchedule(person, { id, installments })
+      late.catch(() => {})
+      await waiting()
+      await tx`select from ledger.movement where id = ${high!} for no key update nowait`
+    })
+    await late
   })
-  await late
-})
 
 test('a balance check being deleted waits for whoever holds it, without holding its adjustment', async () => {
   const { checking } = await paidOnce()

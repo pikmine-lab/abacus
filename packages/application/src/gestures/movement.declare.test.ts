@@ -428,6 +428,131 @@ test('an advance refunded on the spot writes what each person paid back too, on 
   )
 })
 
+test('what is left to pay back on the spot is what the incomes declared before did not', async () => {
+  const checking = await accountOf('Checking')
+  const lea = await createActor(person, { name: 'Lea' })
+  const early = await declared({
+    happenedOn: '2026-02-08',
+    amount: '10',
+    sourceActor: { id: lea.id },
+    targetAccountId: checking.id,
+  })
+  const dinner = await declared({
+    happenedOn: '2026-02-10',
+    amount: '50',
+    sourceAccountId: checking.id,
+    targetActor: { name: 'Restaurant', create: true },
+    refundShares: [{ debtor: { id: lea.id }, amount: '25' }],
+    refundedBy: [early.id],
+    refundedNow: true,
+  })
+  const refunds = (await movements(person, { advances: 'refunds' })).movements
+  assert.deepEqual(
+    refunds
+      .map(({ happenedOn, amount, refundsMovementId }) => [happenedOn, amount.amount, refundsMovementId])
+      .toSorted(),
+    [
+      ['2026-02-08', '10.00', dinner.id],
+      ['2026-02-10', '15.00', dinner.id],
+    ],
+  )
+})
+
+test('an income named with a share and an expense pays back the share', async () => {
+  const checking = await accountOf('Checking')
+  const lea = await createActor(person, { name: 'Lea' })
+  const spent = () =>
+    declared({
+      happenedOn: '2026-02-10',
+      amount: '50',
+      sourceAccountId: checking.id,
+      targetActor: { name: 'Restaurant', create: true },
+      refundShares: [{ debtor: { id: lea.id }, amount: '25' }],
+    })
+  const [dinner, lunch] = [await spent(), await spent()]
+  const [owed] = (await movements(person, { ids: [dinner.id] })).movements
+  const income = await declared({
+    happenedOn: '2026-02-12',
+    amount: '25',
+    sourceActor: { id: lea.id },
+    targetAccountId: checking.id,
+    refundsShareId: owed?.shares[0]?.id,
+    refundsMovementId: lunch.id,
+  })
+  assert.equal(income.refundsShareId, owed?.shares[0]?.id)
+})
+
+test('an income that pays an invoice feeds no reserve, whichever of the two is said last', async () => {
+  const checking = await accountOf('Checking')
+  const activity = await createActivity(userId, { name: 'Freelance', kind: 'business' })
+  const client = await createActor(person, { name: 'ACME' })
+  const invoice = await declareInvoice(userId, {
+    activityId: activity.id,
+    actorId: client.id,
+    issuedOn: '2026-02-01',
+    baseAmount: 100,
+  })
+  const { commitment } = await createSubscription(person, {
+    label: 'Gym',
+    actor: { name: 'Club', create: true },
+    accountId: checking.id,
+    amount: '30',
+    periodUnit: 'month',
+    firstDueOn: '2026-03-15',
+  })
+  const income = {
+    happenedOn: '2026-02-12',
+    amount: '40',
+    sourceActor: { id: client.id },
+    targetAccountId: checking.id,
+  }
+  const [paid, reserved] = [{ invoiceId: invoice.id }, { reservesCommitmentId: commitment.id }]
+  const refusedBoth = refusal('reserve_has_no_invoice')
+  await assert.rejects(declareMovement(person, { ...income, ...paid, ...reserved }), refusedBoth)
+  for (const [first, second] of [
+    [paid, reserved],
+    [reserved, paid],
+  ]) {
+    const { id } = await declared({ ...income, ...first })
+    await assert.rejects(correctMovement(person, { id, ...second }), refusedBoth)
+  }
+})
+
+test('of several faults, the same one is always told: who owes, what is paid back, then the rest', async () => {
+  const checking = await accountOf('Checking')
+  const [lea, marc] = [
+    await createActor(person, { name: 'Lea' }),
+    await createActor(person, { name: 'Marc' }),
+  ]
+  const nobody = '00000000-0000-4000-8000-000000000000'
+  const dinner = await declared({
+    happenedOn: '2026-02-10',
+    amount: '50',
+    sourceAccountId: checking.id,
+    targetActor: { name: 'Restaurant', create: true },
+    refundShares: [{ debtor: { id: lea.id }, amount: '25' }],
+  })
+  const [owed] = (await movements(person, { ids: [dinner.id] })).movements
+  const income = {
+    happenedOn: '2026-02-12',
+    amount: '25',
+    sourceActor: { id: marc.id },
+    targetAccountId: checking.id,
+  }
+  const faults = [
+    { refundShares: [{ debtor: { id: nobody }, amount: '5' }] },
+    { refundsShareId: owed?.shares[0]?.id },
+    { vatAmount: '30' },
+  ]
+  const { id } = await declared(income)
+  for (const code of ['actor_not_found', 'refund_other_debtor', 'vat_outside_amount'] as const) {
+    const said = Object.assign({}, ...faults)
+    await assert.rejects(declareMovement(person, { ...income, ...said }), refusal(code), code)
+    await assert.rejects(correctMovement(person, { id, ...said }), refusal(code), code)
+    faults.shift()
+  }
+})
+
 test('a movement said to be about no month counts in the month of its day', async () => {
   const checking = await accountOf('Checking')
   const movement = await declared({

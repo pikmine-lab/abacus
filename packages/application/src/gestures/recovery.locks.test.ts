@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
 import { DomainError } from '@abacus/core/domain/errors'
-import { setShareSchedule } from '@abacus/core/services/advances'
 import { closeDb, db, type Executor, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
@@ -17,6 +16,7 @@ import {
   deleteMovement,
   mergeActors,
   movements,
+  planShare,
   Refusal,
   recordBalanceCheck,
   settleCheckGap,
@@ -62,13 +62,14 @@ type Owed = { by: string; amount: string }[]
 const sharesOf = (owed: Owed) => owed.map(({ by, amount }) => ({ debtor: { id: by }, amount }))
 
 /** A dinner of 60, and who owes what of it. */
-async function dinner(owed: Owed = []) {
+async function dinner(owed: Owed = [], links: Links = {}) {
   const { movement } = await declareMovement(person, {
     happenedOn: '2026-03-01',
     amount: '60',
     sourceAccountId: checking,
     targetActor: { name: 'Restaurant', create: true },
     ...(owed.length > 0 && { refundShares: sharesOf(owed) }),
+    ...links,
   })
   return movement.id
 }
@@ -301,6 +302,22 @@ test('an expense deleted before what pays it back is tied to it is not found', a
   assert.equal((await read(income))?.refundsShareId, null)
 })
 
+test('an expense lowered is held against what others came to owe of it meanwhile', async () => {
+  const expense = await dinner([{ by: alex, amount: '40' }])
+  const outcomes = await crossed(
+    movementHeld(expense),
+    () =>
+      correctMovement(person, {
+        id: expense,
+        amount: '100',
+        refundShares: sharesOf([{ by: alex, amount: '80' }]),
+      }),
+    () => correctMovement(person, { id: expense, amount: '60' }),
+  )
+  assert.deepEqual(outcomes, ['done', 'advance_amount_too_large'])
+  assert.deepEqual(await owedOn(expense), [['Alex', '80.00', '0.00']])
+})
+
 /* V5: a share and the plan it is paid back on. */
 
 test('a plan always adds up to its share, whichever of the two is changed first', async () => {
@@ -308,7 +325,7 @@ test('a plan always adds up to its share, whichever of the two is changed first'
   for (const planFirst of [true, false]) {
     const expense = await dinner([{ by: alex, amount: '30' }])
     const share = await shareOn(expense)
-    const planned = () => setShareSchedule('first', share, { count: 2, firstDueOn: '2026-04-01' })
+    const planned = () => planShare(person, { id: share, count: 2, firstDueOn: '2026-04-01' })
     const lowered = () =>
       correctMovement(person, { id: expense, refundShares: sharesOf([{ by: alex, amount: '10' }]) })
     const [first, second] = planFirst ? [planned, lowered] : [lowered, planned]
@@ -341,6 +358,32 @@ test('an expense and the income that pays it back, tied from both sides at once,
     )
     await correctMovement(person, { id: income, refundsMovementId: null })
   }
+})
+
+test('two expenses declared at once with the same incomes, named in opposite orders, both go through', async () => {
+  const incomes = [await received(alex, '10'), await received(sam, '10')]
+  // The restaurant is known before: only the incomes are left to wait for.
+  await dinner()
+  const spent = (refundedBy: string[]) => () => dinner([], { refundedBy })
+  const held = async (tx: Executor) => {
+    for (const id of incomes) await movementHeld(id)(tx)
+  }
+  assert.deepEqual(await crossed(held, spent(incomes), spent(incomes.toReversed())), ['done', 'done'])
+})
+
+test('a merge takes the commitments before the shares, as every gesture does', async () => {
+  const club = (await createActor(person, { name: 'Club' })).id
+  const commitment = await gym()
+  const share = await shareOn(await dinner([{ by: club, amount: '30' }]))
+  let merge: Promise<unknown> | undefined
+  await inTransaction(async (tx) => {
+    await tx`select from commitments.commitment where id = ${commitment} for update`
+    merge = mergeActors(person, { keepId: alex, absorbedId: club })
+    merge.catch(() => {})
+    await waiting(1)
+    await tx`select from advance_share where id = ${share} for update nowait`
+  })
+  await merge
 })
 
 test('two people merged while a refund of one of them is corrected both go through', async () => {
