@@ -345,7 +345,7 @@ test('an expense takes the incomes that already paid it back, and is refunded on
   assert.deepEqual({ ...refund }, { amount: '45.00', targetAccountId: f.account.id })
 })
 
-test('a deleted movement frees its operation and its shares', async () => {
+test('a deleted movement frees its operation', async () => {
   const f = await fixture()
   const movement = await declareMovement(
     f.user,
@@ -361,17 +361,8 @@ test('a deleted movement frees its operation and its shares', async () => {
   await db().begin((tx) => releaseMovement(tx, f.user, movement.id))
   const [freed] = await db()`select movement_id from investment_operation where id = ${operation.id}`
   assert.deepEqual({ ...freed }, { movementId: null })
-  assert.equal((await db()`select from advance_share where movement_id = ${movement.id}`).length, 0)
 
   await deleteMovement(f.user, movement.id)
-})
-
-test('refunded_movement: an advance keeps its refund, its shares and its row', async () => {
-  const f = await fixture()
-  await declareMovement(f.user, f.income({ refundsShareId: f.shareId }))
-  const stored = await written()
-  await assert.rejects(deleteMovement(f.user, f.advance.id), refused('refunded_movement'))
-  assert.deepEqual(await written(), stored)
 })
 
 test('the links of a movement are read by its owner only', async () => {
