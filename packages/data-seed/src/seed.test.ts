@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, mock, test } from 'node:test'
-import { contextFor } from '@abacus/application'
+import { commitments, contextFor, financingSchedule, movements } from '@abacus/application'
 import { auth } from '@abacus/auth'
 import { db } from '@abacus/core/db'
 import { setupDb, teardownDb, truncateAll } from '../../core/test/helpers.ts'
@@ -102,6 +102,50 @@ test('the demo holds the commitment cases a screen is checked on', async () => {
     where c.user_id = ${userId} and e.type = 'account_changed' and e.occurred_on > ${TODAY}
   `
   assert.equal(move!.count, 1)
+})
+
+/** A commitment as the screens read it, ended or not, with the money received for it. */
+async function readNamed(userId: string, label: string) {
+  const person = await contextFor(userId)
+  const { commitments: all } = await commitments(person, { activeOnly: false })
+  const found = all.find((c) => c.label === label)
+  assert.ok(found?.reserve, `${label} is in the demo, with money received for it`)
+  return { person, commitment: found, reserve: found.reserve }
+}
+
+test('the demo holds a purchase paid in another order than its contract, partly with money received for it', async () => {
+  const { person, commitment, reserve } = await readNamed(await seedDemo(), 'Poêle à bois')
+
+  const { installments } = await financingSchedule(person, { id: commitment.id })
+  const paid = installments.filter((line) => line.movementId !== null).map((line) => line.dueOn)
+  assert.equal(paid.length, 3)
+  assert.equal(installments.length, 4)
+  assert.notDeepEqual(paid, paid.toSorted())
+  // It covers the first payment and not all three: which ones it covers depends on the order they are read in.
+  assert.equal(reserve.drawn.amount, reserve.received.amount)
+  assert.ok(Number(reserve.received.amount) < Number(commitment.progress!.paidAmount.amount))
+})
+
+test('the demo holds a cancelled subscription that leaves part of the money received for it', async () => {
+  const { commitment, reserve } = await readNamed(await seedDemo(), 'Cours de poterie')
+
+  assert.ok(commitment.cancelledOn)
+  assert.equal(reserve.releasedOn, commitment.cancelledOn)
+  assert.deepEqual([reserve.drawn.amount, reserve.remaining.amount], ['180.00', '60.00'])
+})
+
+test('the demo holds money received too late for a month already paid', async () => {
+  const { person, commitment } = await readNamed(await seedDemo(), 'Cours de guitare')
+
+  const { movements: lessons } = await movements(person, {
+    commitmentId: commitment.id,
+    sort: { field: 'date', direction: 'asc' },
+  })
+  // The first gift runs out after two months, and the second one arrives after the third.
+  assert.deepEqual(
+    lessons.slice(0, 5).map((lesson) => lesson.drawn?.amount ?? null),
+    ['30.00', '30.00', null, '30.00', '30.00'],
+  )
 })
 
 // The seed breaks whenever a domain rule it relies on changes; this is where

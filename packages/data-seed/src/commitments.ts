@@ -177,6 +177,30 @@ export async function commitments(userId: string, { accounts, categories, actors
     note: 'Cadeau pour la salle',
   })
 
+  // Guitar lessons the family pays for, in two gifts: the first ran out after
+  // two months, and the second came after a third one, which stays paid in full.
+  const guitarFirst = dayOfMonthAgo(5, 4)
+  const guitar = await subscription({
+    label: 'Cours de guitare',
+    actorId: await actor('École Do Majeur'),
+    categoryId: categories.outings,
+    amount: '30',
+    firstDueOn: guitarFirst,
+  })
+  for (const [monthsAgo, amount] of [
+    [5, '60'],
+    [2, '90'],
+  ] as const)
+    await declareMovement(person, {
+      happenedOn: dayOfMonthAgo(monthsAgo, 1),
+      amount,
+      sourceActor: { id: actors.family },
+      targetAccountId: accounts.checking,
+      reservesCommitmentId: guitar,
+      note: 'Pour les cours de guitare',
+    })
+  await confirmEach(person, guitar, dueDates(guitarFirst, 'month', 1, yesterday))
+
   // Cancelled three months ago: it closes the page, with its date.
   const magazineFirst = firstMonthlyDue(18)
   const cancelledOn = dayOfMonthAgo(3, 20)
@@ -189,6 +213,27 @@ export async function commitments(userId: string, { accounts, categories, actors
   })
   await confirmEach(person, magazine, dueDates(magazineFirst, 'month', 1, cancelledOn))
   await cancelCommitment(person, { id: magazine, effectiveOn: cancelledOn })
+
+  // Cancelled before the money given for it was spent: what is left became an
+  // income of that day.
+  const potteryFirst = dayOfMonthAgo(6, 6)
+  const pottery = await subscription({
+    label: 'Cours de poterie',
+    actorId: await actor('Atelier Terre Rouge'),
+    categoryId: categories.outings,
+    amount: '45',
+    firstDueOn: potteryFirst,
+  })
+  await declareMovement(person, {
+    happenedOn: dayOfMonthAgo(6, 2),
+    amount: '240',
+    sourceActor: { id: actors.family },
+    targetAccountId: accounts.checking,
+    reservesCommitmentId: pottery,
+    note: 'Pour les cours de poterie',
+  })
+  await confirmEach(person, pottery, dueDates(potteryFirst, 'month', 1, cancelledOn))
+  await cancelCommitment(person, { id: pottery, effectiveOn: cancelledOn })
 
   // A raise six months ago becomes the usual amount; a bonus three months ago
   // is a one-off, and stays one.
@@ -290,6 +335,33 @@ export async function commitments(userId: string, { accounts, categories, actors
     reservesCommitmentId: washer,
     note: 'Participation au lave-linge',
   })
+
+  // A stove whose contract states the balance due on delivery before the two
+  // deposits paid ahead of it. The family covered part of it, less than the
+  // three payments: which ones it covers depends on the order they are read in.
+  const stovePlan = [
+    { dueOn: dayOfMonthAgo(1, 11), amount: '900' },
+    { dueOn: dayOfMonthAgo(3, 11), amount: '400' },
+    { dueOn: dayOfMonthAgo(2, 11), amount: '400' },
+    { dueOn: addDays(TODAY, 20), amount: '300' },
+  ]
+  const stove = await financing({
+    label: 'Poêle à bois',
+    actorId: await actor('Les Poêles du Vallon'),
+    categoryId: categories.appliances,
+    installmentsTotal: stovePlan.length,
+    installments: stovePlan,
+    firstDueOn: dayOfMonthAgo(3, 11),
+  })
+  await declareMovement(person, {
+    happenedOn: dayOfMonthAgo(3, 8),
+    amount: '600',
+    sourceActor: { id: actors.family },
+    targetAccountId: accounts.checking,
+    reservesCommitmentId: stove,
+    note: 'Participation au poêle',
+  })
+  await confirmEach(person, stove, dueDates(dayOfMonthAgo(3, 11), 'month', 1, dayOfMonthAgo(1, 11)))
 
   const phoneFirst = dayOfMonthAgo(11, 14)
   const phone = await financing({
