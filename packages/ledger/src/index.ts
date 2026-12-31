@@ -30,7 +30,7 @@
  *   converts at a rate read before the transaction, which `rateNeedsOf` and
  *   `correctionRateNeeds` ask for. `settledMovements` gives some of them in the
  *   order they were paid, and `holdMovements` holds them before what is tied to
- *   them is read.
+ *   them is read, or before they are deleted.
  * - `listMovements` gives a selection of them a page at a time, in the order
  *   asked for, and `selectionTotals` what the whole selection adds up to.
  * - `createCard`, `editCard`, `deleteCard` and `listCards` keep the payment
@@ -43,10 +43,13 @@
  *
  * What a correction reads before it writes, it holds first, in one order
  * everywhere: the account or the balance check, then the card, then the
- * movement, then the statement. Whoever attaches something to a movement holds
- * its own rows before any of these, the commitment a movement paid and its
- * installments among them: a gesture that took the movement first would wait
- * for one that waits for it.
+ * movements by ascending id, then the statement. A gesture about several
+ * movements holds them all in one call to `holdMovements`, before it reads any.
+ *
+ * What another module attaches to a movement has its place in that order too:
+ * the commitment a movement paid and its installments come before all of these,
+ * the shares owed on it and paid back by it after all of them. A gesture that
+ * took them otherwise would wait for one that waits for it.
  *
  * This module depends on no other. What another one attaches to a movement or
  * to an actor is not read here.
