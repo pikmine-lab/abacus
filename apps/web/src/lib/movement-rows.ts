@@ -3,6 +3,7 @@ import {
   type Context,
   cards as cardsOf,
   categories as categoriesOf,
+  commitmentNames,
   listActors,
   movements as movementsOf,
 } from '@abacus/application'
@@ -69,6 +70,18 @@ export interface MovementRow {
   ghost: boolean
 }
 
+/** What the incomes among these movements pay back or were received for: two reads at most, however many there are. */
+async function tiedTo(context: Context, movements: MovementRead[]) {
+  const ids = [...new Set(movements.flatMap((m) => m.refundsMovementId ?? []))]
+  const [expenses, commitments] = await Promise.all([
+    ids.length > 0 ? movementsOf(context, { ids, limit: ids.length }).then((read) => read.movements) : [],
+    movements.some((m) => m.refundsCommitmentId ?? m.reservesCommitmentId)
+      ? commitmentNames(context, {}).then((read) => read.commitments)
+      : [],
+  ])
+  return { expenses, commitments }
+}
+
 export async function movementRows(
   context: Context,
   movements: MovementRead[],
@@ -84,7 +97,8 @@ export async function movementRows(
     named(names.categories),
     named(names.cards),
   ]
-  const labels = await refundLabels(context, movements, new Map(names.actors.map((a) => [a.id, a.name])))
+  const actorName = new Map(names.actors.map((a) => [a.id, a.name]))
+  const labels = await refundLabels(movements, await tiedTo(context, movements), actorName)
   return movements.map((m) => {
     const isTransfer = m.kind === 'transfer'
     const isIncome = m.kind === 'income'
