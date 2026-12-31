@@ -50,6 +50,7 @@ export const OWNED_TABLES = [
   'levy_nil_return',
   'investment_operation',
   'ledger.cash_entry',
+  'advance_share',
   'movement',
   'balance_check',
   'invoice',
