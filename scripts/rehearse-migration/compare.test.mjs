@@ -615,6 +615,71 @@ test('a ghost income reaches the list and not the analyses, each in the order of
   assert.ok('Net par mouvement' in gapsOf(compare(...wrong)))
 })
 
+test('each payment is held to its cent, in what it drew and in what its shares brought, though the sum stays', () => {
+  const gaps = [FIRST, SECOND].map((id) => `movement ${id}, utilisateur user-1`)
+  const drawn = (off) =>
+    threePayments({
+      incomes: { [FUNDING]: income(70, { funds: SOFA }) },
+      was: [60, 10, 0],
+      is: [10, 60, 0],
+      drawn: { was: [60, 10, 0], is: [10 + off, 60 - off, 0] },
+    })
+  // Each payment also has a share of its own, 5 of it back.
+  const refunded = (off) => {
+    const sides = threePayments({
+      claims: owedInAll(90),
+      incomes: {
+        [REFUND]: income(45, { share: ON_TOTAL }),
+        [MOVEMENT]: income(5, { share: 'of-first' }),
+        [PAYMENT]: income(5, { share: 'of-second' }),
+      },
+      was: [35, 20, 0],
+      is: [20, 35, 0],
+      drawn: NOT_LISTED,
+    })
+    const own = (id, amount) => bare({ refunded: euros(amount), shares: [{ id }] })
+    Object.assign(sides[0].people[0].returned, {
+      [FIRST]: own('of-first', 35),
+      [SECOND]: own('of-second', 20),
+    })
+    Object.assign(sides[1].people[0].returned, {
+      [FIRST]: own('of-first', 20 + off),
+      [SECOND]: own('of-second', 35 - off),
+    })
+    return sides
+  }
+  for (const sides of [drawn, refunded]) {
+    assert.deepEqual(gapsOf(compare(...sides(0.01))), {})
+    assert.deepEqual(gapsOf(compare(...sides(0.02)))['Net par mouvement']?.toSorted(), gaps.toSorted())
+  }
+})
+
+test('what covers a purchase paid out of order moves by a cent a payment, and no further', () => {
+  const figures = [
+    (c) => [c.reserve, 'drawn'],
+    (c) => [c.reserve, 'remaining'],
+    (c) => [c.coverage, 'covered'],
+    (c) => [c.coverage, 'ahead'],
+    (c) => [c.coverage.refunds, 'covered'],
+    (c) => [c.coverage.refunds, 'ahead'],
+  ]
+  for (const pick of figures)
+    for (const [amount, gaps] of [
+      ['9.98', {}],
+      ['9.97', { 'Réserves et couvertures': [`engagement ${SOFA}, utilisateur user-1`] }],
+    ]) {
+      const { old, now } = paidOutOfOrder()
+      for (const { people } of [old, now]) {
+        const sofa = people[0].commitments[1]
+        sofa.reserve = { received: '50.00', drawn: '10.00', remaining: '10.00', releasedOn: null }
+        sofa.coverage = { covered: '10.00', ahead: '10.00', refunds: { covered: '10.00', ahead: '10.00' } }
+      }
+      const [part, figure] = pick(now.people[0].commitments[1])
+      part[figure] = amount
+      assert.deepEqual(gapsOf(compare(old, now)), gaps)
+    }
+})
+
 test('a purchase paid out of order may cost a cent more or less by payment, and no more', () => {
   const twoCents = paidOutOfOrder()
   Object.assign(twoCents.person.nets, { [FIRST]: '16.67', [SECOND]: '0.01' })
