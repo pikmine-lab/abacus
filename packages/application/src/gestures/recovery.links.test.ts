@@ -5,6 +5,7 @@ import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
+  confirmOccurrence,
   contextFor,
   correctMovement,
   createAccount,
@@ -86,6 +87,24 @@ async function shareOf(expense: string, debtor: string): Promise<string> {
   const [movement] = (await movements(person, { ids: [expense] })).movements
   const share = movement?.shares.find(({ debtorActorId }) => debtorActorId === debtor)
   return share?.id ?? assert.fail('nothing is owed')
+}
+
+/** A sofa of 300 in three installments, and the share of its total that Lea owes. */
+async function sofa() {
+  const { commitment } = await createFinancing(person, {
+    label: 'Sofa',
+    actor: { id: shop },
+    accountId: account,
+    totalAmount: '300',
+    installmentsTotal: 3,
+    periodUnit: 'month',
+    firstDueOn: '2026-01-10',
+    refundShares: [{ debtor: { id: lea }, amount: '90', perOccurrence: false }],
+  })
+  const [claim] = await db()<{ id: string }[]>`
+    select id from recoveries.advance_share where commitment_id = ${commitment.id} and movement_id is null
+  `
+  return { id: commitment.id, share: claim?.id ?? assert.fail('nothing is owed on the total') }
 }
 
 /** What each income is tied to, as the tables say it, once checked that its movement says the same. */
@@ -221,27 +240,39 @@ test('a correction keeps, or takes away, what the movement alone said of an inco
 })
 
 test('what is owed on the total of a financing stands under a refund that its movement alone said', async () => {
-  const { commitment } = await createFinancing(person, {
-    label: 'Sofa',
-    actor: { id: shop },
-    accountId: account,
-    totalAmount: '300',
-    installmentsTotal: 3,
-    periodUnit: 'month',
-    firstDueOn: '2026-01-10',
-    refundShares: [{ debtor: { id: lea }, amount: '90', perOccurrence: false }],
-  })
-  const [claim] = await db()<{ id: string }[]>`
-    select id from recoveries.advance_share where commitment_id = ${commitment.id} and movement_id is null
-  `
-  const share = claim?.id ?? assert.fail('nothing is owed on the total')
+  const { id, share } = await sofa()
   const back = await received(lea, '30')
   await tiedAlone(back, { share })
   const owed = (amount: string) => ({
     refundShares: [{ debtor: { id: lea }, amount, perOccurrence: false }],
   })
-  await refused(editCommitment(person, { id: commitment.id, refundShares: null }), 'advance_has_refund')
-  await refused(editCommitment(person, { id: commitment.id, ...owed('20') }), 'advance_below_refunds')
-  await editCommitment(person, { id: commitment.id, ...owed('60') })
+  await refused(editCommitment(person, { id, refundShares: null }), 'advance_has_refund')
+  await refused(editCommitment(person, { id, ...owed('20') }), 'advance_below_refunds')
+  await editCommitment(person, { id, ...owed('60') })
   assert.deepEqual(await links(), { [back]: { share } })
+})
+
+test('what came back on the total of a financing counts when an installment is what is paid back', async () => {
+  const { id, share } = await sofa()
+  const { movement: installment } = await confirmOccurrence(person, { id })
+  const [back, spare] = [await received(lea, '30'), await received(lea, '90')]
+  await tiedAlone(back, { share })
+
+  await refused(received(lea, '90', { refundsMovementId: installment.id }), 'refund_above_share')
+  await refused(correct(spare, { refundsMovementId: installment.id }), 'refund_above_share')
+  await refused(correct(installment.id, { refundedBy: [spare] }), 'refund_above_share')
+
+  const rest = await received(lea, '60', { refundsMovementId: installment.id })
+  assert.deepEqual(await links(), { [back]: { share }, [rest]: { share } })
+})
+
+test('what came back on a share counts when another of its refunds is raised', async () => {
+  const share = await shareOf(await spent('90', owe(lea, '90')), lea)
+  const income = await received(lea, '30', { refundsShareId: share })
+  const back = await received(lea, '30')
+  await tiedAlone(back, { share })
+
+  await refused(correct(income, { amount: '90' }), 'refund_above_share')
+  await correct(income, { amount: '60' })
+  assert.deepEqual(await links(), { [income]: { share }, [back]: { share } })
 })

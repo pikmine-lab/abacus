@@ -14,6 +14,7 @@ import {
   recoveryGapsIn,
   roundedToCents,
   type StoredLinks,
+  sharesPaidBackBy,
   storedLinks,
   type UnpaidLink,
   unpaidCommitments,
@@ -148,7 +149,7 @@ export async function mirrorRecovery(
 
 /** What a gesture is about to change or to count in the recoveries. */
 interface Concerned {
-  /** Their own links, and what came back on the shares owed on them. */
+  /** Their own links, and what came back on the shares owed on them or paid back by them. */
   movementIds?: readonly (string | null | undefined)[]
   commitmentIds?: readonly string[]
   shareIds?: readonly (string | null | undefined)[]
@@ -173,6 +174,8 @@ export async function catchUpLinks(
 ): Promise<void> {
   const named = (ids: readonly (string | null | undefined)[]) => ids.filter((id) => typeof id === 'string')
   const concerned = { movementIds: named(movementIds), ids: named(shareIds) }
+  // An income that changes is counted with the other refunds of the share it already pays back.
+  concerned.ids.push(...(await sharesPaidBackBy(tx, concerned.movementIds)))
   const shares = await recoveries.sharesOn(tx, userId, { ...concerned, commitmentIds })
   const gaps = await recoveryGapsIn(tx, {
     movementIds: concerned.movementIds,

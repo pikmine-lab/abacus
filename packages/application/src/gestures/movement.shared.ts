@@ -182,8 +182,13 @@ export async function tie(
   said: SaidLinks,
   before?: ledger.LedgerMovement,
 ): Promise<MovementLinks> {
+  // An installment also reaches what is owed on the total of its financing.
+  const paid = said.refundsMovementId
+    ? await commitments.commitmentsPaidBy(sql, userId, [said.refundsMovementId])
+    : new Map<string, string>()
   await catchUpLinks(sql, userId, {
     movementIds: [movement.id, said.refundsMovementId],
+    commitmentIds: [...paid.values()],
     shareIds: [said.refundsShareId],
   })
   const invoiceId =

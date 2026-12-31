@@ -154,6 +154,16 @@ export async function recoveryGapsIn(
   return rows.map(({ userId, movementId, ...links }) => ({ userId, movementId, links }))
 }
 
+/** The shares these movements pay back, as their columns say it. */
+export async function sharesPaidBackBy(tx: Executor, movementIds: readonly string[]): Promise<string[]> {
+  if (movementIds.length === 0) return []
+  const rows = await tx<{ id: string }[]>`
+    select distinct refunds_share_id as id from ledger.movement
+    where id = any(${[...movementIds]}) and refunds_share_id is not null
+  `
+  return rows.map(({ id }) => id)
+}
+
 /** A movement tied to a commitment on its own row, and missing from the payments. */
 export interface UnpaidLink {
   userId: string
