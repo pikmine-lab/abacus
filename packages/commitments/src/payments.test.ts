@@ -377,6 +377,16 @@ test('the commitments some movements paid are held, and no other', async () => {
   })
 })
 
+test('a commitment the gesture names is held with those the movements paid, unless it is not theirs', async () => {
+  await inTransaction(async (tx) => {
+    await holdPaidBy(tx, STRANGER, [], TODAY, [RENT])
+    await holdPaidBy(tx, OWNER, [], TODAY, [undefined, null, id(999)])
+    assert.deepEqual(await free(), [RENT, SOFA, TRIP])
+    await holdPaidBy(tx, OWNER, [PAID], TODAY, [RENT])
+    assert.deepEqual(await free(), [TRIP])
+  })
+})
+
 test('several commitments are held by ascending id, whatever the order of the movements', async () => {
   await recordPayment(db(), OWNER, RENT, GROCERIES)
   const held = Promise.withResolvers<void>()
@@ -387,10 +397,10 @@ test('several commitments are held by ascending id, whatever the order of the mo
     await released.promise
   })
   await held.promise
-  const both = inTransaction((tx) => holdPaidBy(tx, OWNER, [PAID, GROCERIES], TODAY))
+  const both = inTransaction((tx) => holdPaidBy(tx, OWNER, [PAID, GROCERIES], TODAY, [TRIP]))
   try {
     await someoneWaits()
-    // The first one is not free: the second is not taken meanwhile.
+    // The first one is not free: the others are not taken meanwhile.
     assert.deepEqual(await free(), [SOFA, TRIP])
   } finally {
     released.resolve()

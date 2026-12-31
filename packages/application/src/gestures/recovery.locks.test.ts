@@ -5,6 +5,7 @@ import { closeDb, db, type Executor, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
+  confirmOccurrence,
   contextFor,
   correctBalanceCheck,
   correctMovement,
@@ -14,6 +15,7 @@ import {
   declareMovement,
   deleteBalanceCheck,
   deleteMovement,
+  editCommitment,
   mergeActors,
   movements,
   planShare,
@@ -477,3 +479,63 @@ for (const [how, takeAway] of Object.entries(takenAway)) {
       }
   })
 }
+
+/* The commitment an income is received for is held before any movement, with those the movements paid. */
+
+/** A gym whose first occurrence is paid, and an income of Alex, received for it or not. */
+async function paidGym({ reserved = false } = {}) {
+  const commitment = await gym()
+  const { movement } = await confirmOccurrence(person, { id: commitment })
+  const income = await received(alex, '10', reserved ? { reservesCommitmentId: commitment } : {})
+  return { commitment, expense: movement.id, income }
+}
+
+test('an income taken for a commitment while it pays back an occurrence of it is tied to the first one alone', async () => {
+  for (const reserveFirst of [true, false])
+    for (const from of ['income', 'expense']) {
+      const { commitment, expense, income } = await paidGym()
+      const kept = () => correctMovement(person, { id: income, reservesCommitmentId: commitment })
+      const paidBack = () =>
+        correctMovement(
+          person,
+          from === 'income'
+            ? { id: income, refundsMovementId: expense }
+            : { id: expense, refundedBy: [income] },
+        )
+      const [first, second] = reserveFirst ? [kept, paidBack] : [paidBack, kept]
+      assert.deepEqual(await crossed(movementHeld(income), first, second), ['done', 'reserve_or_refund'])
+      const after = await read(income)
+      assert.deepEqual(
+        [after?.reservesCommitmentId, after?.refundsMovementId],
+        reserveFirst ? [commitment, null] : [null, expense],
+      )
+    }
+})
+
+test('an income received for a commitment has its note corrected while it goes to an occurrence of it', async () => {
+  for (const notedFirst of [true, false]) {
+    const { expense, income } = await paidGym({ reserved: true })
+    const noted = () => correctMovement(person, { id: income, note: 'thanks' })
+    const moved = () =>
+      correctMovement(person, { id: income, reservesCommitmentId: null, refundsMovementId: expense })
+    const [first, second] = notedFirst ? [noted, moved] : [moved, noted]
+    assert.deepEqual(await crossed(movementHeld(income), first, second), ['done', 'done'])
+    const after = await read(income)
+    assert.deepEqual([after?.refundsMovementId, after?.note], [expense, 'thanks'])
+  }
+})
+
+test('an income declared for a commitment goes through while the commitment goes to the same new person', async () => {
+  const commitment = await gym()
+  const nina = { name: 'Nina', create: true }
+  const outcomes = await crossed(
+    (tx) => tx`select from ledger.account where id = ${checking} for update`,
+    () =>
+      declareMovement(person, {
+        ...incomeOf(alex, '10', { reservesCommitmentId: commitment }),
+        sourceActor: nina,
+      }),
+    () => editCommitment(person, { id: commitment, actor: nina }),
+  )
+  assert.deepEqual(outcomes, ['done', 'done'])
+})

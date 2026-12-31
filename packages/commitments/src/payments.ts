@@ -36,22 +36,29 @@ export async function recordPayment(
 
 /**
  * Holds the commitments these movements paid until the transaction ends, by
- * ascending id; nothing when they paid none. The movements are all those the
+ * ascending id; nothing when they paid none and none is named. The movements are all those the
  * gesture is about, what one of them pays back or is paid back by included: an
  * id it does not name is left out.
+ *
+ * `named` are the commitments the gesture names itself, such as the one an income
+ * is received for: all are held in one order. One that is missing or someone
+ * else's is left out, and refused by what reads it next.
  */
 export async function holdPaidBy(
   tx: Executor,
   userId: string,
   movementIds: readonly (string | null | undefined)[],
   on: CalendarDate,
+  named: readonly (string | null | undefined)[] = [],
 ): Promise<void> {
   const ids = movementIds.filter((id) => typeof id === 'string')
-  if (ids.length === 0) return
+  const own = named.filter((id) => typeof id === 'string')
+  if (ids.length + own.length === 0) return
   const paid = await tx<{ id: string }[]>`
     select c.id from commitments.commitment c
     where c.user_id = ${userId}
-      and c.id in (select commitment_id from commitments.payment where movement_id in ${tx(ids)})
+      and (c.id = any(${own})
+           or c.id in (select commitment_id from commitments.payment where movement_id = any(${ids})))
     order by c.id
   `
   for (const { id } of paid) await holdCommitment(tx, userId, id, on)

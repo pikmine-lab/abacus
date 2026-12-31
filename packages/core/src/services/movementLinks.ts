@@ -7,6 +7,7 @@ import { getActivity, soleActivityOfAccount } from '../db/datasources/catalog.ts
 import { keepCommitments } from '../db/datasources/commitmentLinks.ts'
 import { getInvoice, paidSoFar } from '../db/datasources/invoices.ts'
 import {
+  commitmentFedBy,
   detachOperation,
   type LinkFilters,
   linkedIds as linkedIdsDs,
@@ -146,6 +147,14 @@ export async function mirrorRecovery(
 ): Promise<void> {
   await writeLinks(tx, movementId, { refundsShareId, reservesCommitmentId })
 }
+
+/**
+ * The commitment an income was received for, for a gesture to hold before the income.
+ * Writing the row of a movement twice in a transaction makes Postgres check that its
+ * commitment is still there, and wait for whoever holds it. It goes away with the
+ * columns, after step 8 of issue #192.
+ */
+export { commitmentFedBy }
 
 /** What a gesture is about to change or to count in the recoveries. */
 interface Concerned {

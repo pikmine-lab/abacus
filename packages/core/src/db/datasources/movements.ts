@@ -164,6 +164,14 @@ export async function sharesPaidBackBy(tx: Executor, movementIds: readonly strin
   return rows.map(({ id }) => id)
 }
 
+/** The commitment a movement was received for, as its column says it; null for none, or someone else's movement. */
+export async function commitmentFedBy(sql: Executor, userId: string, id: string): Promise<string | null> {
+  const [row] = await sql<{ reservesCommitmentId: string | null }[]>`
+    select reserves_commitment_id from ledger.movement where user_id = ${userId} and id = ${id}
+  `
+  return row?.reservesCommitmentId ?? null
+}
+
 /** A movement tied to a commitment on its own row, and missing from the payments. */
 export interface UnpaidLink {
   userId: string

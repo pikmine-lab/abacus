@@ -66,7 +66,7 @@ export const declareMovement = defineGestureAtRates({
     const { refundsMovementId, refundShares, refundedBy = [] } = input
     // The commitments first: whoever deletes a movement that paid one holds it, then the movement.
     const paidWith = [refundsMovementId, ...refundedBy]
-    await holdPaidBy(sql, userId, paidWith, today)
+    await holdPaidBy(sql, userId, paidWith, today, [input.reservesCommitmentId])
     await ledger.holdMovements(sql, userId, paidWith)
     const actors = actorsNamed(sql, userId)
     const movement = await ledger.declareMovement(
