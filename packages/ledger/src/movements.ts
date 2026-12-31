@@ -524,17 +524,23 @@ export async function settledMovements(
  * corrects nor deletes them meanwhile, while something can still be tied to
  * them. An id that is absent, missing or someone else's is left out: what reads
  * it next refuses it.
+ *
+ * `toDelete` keeps anything from being tied to them as well, and waits for what is
+ * being tied: whoever is about to delete one releases all of it first, and what
+ * came after that would make the deletion fail, or wait for a gesture that waits
+ * for it.
  */
 export async function holdMovements(
   tx: Executor,
   userId: string,
   ids: readonly (string | null | undefined)[],
+  { toDelete = false }: { toDelete?: boolean } = {},
 ): Promise<void> {
   const named = ids.filter((id) => typeof id === 'string')
   if (named.length === 0) return
   await tx`
     select from ledger.movement where user_id = ${userId} and id = any(${named})
-    order by id for no key update
+    order by id ${toDelete ? tx`for update` : tx`for no key update`}
   `
 }
 
