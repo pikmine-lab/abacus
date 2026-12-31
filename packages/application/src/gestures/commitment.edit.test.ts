@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import { commitmentShares } from '@abacus/core/services/advances'
 import { createActivity, setActivityAccounts } from '@abacus/core/services/catalog'
 import { commitmentLinksOf } from '@abacus/core/services/commitmentLinks'
 import { declareAsset, listOperations } from '@abacus/core/services/investments'
 import { closeDb, db, inTransaction } from '@abacus/platform'
+import * as recoveries from '@abacus/recoveries'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
@@ -129,7 +129,7 @@ async function owedOn(on: { commitment: string } | { movement: string }) {
   const actors = new Map((await listActors(person, {})).actors.map(({ id, name }) => [id, name]))
   const rows =
     'commitment' in on
-      ? await commitmentShares(person.userId, [on.commitment])
+      ? await recoveries.sharesOn(db(), person.userId, { commitmentIds: [on.commitment] })
       : await db()<{ debtorActorId: string; amount: string; perOccurrence: boolean }[]>`
           select debtor_actor_id, amount, per_occurrence from advance_share
           where movement_id = ${on.movement} order by amount desc

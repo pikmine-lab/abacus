@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { after, afterEach, beforeEach, mock, test } from 'node:test'
-import { commitmentShares } from '@abacus/core/services/advances'
 import { createActivity } from '@abacus/core/services/catalog'
 import { commitmentLinksOf } from '@abacus/core/services/commitmentLinks'
 import { closeDb, db, inTransaction } from '@abacus/platform'
+import * as recoveries from '@abacus/recoveries'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
@@ -136,7 +136,7 @@ test('a subscription is given back whole, tied to its activity, with the actors 
   )
   assert.equal((await commitmentLinksOf(db(), person.userId)).get(commitment.id)?.activityId, activity.id)
   assert.deepEqual(
-    (await commitmentShares(person.userId, [commitment.id])).map((share) => [
+    (await recoveries.sharesOn(db(), person.userId, { commitmentIds: [commitment.id] })).map((share) => [
       share.debtorActorId,
       share.amount,
       share.perOccurrence,

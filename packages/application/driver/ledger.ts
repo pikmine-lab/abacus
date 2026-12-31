@@ -1,7 +1,6 @@
 import { resolveSort } from '@abacus/core/domain/sort'
 import { listActivities } from '@abacus/core/services/catalog'
 import { listInvoices } from '@abacus/core/services/invoices'
-import { correctMovement as unlinkRefund } from '@abacus/core/services/movements'
 import { spendingBreakdown } from '@abacus/core/services/reports'
 import { eur, type Steps } from '@abacus/use-case-language'
 import {
@@ -15,6 +14,7 @@ import {
   listActors,
   movements as movementsOf,
   preferences,
+  unlinkRefund,
 } from '../src/index.ts'
 import { DEFAULT_MOVEMENT_SORT, MOVEMENT_SORTS } from '../src/vocabulary.ts'
 import { type PreparationContext, refusalOf } from './context.ts'
@@ -202,10 +202,8 @@ export function ledgerSteps({ user, accountId, actorId }: PreparationContext): P
       await deleteMovement(await contextFor(user.id), { id })
     },
     async unlinkRefund(refund) {
-      await unlinkRefund(user.id, (await movementOf(user.id, refund)).id, {
-        refundsMovementId: null,
-        refundsShareId: null,
-      })
+      const { id } = await movementOf(user.id, refund)
+      await unlinkRefund(await contextFor(user.id), { movementId: id })
     },
     async readNetSpent({ payee, month }) {
       const context = await contextFor(user.id)

@@ -7,11 +7,13 @@ import {
   createSubscription,
   declareMovement,
   judgeSubscription,
+  movements,
+  openClaims,
+  planShare,
   Refusal,
+  refundShare,
 } from '@abacus/application'
 import { addPeriod } from '@abacus/core/domain/period'
-import { openClaims, setShareSchedule } from '@abacus/core/services/advances'
-import { refundShare } from '@abacus/core/services/movements'
 import { addDays, dayOfMonthAgo, daysAgo, firstMonthlyDue, TODAY } from './calendar.ts'
 import type { Cards } from './cards.ts'
 import type { Ledger } from './ledger.ts'
@@ -55,6 +57,17 @@ export async function commitments(userId: string, { accounts, categories, actors
     })
     return commitment.id
   }
+
+  /** What is still owed on the payments of a commitment, each occurrence apart. */
+  const owedOnPayments = async (commitmentId: string) => {
+    const paid = new Set((await movements(person, { commitmentId })).movements.map(({ id }) => id))
+    return (await openClaims(person, {})).claims.flatMap(({ id, movement }) =>
+      movement && paid.has(movement.id) ? { id, paidOn: movement.happenedOn } : [],
+    )
+  }
+  /** What is still owed on the total of a financing. */
+  const owedOnTotal = async (commitmentId: string) =>
+    (await openClaims(person, {})).claims.find(({ commitment }) => commitment?.id === commitmentId)!.id
 
   // Paid the day before it falls due, so the movement lands in the previous
   // month and the occurrence keeps the month it is about.
@@ -125,10 +138,9 @@ export async function commitments(userId: string, { accounts, categories, actors
   })
   await confirmEach(person, transit, dueDates(transitFirst, 'month', 1, yesterday))
   // Each month's half comes back on payday; the current month's is still owed.
-  for (const claim of await openClaims(userId)) {
-    if (claim.movement?.commitmentId !== transit) continue
-    const payday = `${claim.movement.happenedOn.slice(0, 8)}28`
-    if (payday <= yesterday) await refundShare(userId, claim.share.id, { on: payday })
+  for (const { id, paidOn } of await owedOnPayments(transit)) {
+    const payday = `${paidOn.slice(0, 8)}28`
+    if (payday <= yesterday) await refundShare(person, { id, on: payday })
   }
 
   for (const [label, actorId, amount, day, judgment] of [
@@ -389,15 +401,15 @@ export async function commitments(userId: string, { accounts, categories, actors
     refundShares: [{ debtor: { id: actors.nora }, amount: '900', perOccurrence: false }],
   })
   await confirmEach(person, laptop, dueDates(laptopFirst, 'month', 1, yesterday).slice(0, 3))
-  const laptopClaim = (await openClaims(userId)).find((c) => c.commitment?.id === laptop)!
-  await setShareSchedule(userId, laptopClaim.share.id, { count: 6, firstDueOn: dayOfMonthAgo(3, 15) })
+  const laptopClaim = await owedOnTotal(laptop)
+  await planShare(person, { id: laptopClaim, count: 6, firstDueOn: dayOfMonthAgo(3, 15) })
   for (const monthsAgo of [3, 2])
     await declareMovement(person, {
       happenedOn: dayOfMonthAgo(monthsAgo, 16),
       amount: '150',
       sourceActor: { id: actors.nora },
       targetAccountId: accounts.checking,
-      refundsShareId: laptopClaim.share.id,
+      refundsShareId: laptopClaim,
     })
 
   // A computer replaced after a claim: the insurer paid its indemnity at
@@ -413,8 +425,7 @@ export async function commitments(userId: string, { accounts, categories, actors
     firstDueOn: computerFirst,
     refundShares: [{ debtor: { id: actors.insurer }, amount: '1230', perOccurrence: false }],
   })
-  const indemnity = (await openClaims(userId)).find((c) => c.commitment?.id === computer)!
-  await refundShare(userId, indemnity.share.id, { on: dayOfMonthAgo(1, 2) })
+  await refundShare(person, { id: await owedOnTotal(computer), on: dayOfMonthAgo(1, 2) })
   await confirmEach(person, computer, dueDates(computerFirst, 'month', 1, yesterday))
 
   // An uneven plan written line by line, its first payment made. Jules owes a
@@ -430,6 +441,6 @@ export async function commitments(userId: string, { accounts, categories, actors
     refundShares: [{ debtor: { id: actors.jules }, amount: '90', perOccurrence: true }],
   })
   await confirmEach(person, kitchen, [kitchenPlan[0]!.dueOn])
-  const share = (await openClaims(userId)).find((c) => c.movement?.commitmentId === kitchen)!
-  await refundShare(userId, share.share.id, { on: daysAgo(20) })
+  const [share] = await owedOnPayments(kitchen)
+  await refundShare(person, { id: share!.id, on: daysAgo(20) })
 }

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import { openClaims } from '@abacus/core/services/advances'
 import { createActivity } from '@abacus/core/services/catalog'
 import { declareInvoice, listInvoices, settleInvoice } from '@abacus/core/services/invoices'
 import { closeDb, db, inTransaction } from '@abacus/platform'
@@ -15,6 +14,7 @@ import {
   listActors,
   mergeActors,
   movements,
+  openClaims,
   Refusal,
   type RefusalCode,
 } from '../index.ts'
@@ -220,6 +220,7 @@ test('two people owing on the same bill cannot be merged into one silently', asy
   )
   await bill('20', [sam], '10')
   await mergeActors(person, { keepId: lea.id, absorbedId: sam.id })
-  const owed = (await openClaims(person.userId)).filter((c) => c.share.debtorActorId === lea.id)
+  const { claims } = await openClaims(person, {})
+  const owed = claims.filter((c) => c.debtorActorId === lea.id)
   assert.equal(owed.length, 2)
 })

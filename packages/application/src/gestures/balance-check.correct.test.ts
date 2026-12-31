@@ -3,7 +3,6 @@ import { after, beforeEach, test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createActivity } from '@abacus/core/services/catalog'
 import { declareInvoice } from '@abacus/core/services/invoices'
-import { refundShare } from '@abacus/core/services/movements'
 import * as ledger from '@abacus/ledger'
 import { type CalendarDate, closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
@@ -20,6 +19,7 @@ import {
   Refusal,
   type RefusalCode,
   recordBalanceCheck,
+  refundShare,
   settleCheckGap,
 } from '../index.ts'
 
@@ -189,7 +189,7 @@ test('an adjustment someone paid back stays, and so does its check', async () =>
   const [share] = await db()<
     [{ id: string }]
   >`select id from advance_share where movement_id = ${adjustmentId}`
-  await refundShare('first', share.id, { amount: 15, on: '2026-04-02' })
+  await refundShare(me, { id: share.id, amount: '15', on: '2026-04-02' })
   const stored = await written()
   await assert.rejects(correctBalanceCheck(me, { id, declaredBalance: '0' }), refusal('refunded_movement'))
   await assert.rejects(deleteBalanceCheck(me, { id }), refusal('refunded_movement'))

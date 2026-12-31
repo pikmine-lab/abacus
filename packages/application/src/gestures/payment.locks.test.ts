@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import { correctMovement as correctMovementOfCore } from '@abacus/core/services/movements'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
@@ -20,6 +19,7 @@ import {
   removeShare,
   reviseSchedule,
   settleCheckGap,
+  unlinkRefund,
 } from '../index.ts'
 
 /*
@@ -136,7 +136,7 @@ async function takeAsRefund(id: string, checking: string) {
 /** Says that it pays that expense back no more. */
 async function letGoAsRefund(id: string, checking: string) {
   await (await takeAsRefund(id, checking))()
-  return () => correctMovementOfCore('first', id, { refundsMovementId: null })
+  return () => unlinkRefund(person, { movementId: id })
 }
 
 for (const [what, prepare] of [

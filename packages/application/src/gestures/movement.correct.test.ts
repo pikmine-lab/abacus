@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import { openClaims } from '@abacus/core/services/advances'
 import { createActivity } from '@abacus/core/services/catalog'
-import { refundShare } from '@abacus/core/services/movements'
 import { flowTotals } from '@abacus/core/services/reports'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
@@ -21,8 +19,10 @@ import {
   financingSchedule,
   listActors,
   movements,
+  openClaims,
   Refusal,
   type RefusalCode,
+  refundShare,
   reopenAccount,
 } from '../index.ts'
 
@@ -113,8 +113,8 @@ test('a correction names someone new, and gives who it created', async () => {
     ['Bakery', 'Alex'],
   )
   assert.equal(after.targetActorId, createdActors[0]?.id)
-  const [claim] = await openClaims(userId)
-  assert.equal(claim?.share.debtorActorId, createdActors[1]?.id)
+  const [claim] = (await openClaims(person, {})).claims
+  assert.equal(claim?.debtorActorId, createdActors[1]?.id)
 })
 
 test('a refused correction leaves the movement as it was, and none of the actors it had created', async () => {
@@ -209,17 +209,17 @@ test('a claim is correctable, unless a refund already contradicts the correction
 
   // The share was wrong, and so was the debtor.
   await corrected(advance.id, owedByOther('40'))
-  const [fixed] = await openClaims(userId)
+  const [fixed] = (await openClaims(person, {})).claims
   assert.ok(fixed)
-  assert.equal(fixed.share.debtorActorId, other.id)
-  assert.equal(fixed.share.amount, '40.00')
+  assert.equal(fixed.debtorActorId, other.id)
+  assert.equal(fixed.amount.amount, '40.00')
 
   // Never more than what left the account.
   await refused(owedByOther('140'), 'advance_amount_too_large')
   // Not even by correcting the expense below its shares.
   await refused({ amount: '30' }, 'advance_amount_too_large')
 
-  await refundShare(userId, fixed.share.id, { amount: 40, on: '2026-08-21' })
+  await refundShare(person, { id: fixed.id, amount: '40', on: '2026-08-21' })
 
   // What came back is a fact: the claim cannot be dropped under it, nor shrunk
   // below it.

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import { openClaims } from '@abacus/core/services/advances'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
@@ -15,6 +14,7 @@ import {
   deleteMovement,
   financingSchedule,
   movements,
+  openClaims,
   Refusal,
   type RefusalCode,
 } from '../index.ts'
@@ -30,7 +30,6 @@ const empty = () =>
 
 let person: Context
 let stranger: Context
-let userId: string
 
 beforeEach(async () => {
   await empty()
@@ -40,7 +39,6 @@ beforeEach(async () => {
     `
   person = await contextFor('first')
   stranger = await contextFor('second')
-  userId = person.userId
 })
 after(async () => {
   await empty()
@@ -83,9 +81,9 @@ test('a movement can be deleted unless a refund points at it', async () => {
 
 test('what the deleted movement was owed goes with it', async () => {
   const { movement } = await advance()
-  assert.equal((await openClaims(userId)).length, 1)
+  assert.equal((await openClaims(person, {})).claims.length, 1)
   await deleteMovement(person, { id: movement.id })
-  assert.deepEqual(await openClaims(userId), [])
+  assert.deepEqual((await openClaims(person, {})).claims, [])
 })
 
 /** A financing of 300 in three lines from January 5th, 2026. */
@@ -158,5 +156,5 @@ test('what is not a movement of the person is not found, and stays', async () =>
   )
   await assert.rejects(deleteMovement(person, { id: 'not an id' }), refusal('invalid_input'))
   assert.equal((await movements(person, {})).movements.length, 1)
-  assert.equal((await openClaims(userId)).length, 1)
+  assert.equal((await openClaims(person, {})).claims.length, 1)
 })

@@ -1,6 +1,12 @@
-import { closeAccount, contextFor, decimalText, declareMovement } from '@abacus/application'
-import { closeShare, openClaims } from '@abacus/core/services/advances'
-import { refundShare } from '@abacus/core/services/movements'
+import {
+  closeAccount,
+  closeShare,
+  contextFor,
+  decimalText,
+  declareMovement,
+  openClaims,
+  refundShare,
+} from '@abacus/application'
 import {
   addDays,
   amountBetween,
@@ -84,15 +90,16 @@ export async function everyday(userId: string, { accounts, categories, actors }:
 
   // The claim a person holds on an expense, to pay back or write off.
   const claimOn = async (movementId: string, debtor: string) =>
-    (await openClaims(userId)).find((c) => c.movement?.id === movementId && c.share.debtorActorId === debtor)!
-      .share.id
+    (await openClaims(person, {})).claims.find(
+      (claim) => claim.movement?.id === movementId && claim.debtorActorId === debtor,
+    )!.id
 
   // A dinner and a concert shared with a friend: the dinner was paid back, the
   // concert is still owed and leads the movements screen.
   const repaid = await spend(dayOfMonthAgo(2, 6), actors.bistro, categories.restaurants, 96, {
     refundShares: [{ debtor: { id: actors.friend }, amount: '48' }],
   })
-  await refundShare(userId, await claimOn(repaid.id, actors.friend), { on: dayOfMonthAgo(2, 19) })
+  await refundShare(person, { id: await claimOn(repaid.id, actors.friend), on: dayOfMonthAgo(2, 19) })
   await spend(daysAgo(12), actors.concert, categories.outings, 120, {
     refundShares: [{ debtor: { id: actors.friend }, amount: '60' }],
   })
@@ -102,8 +109,8 @@ export async function everyday(userId: string, { accounts, categories, actors }:
     refundShares: [{ debtor: { id: actors.friend }, amount: '32' }],
   })
   const forgivenClaim = await claimOn(forgiven.id, actors.friend)
-  await refundShare(userId, forgivenClaim, { amount: 16, on: dayOfMonthAgo(3, 20) })
-  await closeShare(userId, forgivenClaim)
+  await refundShare(person, { id: forgivenClaim, amount: '16', on: dayOfMonthAgo(3, 20) })
+  await closeShare(person, { id: forgivenClaim })
 
   // A birthday dinner for four, paid at once: each guest owes a share and pays
   // it back in their own time. Nora paid the next day, Jules transferred
@@ -115,9 +122,10 @@ export async function everyday(userId: string, { accounts, categories, actors }:
       { debtor: { id: actors.jules }, amount: '46' },
     ],
   })
-  await refundShare(userId, await claimOn(birthday.id, actors.nora), { on: dayOfMonthAgo(1, 10) })
-  await refundShare(userId, await claimOn(birthday.id, actors.jules), {
-    amount: 23,
+  await refundShare(person, { id: await claimOn(birthday.id, actors.nora), on: dayOfMonthAgo(1, 10) })
+  await refundShare(person, {
+    id: await claimOn(birthday.id, actors.jules),
+    amount: '23',
     on: dayOfMonthAgo(1, 15),
   })
 
