@@ -227,7 +227,7 @@ export async function untie(tx: Executor, userId: string, movementId: string): P
  * with a deferred card, or today for a financing.
  *
  * Refuses with `claim_not_found`, and with `advance_settled` once nothing is left to
- * pay back. What the income may bring is for `tieIncome`.
+ * pay back, whatever amount is said. What the income may bring is for `tieIncome`.
  */
 export async function refundDefaults(
   tx: Executor,
@@ -239,7 +239,7 @@ export async function refundDefaults(
   const share = await shareOf(tx, userId, shareId)
   const left = subtract(read(share.amount), read(share.refunded))
   const received = amount ?? amountOf(left)
-  if (compare(read(received), NOTHING) <= 0)
+  if (compare(left, NOTHING) <= 0 || compare(read(received), NOTHING) <= 0)
     throw new Refusal('advance_settled', 'This share has already been refunded in full')
   const [advance] = share.movementId ? await getMovements(tx, userId, [share.movementId]) : []
   return {

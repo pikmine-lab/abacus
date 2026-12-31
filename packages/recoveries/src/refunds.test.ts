@@ -477,11 +477,12 @@ test('a refund of the total of a financing lands today, on the account it hits t
   })
 })
 
-test('a share back in full has nothing left to refund, and neither has an amount of nothing', async () => {
+test('a share back in full has nothing left to refund, whatever amount is said, and neither has an amount of nothing', async () => {
   for (const amount of ['0', '-5'])
     await assert.rejects(defaults(LEA_ON_DINNER, { amount }), refused('advance_settled'), amount)
   await tie(await written({ amount: 30 }), { refund: { shareId: LEA_ON_DINNER } })
-  await assert.rejects(defaults(LEA_ON_DINNER), refused('advance_settled'))
+  for (const said of [{}, { amount: '30' }])
+    await assert.rejects(defaults(LEA_ON_DINNER, said), refused('advance_settled'))
   await db()`update recoveries.advance_share set amount = 10 where id = ${LEA_ON_DINNER}`
   await assert.rejects(defaults(LEA_ON_DINNER), refused('advance_settled'))
 })
@@ -574,6 +575,11 @@ const refund = (shareId: string) => async (tx: Executor) => {
   )
   return await tieIncome(tx, OWNER, income, { refund: { shareId } }, { paysInvoice: false })
 }
+
+test('a share refunded twice at once is back in full, and the second refund says so', TIMEOUT, async () => {
+  refusedBy(await meanwhile(refund(LEA_ON_DINNER), refund(LEA_ON_DINNER)), 'advance_settled')
+  assert.deepEqual(await owedOn(DINNER), [[LEA, '30.00', '30.00']])
+})
 
 test('an expense is not deleted under the refund that arrives meanwhile', TIMEOUT, async () => {
   const deletion = async (tx: Executor) => {
