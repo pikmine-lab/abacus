@@ -10,7 +10,7 @@ import { RowMenu } from '@/components/row-menu'
 import { Button } from '@/components/ui/button'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { closeShareAction, planShareAction, refundShareAction } from '@/lib/actions/movements'
+import { closeShareAction, planShareAction, refundShareAction } from '@/lib/actions/shares'
 import { useFormat } from '@/lib/format'
 
 /** One person's claim on one thing advanced, as the action card reads it. */
