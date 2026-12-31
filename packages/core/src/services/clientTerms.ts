@@ -1,14 +1,14 @@
 import * as commitments from '@abacus/commitments'
 import { actorOf } from '@abacus/ledger'
+import { reassignDebtor } from '@abacus/recoveries'
 import { compact, type Executor } from '../db/client.ts'
 import {
   actorsByIds,
   countInheritingMovements,
   getActor,
-  reassignActorReferences,
+  reassignInvoices,
   updateActorRow,
 } from '../db/datasources/actors.ts'
-import { sharedObjects } from '../db/datasources/advances.ts'
 import { getActivity } from '../db/datasources/catalog.ts'
 import { DomainError, throughModule } from '../domain/errors.ts'
 import type { Actor } from '../domain/types.ts'
@@ -104,14 +104,13 @@ export async function reassignActor(
   ])
   // Nothing to move: the ledger refuses this merge.
   if (keep.id === absorbed.id) return
-  // A person owes once on one thing: two shares of the merged pair on the
-  // same expense would become one, and adding up two shares that carry
-  // their own refunds is the person's call, not the merge's.
-  if ((await sharedObjects(tx, absorbed.id, keep.id)) > 0)
-    throw new DomainError(
-      'merge_shares_overlap',
-      `"${absorbed.name}" and "${keep.name}" both owe a share of the same advance: restate it as one share before merging`,
-    )
+  // The commitments before the shares, the order every gesture takes them in.
   await commitments.reassignActor(tx, userId, absorbed.id, keep.id)
-  await reassignActorReferences(tx, absorbed.id, keep.id)
+  await throughModule(() => reassignDebtor(tx, userId, absorbed.id, keep.id))
+  await reassignClient(tx, userId, absorbed.id, keep.id)
+}
+
+/** Gives the invoices issued to one actor to another, when the two turn out to be the same. */
+export async function reassignClient(tx: Executor, userId: string, from: string, to: string): Promise<void> {
+  await reassignInvoices(tx, userId, from, to)
 }

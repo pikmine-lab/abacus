@@ -11,19 +11,16 @@ export async function actorsByIds(tx: Executor, userId: string, ids: string[]): 
   return await tx<Actor[]>`select * from actor where user_id = ${userId} and id in ${tx(ids)}`
 }
 
-/**
- * Repoints what names an actor outside the modules, which move their own rows:
- * the ledger its movements and its aliases, the commitments theirs. Every table
- * that references an actor is in one of the three: a merge deletes the row, and
- * the database refuses what was forgotten.
- */
-export async function reassignActorReferences(
+/** The invoices of one actor go to another: the modules move what is theirs. */
+export async function reassignInvoices(
   tx: Executor,
+  userId: string,
   fromActorId: string,
   toActorId: string,
 ): Promise<void> {
-  await tx`update advance_share set debtor_actor_id = ${toActorId} where debtor_actor_id = ${fromActorId}`
-  await tx`update invoice set actor_id = ${toActorId} where actor_id = ${fromActorId}`
+  await tx`
+    update invoice set actor_id = ${toActorId} where user_id = ${userId} and actor_id = ${fromActorId}
+  `
 }
 
 export async function updateActorRow(

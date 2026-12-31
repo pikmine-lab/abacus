@@ -1,3 +1,4 @@
+import type { IncomeLinks } from '@abacus/recoveries'
 import type { AdvanceFilter, LevyDue, Movement } from '../../domain/types.ts'
 import type { Executor } from '../client.ts'
 
@@ -53,6 +54,14 @@ export interface LinkFilters {
   unlinked?: boolean
 }
 
+/** The filters that the columns of the movement answer, and what the module of the recoveries answered to the others. */
+export interface OwnLinkFilters extends Pick<LinkFilters, 'activityId' | 'commitmentId' | 'unlinked'> {
+  /** Lists of movements, each of which has to hold the ones kept. */
+  within: readonly (readonly string[])[]
+  /** The incomes that are money coming back, to leave out. */
+  returned: readonly string[] | null
+}
+
 /**
  * The movements that filters on links keep (`among`), or those they leave out
  * (`except`) when none of them says what it keeps: a movement has no link far
@@ -61,19 +70,16 @@ export interface LinkFilters {
 export async function linkedIds(
   sql: Executor,
   userId: string,
-  { activityId, commitmentId, advances, refundsShareIds, uncategorised, unlinked }: LinkFilters,
+  { activityId, commitmentId, within, returned, unlinked }: OwnLinkFilters,
 ): Promise<{ among: string[] } | { except: string[] } | null> {
   const kept = [
     activityId ? sql`and m.activity_id = ${activityId}` : null,
     commitmentId ? sql`and m.commitment_id = ${commitmentId}` : null,
-    advances ? advanceWhere(sql, advances) : null,
-    refundsShareIds ? sql`and m.refunds_share_id = any(${[...refundsShareIds]}::uuid[])` : null,
+    ...within.map((ids) => sql`and m.id = any(${[...ids]}::uuid[])`),
   ].filter((clause) => clause !== null)
   const leftOut = [
     activityId === null ? sql`or m.activity_id is not null` : null,
-    uncategorised || unlinked
-      ? sql`or m.refunds_share_id is not null or m.reserves_commitment_id is not null`
-      : null,
+    returned ? sql`or m.id = any(${[...returned]}::uuid[])` : null,
     unlinked ? sql`or m.invoice_id is not null` : null,
   ].filter((clause) => clause !== null)
   if (kept.length + leftOut.length === 0) return null
@@ -136,11 +142,8 @@ export async function writeLinks(
   tx: Executor,
   movementId: string,
   links: Partial<MovementLinks>,
-): Promise<Movement> {
-  const [movement] = await tx<Movement[]>`
-    update movement set ${tx(links)}, updated_at = now() where id = ${movementId} returning *
-  `
-  return movement!
+): Promise<void> {
+  await tx`update movement set ${tx(links)}, updated_at = now() where id = ${movementId}`
 }
 
 /** An amount as a two-decimal column keeps it, rounded by the database that would round it. */
@@ -149,26 +152,55 @@ export async function roundedToCents(tx: Executor, amount: string): Promise<stri
   return row.cents
 }
 
-/** Whether an income refunds one of the shares of a movement. */
-export async function hasRefunds(tx: Executor, movementId: string): Promise<boolean> {
-  const [row] = await tx<[{ refunded: boolean }]>`
-    select exists (
-      select 1 from movement r join advance_share s on s.id = r.refunds_share_id
-      where s.movement_id = ${movementId}
-    ) as refunded
-  `
-  return row.refunded
-}
-
 /** Holds a movement that is about to be deleted, until the transaction ends. */
 export async function holdMovement(tx: Executor, movementId: string): Promise<void> {
   await tx`select from ledger.movement where id = ${movementId} for update`
 }
 
-/** Takes away what points at a movement: its shares go, the operation it paid for stands without it. */
-export async function detachFromMovement(tx: Executor, movementId: string): Promise<void> {
-  await tx`delete from advance_share where movement_id = ${movementId}`
-  await tx`update investment_operation set movement_id = null, updated_at = now() where movement_id = ${movementId}`
+/** The investment operation a movement paid for stands without it. */
+export async function detachOperation(tx: Executor, userId: string, movementId: string): Promise<void> {
+  await tx`
+    update investment_operation set movement_id = null, updated_at = now()
+    where user_id = ${userId} and movement_id = ${movementId}
+  `
+}
+
+/** What the columns of a movement say an income is tied to, where the tables of the recoveries say something else. */
+export interface RecoveryGap {
+  userId: string
+  movementId: string
+  links: IncomeLinks
+}
+
+/**
+ * The gaps of every movement, or of these and of the incomes that pay these
+ * shares back, on either side. By ascending share, the order a gesture holds
+ * several of them in.
+ */
+export async function recoveryGapsIn(
+  tx: Executor,
+  named?: { movementIds: readonly string[]; shareIds?: readonly string[] },
+): Promise<RecoveryGap[]> {
+  const { movementIds = [], shareIds = [] } = named ?? {}
+  const rows = await tx<(IncomeLinks & { userId: string; movementId: string })[]>`
+    select m.user_id, m.id as movement_id, m.refunds_share_id, m.reserves_commitment_id
+    from ledger.movement m
+    left join recoveries.refund r on r.movement_id = m.id
+    left join recoveries.reserve_funding f on f.movement_id = m.id
+    where (m.refunds_share_id is distinct from r.share_id
+           or m.reserves_commitment_id is distinct from f.commitment_id)
+      ${
+        named
+          ? tx`and m.id in (
+              select unnest(${[...movementIds]}::uuid[])
+              union select id from ledger.movement where refunds_share_id = any(${[...shareIds]}::uuid[])
+              union select movement_id from recoveries.refund where share_id = any(${[...shareIds]}::uuid[])
+            )`
+          : tx``
+      }
+    order by m.refunds_share_id, m.id
+  `
+  return rows.map(({ userId, movementId, ...links }) => ({ userId, movementId, links }))
 }
 
 /** A movement tied to a commitment on its own row, and missing from the payments. */
@@ -220,29 +252,14 @@ export async function getMovement(tx: Executor, userId: string, id: string): Pro
   return movement
 }
 
-/**
- * Where an advanced expense stands across its shares, each read from the
- * refunds linked to it: open while one share is neither back nor written off;
- * written off when none is open and one was closed short; settled once every
- * share is back. `claimState` in the domain reads the same three cases off a
- * listed row, and the two must agree.
- */
-function advanceWhere(tx: Executor, filter: AdvanceFilter) {
-  if (filter === 'refunds') return tx`and m.refunds_share_id is not null`
-  const shareIs = (state: 'open' | 'written_off') => tx`
-    exists (
-      select 1 from advance_share s
-      where s.movement_id = m.id
-        and s.closed = ${state === 'written_off'}
-        and s.amount > coalesce((select sum(r.amount) from movement r where r.refunds_share_id = s.id), 0)
-    )
+/** Some movements, by id; what is missing or someone else's is left out. */
+export async function movementsById(
+  sql: Executor,
+  userId: string,
+  ids: readonly string[],
+): Promise<Map<string, Movement>> {
+  const rows = await sql<Movement[]>`
+    select * from movement where user_id = ${userId} and id = any(${[...ids]}::uuid[])
   `
-  const advanced = tx`exists (select 1 from advance_share s where s.movement_id = m.id)`
-  const state =
-    filter === 'open'
-      ? shareIs('open')
-      : filter === 'written_off'
-        ? tx`not ${shareIs('open')} and ${shareIs('written_off')}`
-        : tx`not ${shareIs('open')} and not ${shareIs('written_off')}`
-  return tx`and ${advanced} and ${state}`
+  return new Map(rows.map((movement) => [movement.id, movement]))
 }

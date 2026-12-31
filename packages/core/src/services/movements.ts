@@ -3,6 +3,7 @@ import {
   correctionRateNeeds,
   correctMovement as correctLedgerMovement,
   declareMovement as declareLedgerMovement,
+  holdMovements,
   rateNeedsOf as ledgerRateNeedsOf,
   type MovementEdit,
   type MovementInput,
@@ -245,6 +246,9 @@ export async function correctMovement(
       // The commitments first, as every gesture on a movement that paid one.
       const paidWith = [id, input.refundsMovementId, ...(input.refundedBy ?? [])]
       await holdPaidBy(tx, userId, paidWith, await currentDayOf(userId, tx))
+      // Then all the movements at once, before any is read: what this one is tied to,
+      // and what the expense it pays back is owed, stay as they are until the end.
+      await holdMovements(tx, userId, paidWith)
       const before = await getMovement(tx, userId, id)
       if (!before) throw new DomainError('movement_not_found', `No movement ${id} for this user`)
       const after = await throughModule(() => correctLedgerMovement(tx, userId, id, edit, rates))
