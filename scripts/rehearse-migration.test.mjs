@@ -73,8 +73,8 @@ async function backupWith(name, ...statements) {
   return file
 }
 
-/** This version of the repository, with one more migration. */
-function branchWith(name, sql) {
+/** This version of the repository, with one more migration, which may do nothing. */
+function branchWith(name, sql = '') {
   const copy = join(work, name)
   mkdirSync(copy)
   for (const folder of ['migrations', 'packages', 'scripts'])
@@ -501,21 +501,20 @@ const swapped = (labels) => {
   ]
 }
 
-/** The views giving what came back to the payments in the order they were made, no longer in that of the contract. */
-const IN_THE_ORDER_PAID = `
-  create function pg_temp.reorder(view text, before text, after text) returns void language plpgsql as $$
-  declare body text := pg_get_viewdef(view::regclass);
-  begin
-    if position(before in body) = 0 then raise exception 'the view does not say this'; end if;
-    execute format('create or replace view %s as %s', view::regclass, replace(body, before, after));
-  end $$;
-  select pg_temp.reorder('share_refund', 'prior."position" < fi."position"',
-    '(coalesce(pm.purchased_on, pm.happened_on), pm.created_at, pm.id)
-     < (coalesce(m.purchased_on, m.happened_on), m.created_at, m.id)');
-  select pg_temp.reorder('reserve_draw', 'COALESCE(fi."position", 0)', '0');`
+/** This version of the repository, giving what came back to the last payment of a purchase first. */
+function servingTheLastFirst() {
+  const copy = branchWith('last-first')
+  const rule = join(copy, 'packages/recoveries/src/attribution.ts')
+  const [inTurn, reversed] = ['a.rank - b.rank', 'b.rank - a.rank']
+  const code = readFileSync(rule, 'utf8')
+  assert.ok(code.includes(inTurn), 'the order of the payments is no longer said there')
+  writeFileSync(rule, code.replace(inTurn, reversed))
+  return copy
+}
 
-test('a purchase paid out of order costs its months otherwise: told apart, and the delivery goes', async () => {
-  const file = await backupWith(
+/** Two purchases paid in another order than their contract, and what came back does not cover them whole. */
+const paidOutOfOrder = () =>
+  backupWith(
     'reordered',
     ...swapped("'Lave-linge en 10 fois', 'Ordinateur pour Nora'"),
     // What was received no longer covers both payments, so their order says which one it covers.
@@ -528,8 +527,9 @@ test('a purchase paid out of order costs its months otherwise: told apart, and t
      update ledger.movement m set happened_on = paid.day, created_at = '2026-01-01'::timestamptz + n * interval '1 microsecond'
      from paid where m.id = paid.id and n <= 2`,
   )
-  const from = branchWith('order', IN_THE_ORDER_PAID)
-  const { code, output, last } = await rehearse(file, { from })
+
+test('a purchase paid out of order costs its months otherwise: told apart, and the delivery goes', async () => {
+  const { code, output, last } = await rehearse(await paidOutOfOrder())
   assert.equal(code, 0, output)
   assert.equal(last, 'Verdict : la livraison peut partir.')
   const apart = ' {2}à part, achat payé dans un autre ordre que son contrat'
@@ -543,10 +543,26 @@ test('a purchase paid out of order costs its months otherwise: told apart, and t
     new RegExp(`^Totaux mensuels : identique\\n${apart} : \\d mois\\n {4}\\d{4}-\\d{2} \\(cash\\), `, 'm'),
   )
 
-  // The same purchases, untouched by the branch: nothing to tell.
-  const untouched = await rehearse(file)
-  assert.equal(untouched.code, 0, untouched.output)
-  assert.doesNotMatch(untouched.output, /à part/)
+  // What was received covers every payment of this one, in any order: nothing to tell.
+  const covered = await rehearse(await backupWith('covered', ...swapped("'Lave-linge en 10 fois'")))
+  assert.equal(covered.code, 0, covered.output)
+  assert.doesNotMatch(covered.output, /à part/)
+})
+
+test('a version that gives what came back to the last payment first stops the delivery', async () => {
+  const sql = connect(seeded)
+  // What came back covers one of its three payments: the last one here, the first one when they are served in turn.
+  const paid = await sql`
+    select m.id from ledger.movement m join commitment c on c.id = m.commitment_id
+    where c.label = 'Ordinateur pour Nora' order by m.happened_on`
+  await sql.end()
+  assert.equal(paid.length, 3)
+
+  const { code, output, last } = await rehearse(await paidOutOfOrder(), { from: servingTheLastFirst() })
+  assert.equal(code, 1, output)
+  assert.match(last, REFUSED)
+  assert.ok(gapsUnder(output, 'Net par mouvement').includes(`movement ${paid[2].id}`), output)
+  assert.doesNotMatch(output, /à part, achat payé dans un autre ordre/)
 })
 
 test('shares, refunds and plans already over a rule are named, and the delivery goes', async () => {
@@ -580,13 +596,16 @@ test('shares, refunds and plans already over a rule are named, and the delivery 
 })
 
 test('figures the branch can no longer read stop the delivery, without the row the error quotes', async () => {
+  // The refunds, in the table of their module: the version in service only knows the column of the movement.
   const from = branchWith(
     'unreadable',
-    `create function quoted(t text) returns numeric language plpgsql as
+    `create function quoted(t text) returns uuid language plpgsql as
        $$ begin raise exception 'cannot read %', t; end $$;
-     create or replace view reserve_draw as
-       select id as movement_id, commitment_id, quoted(note)::numeric(14,2) as drawn, 0::numeric(14,2) as counted
-       from ledger.movement;`,
+     alter table recoveries.refund rename to refund_kept;
+     create view recoveries.refund as
+       select r.movement_id, quoted(a.name) as share_id
+       from recoveries.refund_kept r join ledger.movement m on m.id = r.movement_id
+       join ledger.actor a on a.id = m.source_actor_id;`,
   )
   const { code, output, last } = await rehearse(backup, { from })
   assert.equal(code, 1, output)
