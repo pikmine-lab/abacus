@@ -11,11 +11,13 @@ import {
   declareMovement,
   deleteMovement,
   getMovements,
+  holdMovements,
   type MovementEdit,
   type MovementInput,
   type RateLookup,
   rateNeedsOf,
   recordMovement,
+  settledMovements,
 } from './movements.ts'
 import { cardStatements, confirmStatement } from './statements.ts'
 
@@ -624,4 +626,109 @@ test('movements are read in the order they are asked for', async () => {
   const asked = [third.id, first.id, '00000000-0000-0000-0000-000000000000', second.id]
   assert.deepEqual(await getMovements(db(), OWNER, asked), [third, first, second])
   assert.deepEqual(await getMovements(db(), OWNER, []), [])
+})
+
+/** Says when a movement was entered, to the microsecond. */
+const enteredAt = (id: string, at: string) =>
+  db()`update ledger.movement set created_at = ${at}::text::timestamptz where id = ${id}`
+
+test('settled movements come in the order they were paid: the day of the purchase, then the entry, then the id', async () => {
+  const card = await deferredCard()
+  const bought = await declare(expense({ happenedOn: day('2026-09-09'), cardId: card.id }))
+  // Entered a microsecond apart, which a JavaScript date does not tell: their ids say the opposite.
+  const received = await declare(income({ amount: '1', ghost: true }))
+  const pair = [received, await declare(expense())].toSorted((a, b) => (a.id < b.id ? 1 : -1))
+  const [first, second] = [pair[0]!, pair[1]!]
+  await enteredAt(first.id, '2026-09-10 08:00:00.000001+00')
+  await enteredAt(second.id, '2026-09-10 08:00:00.000002+00')
+  const twins = [await declare(expense()), await declare(transfer())]
+  for (const { id } of twins) await enteredAt(id, '2026-09-10 09:00:00+00')
+  const [low, high] = twins.toSorted((a, b) => (a.id < b.id ? -1 : 1))
+
+  const settled = await settledMovements(
+    db(),
+    OWNER,
+    [high, second, low, first, bought].map((m) => m!.id),
+  )
+  assert.deepEqual(
+    settled.map(({ id, landed }) => [id, landed]),
+    [
+      // Paid first, and the last to reach the account, on the debit of its statement.
+      [bought.id, 5],
+      [first.id, 1],
+      [second.id, 2],
+      [low!.id, 3],
+      [high!.id, 4],
+    ],
+  )
+  assert.deepEqual(settled[0], {
+    id: bought.id,
+    kind: 'expense',
+    amount: '20.00',
+    ghost: false,
+    happenedOn: '2026-09-30',
+    paidOn: '2026-09-09',
+    landed: 5,
+  })
+  assert.deepEqual(
+    settled.find(({ id }) => id === received.id),
+    {
+      id: received.id,
+      kind: 'income',
+      amount: '1.00',
+      ghost: true,
+      happenedOn: '2026-09-10',
+      paidOn: '2026-09-10',
+      landed: received === first ? 1 : 2,
+    },
+  )
+})
+
+test('a settled movement that is missing or of someone else is left out', async () => {
+  const mine = await declare(expense())
+  const asked = [mine.id, '00000000-0000-0000-0000-000000000000']
+  assert.deepEqual(
+    (await settledMovements(db(), OWNER, asked)).map(({ id }) => id),
+    [mine.id],
+  )
+  assert.deepEqual(await settledMovements(db(), STRANGER, asked), [])
+  assert.deepEqual(await settledMovements(db(), OWNER, []), [])
+})
+
+test('movements held are corrected by nobody until the transaction ends, and can still be pointed at', async () => {
+  const { id } = await declareMovement(db(), OWNER, expense())
+  const order: string[] = []
+  const corrected = await meanwhile(
+    (tx) => holdMovements(tx, OWNER, [id, null, undefined, '00000000-0000-0000-0000-000000000000']),
+    async (tx) => {
+      const movement = await correctMovement(tx, OWNER, id, { note: 'lunch' })
+      order.push('corrected')
+      return movement
+    },
+    async () => {
+      // What a foreign key takes on the movement it points at.
+      await inTransaction((tx) => tx`select from ledger.movement where id = ${id} for key share nowait`)
+      order.push('released')
+    },
+  )
+  assert.deepEqual([order, corrected.note], [['released', 'corrected'], 'lunch'])
+})
+
+test('movements are held by ascending id, whatever order they are named in, and only those of the person', async () => {
+  const made = [await declare(expense()), await declare(expense())]
+  const [low, high] = made.map(({ id }) => id).toSorted()
+  await meanwhile(
+    (tx) => holdMovements(tx, OWNER, [low]),
+    async (tx) => {
+      await holdMovements(tx, OWNER, [high, low])
+      return 'both held'
+    },
+    // Were the other gesture holding it already, each would wait for the other.
+    (tx) => holdMovements(tx, OWNER, [high]),
+  )
+  await inTransaction(async (tx) => {
+    await holdMovements(tx, STRANGER, [low])
+    await holdMovements(tx, OWNER, [])
+    await inTransaction((other) => other`select from ledger.movement where id = ${low!} for update nowait`)
+  })
 })

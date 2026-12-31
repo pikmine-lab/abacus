@@ -28,7 +28,9 @@
  * - `declareMovement`, `correctMovement` and `deleteMovement` keep the money
  *   that moves; `getMovements` reads it back. A movement in a foreign currency
  *   converts at a rate read before the transaction, which `rateNeedsOf` and
- *   `correctionRateNeeds` ask for.
+ *   `correctionRateNeeds` ask for. `settledMovements` gives some of them in the
+ *   order they were paid, and `holdMovements` holds them before what is tied to
+ *   them is read.
  * - `listMovements` gives a selection of them a page at a time, in the order
  *   asked for, and `selectionTotals` what the whole selection adds up to.
  * - `createCard`, `editCard`, `deleteCard` and `listCards` keep the payment
@@ -117,11 +119,14 @@ export {
   declareMovement,
   deleteMovement,
   getMovements,
+  holdMovements,
   type MovementEdit,
   type MovementInput,
   type RateLookup,
   type RateNeed,
   rateNeedsOf,
+  type SettledMovement,
+  settledMovements,
 } from './movements.ts'
 export {
   type Account,
