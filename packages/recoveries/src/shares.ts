@@ -23,7 +23,7 @@ import {
 import { actorOf, holdMovements, type LedgerMovement } from '@abacus/ledger'
 import { type Executor, Refusal } from '@abacus/platform'
 import { NOTHING, read, wholeCents } from './cents.ts'
-import { type PlanLine, plansOf, type ShareState, shareOf, sharesOn } from './rows.ts'
+import { holdShares, type PlanLine, plansOf, type ShareState, shareOf, sharesOn } from './rows.ts'
 
 /**
  * Who owes what of an expense or of a commitment, when they said they would pay it
@@ -41,6 +41,10 @@ import { type PlanLine, plansOf, type ShareState, shareOf, sharesOn } from './ro
  * Shares may have been recorded above what their expense cost. They stay readable
  * and correctable: what they add up to is checked when they take more than they
  * did, or when what they are owed on costs less than it did.
+ *
+ * Whoever calls holds the expense or the commitment first, and with it the list of
+ * its shares and their amounts. What came back on a share and its plan are only
+ * certain once the share is held, which is done here, last.
  */
 
 /** Who owes a part of what was paid, and how much: in euros on an expense. */
@@ -139,7 +143,8 @@ function recordedAt(amount: string): string {
 
 /**
  * Makes the shares recorded on one thing those of a list, matched by who owes them:
- * one that stays keeps what came back on it and its plan.
+ * one that stays keeps what came back on it and its plan. They are held before
+ * either is read: a refund or a plan written meanwhile would go unseen.
  */
 async function restate(
   tx: Executor,
@@ -147,7 +152,7 @@ async function restate(
   on: { movementId: string } | { commitmentId: string },
   shares: readonly Said[],
 ): Promise<void> {
-  const recorded = await sharesOn(
+  const recorded = await holdShares(
     tx,
     userId,
     'movementId' in on ? { movementIds: [on.movementId] } : { commitmentIds: [on.commitmentId] },
@@ -391,13 +396,18 @@ async function incomesOf(tx: Executor, userId: string, shareId: string): Promise
  * ascending id, for their column to be emptied in the same transaction (see
  * index.ts). Its plan goes with it.
  *
- * Refuses with `claim_not_found`.
+ * Refuses with `claim_not_found`, and with `advance_has_refund` when a refund came
+ * meanwhile: whoever dropped the share did not know of it.
  */
 export async function removeShare(tx: Executor, userId: string, id: string): Promise<string[]> {
   // The incomes before the share, as the correction of one of them takes both.
-  await holdMovements(tx, userId, await incomesOf(tx, userId, id))
+  const held = await incomesOf(tx, userId, id)
+  await holdMovements(tx, userId, held)
   const share = await shareOf(tx, userId, id)
   const incomes = await incomesOf(tx, userId, id)
+  // Holding it now, after the share, could wait for a gesture that waits for the share.
+  if (incomes.some((income) => !held.includes(income)))
+    throw new Refusal('advance_has_refund', 'A refund was linked to this share meanwhile: remove it again')
   await tx`delete from recoveries.refund where share_id = ${share.id}`
   await tx`delete from recoveries.advance_share where id = ${share.id}`
   return incomes

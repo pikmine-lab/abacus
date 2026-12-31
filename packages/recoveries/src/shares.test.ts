@@ -5,7 +5,7 @@ import type { CalendarDate } from '@abacus/kernel'
 import { getMovements, type LedgerMovement } from '@abacus/ledger'
 import { closeDb, db, type Executor, inTransaction, Refusal, type RefusalCode } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
-import { plansOf, sharesOn } from './rows.ts'
+import { holdShares, plansOf, sharesOn } from './rows.ts'
 import {
   checkSharesAfterPrice,
   closeShare,
@@ -708,6 +708,66 @@ async function meanwhile<T>(
 }
 
 const TIMEOUT = { timeout: 20_000 }
+
+/** Lea pays her share back, as the gesture on an income does: the share is held before the refund is written. */
+const arriving = (shareId: string, amount: string) => async (tx: Executor) => {
+  await holdShares(tx, OWNER, { ids: [shareId] })
+  await payBack(tx, shareId, LEA, amount)
+}
+
+test('a share lowered or left out of the list while its refund arrives is refused', TIMEOUT, async () => {
+  await share(DINNER, [owes(LEA, '30'), owes(MARC, '30')])
+  await shareCommitment(SOFA, [ofTotal(LEA, '30')])
+  for (const on of [ON_DINNER, { commitmentIds: [SOFA] }]) {
+    const { id: lea } = await shareOn(on, LEA)
+    const state = (shares: SharesSaid[]) =>
+      on === ON_DINNER
+        ? share(DINNER, shares)
+        : shareCommitment(
+            SOFA,
+            shares.map((owed) => ({ ...owed, perOccurrence: false })),
+          )
+    await assert.rejects(
+      meanwhile(arriving(lea, '20'), () => state([owes(LEA, '10')])),
+      refused('advance_below_refunds'),
+    )
+    await assert.rejects(
+      meanwhile(arriving(lea, '5'), () => state([])),
+      refused('advance_has_refund'),
+    )
+    const { amount, refunded } = await shareOn(on, LEA)
+    assert.deepEqual([amount, refunded], ['30.00', '25.00'])
+  }
+})
+
+test(
+  'a share dropped by name while its refund arrives is refused, then dropped with it',
+  TIMEOUT,
+  async () => {
+    await share(DINNER, [owes(LEA, '30')])
+    const { id: lea } = await shareOn(ON_DINNER, LEA)
+    const known = await payBack(db(), lea, LEA, '10')
+    await assert.rejects(
+      meanwhile(arriving(lea, '20'), () => remove(lea)),
+      refused('advance_has_refund'),
+    )
+    assert.equal((await shareOn(ON_DINNER, LEA)).refunded, '30.00')
+    const incomes = await remove(lea)
+    assert.equal(incomes.length, 2)
+    assert.ok(incomes.includes(known))
+  },
+)
+
+test('a share is held after the installment its expense paid', TIMEOUT, async () => {
+  await share(SOFA_PAID, [owes(MARC, '30')])
+  const { id: marc } = await shareOn({ movementIds: [SOFA_PAID] }, MARC)
+  await meanwhile(
+    (tx) => tx`select from commitments.financing_installment where movement_id = ${SOFA_PAID} for update`,
+    () => share(SOFA_PAID, [owes(MARC, '40')]),
+    // Were the other one holding it already, each would wait for the other.
+    (tx) => tx`select from recoveries.advance_share where id = ${marc} for update nowait`,
+  )
+})
 
 test('a share is dropped once the incomes that paid it back are held', TIMEOUT, async () => {
   await share(DINNER, [owes(LEA, '30')])
