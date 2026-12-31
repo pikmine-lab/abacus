@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import { closeShare } from '@abacus/core/services/advances'
 import { createActivity } from '@abacus/core/services/catalog'
 import { declareInvoice } from '@abacus/core/services/invoices'
-import { refundShare } from '@abacus/core/services/movements'
 import { monthlyFlows } from '@abacus/core/services/reports'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
+  closeShare,
   confirmOccurrence,
   contextFor,
   correctMovement,
@@ -22,6 +21,7 @@ import {
   movements,
   Refusal,
   type RefusalCode,
+  refundShare,
 } from '../index.ts'
 import { assertSameQueryCount } from '../query-count.ts'
 
@@ -116,15 +116,17 @@ async function ledger(person = me) {
   const hosting = await spend('02', 2, { targetActor: { id: host.id }, activityId: freelance.id })
   const open = await spend('03', 4, { categoryId: food.id, refundShares: [owes(friend, 4)] })
   const settled = await spend('04', 8, { categoryId: food.id, refundShares: [owes(friend, 1)] })
-  const settledRefund = await refundShare(userId, await shareOf(person, settled.id), { on: '2026-03-05' })
+  const settledRefund = (
+    await refundShare(person, { id: await shareOf(person, settled.id), on: '2026-03-05' })
+  ).movement
   // Two debtors: one paid back, the other never will.
   const writtenOff = await spend('06', 16, { refundShares: [owes(friend, 2), owes(parent, 3)] }, savings.id)
   const shares = await sharesOf(person, writtenOff.id)
   const owedBy = (debtor: { id: string }) =>
     shares.find((s) => s.debtorActorId === debtor.id)?.id ?? assert.fail('owes nothing')
   const friendShare = owedBy(friend)
-  const writtenOffRefund = await refundShare(userId, friendShare, { on: '2026-03-07' })
-  await closeShare(userId, owedBy(parent))
+  const writtenOffRefund = (await refundShare(person, { id: friendShare, on: '2026-03-07' })).movement
+  await closeShare(person, { id: owedBy(parent) })
 
   const saved = await declared(person, {
     happenedOn: '2026-03-08',
@@ -165,10 +167,10 @@ async function ledger(person = me) {
   })
   const ghostSettled = await spend('14', 200, { ghost: true, refundShares: [owes(friend, 100)] })
   const ghostShare = await shareOf(person, ghostSettled.id)
-  const ghostRefund = await refundShare(userId, ghostShare, { on: '2026-03-15' })
+  const ghostRefund = (await refundShare(person, { id: ghostShare, on: '2026-03-15' })).movement
   await correctMovement(person, { id: ghostRefund.id, ghost: true })
   const ghostWrittenOff = await spend('16', 300, { ghost: true, refundShares: [owes(friend, 50)] })
-  await closeShare(userId, await shareOf(person, ghostWrittenOff.id))
+  await closeShare(person, { id: await shareOf(person, ghostWrittenOff.id) })
   const ghostWindfall = await receive('17', 500, client.id, {
     activityId: freelance.id,
     accrualMonth: '2026-02',
@@ -441,8 +443,12 @@ async function claims() {
       refundShares: [{ debtor: { id: debtor.id }, amount }],
     })
   const back = async (expense: { id: string }, on: string, amount?: number) =>
-    await refundShare(me.userId, await shareOf(me, expense.id), { on, ...(amount && { amount }) })
-  const close = async (expense: { id: string }) => await closeShare(me.userId, await shareOf(me, expense.id))
+    await refundShare(me, {
+      id: await shareOf(me, expense.id),
+      on,
+      ...(amount && { amount: String(amount) }),
+    })
+  const close = async (expense: { id: string }) => await closeShare(me, { id: await shareOf(me, expense.id) })
 
   const open = await advance('2026-08-01', alex, '60')
   await back(open, '2026-08-05', 20)

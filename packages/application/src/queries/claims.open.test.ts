@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import { closeShare, setShareSchedule } from '@abacus/core/services/advances'
-import { refundShare } from '@abacus/core/services/movements'
 import { type CalendarDate, closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
   changeCommitmentAccount,
+  closeShare,
   confirmOccurrence,
   contextFor,
   createAccount,
@@ -16,6 +15,8 @@ import {
   createSubscription,
   declareMovement,
   openClaims,
+  planShare,
+  refundShare,
 } from '../index.ts'
 import { assertSameQueryCount } from '../query-count.ts'
 
@@ -90,8 +91,8 @@ test('a claim says who owes what, on what, and where it comes back', async () =>
     { note: 'Birthday' },
   )
   const { id } = await claimOf(lea)
-  await refundShare(me.userId, id, { amount: 20, on: '2026-03-08' })
-  await refundShare(me.userId, id, { amount: 5, on: '2026-03-04' })
+  await refundShare(me, { id, amount: '20', on: '2026-03-08' })
+  await refundShare(me, { id, amount: '5', on: '2026-03-04' })
 
   const { claims, total } = await openClaims(me, {})
   assert.deepEqual(claims[0], {
@@ -145,10 +146,11 @@ test('a plan says what comes next and what is late, as of today', async () => {
   const { lea, advance } = await ledger()
   await advance('100', [[lea, '90']])
   const { id } = await claimOf(lea)
-  await setShareSchedule(me.userId, id, {
+  await planShare(me, {
+    id,
     lines: [
-      { dueOn: '2026-03-10', amount: 30 },
-      { dueOn: '2026-03-20', amount: 60 },
+      { dueOn: '2026-03-10', amount: '30' },
+      { dueOn: '2026-03-20', amount: '60' },
     ],
   })
   const plan = [
@@ -161,7 +163,7 @@ test('a plan says what comes next and what is late, as of today', async () => {
   }
 
   assert.deepEqual(await read(), { plan, nextDue: plan[0], late: eur('30.00') })
-  await refundShare(me.userId, id, { amount: 40, on: '2026-03-12' })
+  await refundShare(me, { id, amount: '40', on: '2026-03-12' })
   const ahead = { dueOn: '2026-03-20', amount: eur('50.00') }
   assert.deepEqual(await read(), { plan, nextDue: ahead, late: eur('0.00') })
   const later = { ...me, today: '2026-03-20' as CalendarDate }
@@ -174,8 +176,8 @@ test('what is back in full, written off, or a rule for each occurrence is not aw
     [lea, '50'],
     [marc, '50'],
   ])
-  await refundShare(me.userId, (await claimOf(lea)).id, { on: '2026-03-02' })
-  await closeShare(me.userId, (await claimOf(marc)).id)
+  await refundShare(me, { id: (await claimOf(lea)).id, on: '2026-03-02' })
+  await closeShare(me, { id: (await claimOf(marc)).id })
   const { commitment } = await createSubscription(me, {
     ...{ label: 'Music', actor: { id: shop.id }, accountId: checking.id, amount: '20' },
     ...{ periodUnit: 'month' as const, firstDueOn: '2026-03-05' },

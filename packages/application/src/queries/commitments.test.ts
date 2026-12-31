@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
 import { createActivity } from '@abacus/core/services/catalog'
 import { declareAsset } from '@abacus/core/services/investments'
-import { refundShare } from '@abacus/core/services/movements'
 import { type CalendarDate, closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
@@ -24,6 +23,7 @@ import {
   judgeSubscription,
   Refusal,
   type RefusalCode,
+  refundShare,
   setTimeZone,
 } from '../index.ts'
 import { assertSameQueryCount } from '../query-count.ts'
@@ -300,7 +300,7 @@ test('a financing says how far it has gone, what covers it, and what its reserve
   })
   await confirmOccurrence(me, { id })
   const [share] = (await listed('Sofa')).shares
-  await refundShare(me.userId, share?.id ?? assert.fail('nobody owes'), { amount: 80, on: '2026-03-12' })
+  await refundShare(me, { id: share?.id ?? assert.fail('nobody owes'), amount: '80', on: '2026-03-12' })
   await declareMovement(me, {
     happenedOn: '2026-03-01',
     amount: '60',
