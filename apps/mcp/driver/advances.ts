@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { eur, type Steps } from '@abacus/use-case-language'
 import { type McpContext, refusalOf } from './context.ts'
 import { claimIdOf, movementOf } from './ledger.ts'
@@ -59,6 +60,28 @@ export function advancesSteps(ctx: McpContext): Partial<Steps> {
         ],
       })
     },
+    async refundShareTwice({ amount, on, ...share }) {
+      const id = await claimId(share)
+      const claim = (await outstanding()).find((c) => c.claimId === id)
+      if (!claim) throw new Error(`the claim of ${share.debtor} is not awaited`)
+      const pay = () =>
+        refusalOf(
+          batch('declare_movements', {
+            movements: [
+              {
+                type: 'income',
+                date: on,
+                amount: Number(amount.amount),
+                account: claim.account,
+                actor: share.debtor,
+                claimId: id,
+              },
+            ],
+          }),
+        )
+      // Declared as any income, it is refused for what the claim still owes, not as already paid back.
+      assert.deepEqual([await pay(), await pay()], [null, 'refund_above_share'])
+    },
     async correctShare({ expense, debtor, amount }) {
       // The tool takes every share of the expense, restated whole.
       const { id, claims = [] } = await movementOf(ctx, expense)
@@ -83,6 +106,10 @@ export function advancesSteps(ctx: McpContext): Partial<Steps> {
         action: 'plan',
         ...(lines ? { lines } : { count, firstDueOn }),
       })
+    },
+    async proposeSharePlan({ count, firstDueOn, ...share }) {
+      const claim = await claimId(share)
+      return refusalOf(call('manage_claims', { claimId: claim, action: 'plan', count, firstDueOn }))
     },
     async dropSharePlan(share) {
       await call('manage_claims', { claimId: await claimId(share), action: 'drop_plan' })

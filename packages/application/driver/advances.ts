@@ -1,7 +1,14 @@
+import assert from 'node:assert/strict'
 import { closeShare, openClaims, removeShare, setShareSchedule } from '@abacus/core/services/advances'
 import { refundShare } from '@abacus/core/services/movements'
 import { eur, type Steps } from '@abacus/use-case-language'
-import { contextFor, correctMovement, listActors } from '../src/index.ts'
+import {
+  contextFor,
+  correctMovement,
+  listActors,
+  planShare,
+  refundShare as refundShareEntry,
+} from '../src/index.ts'
 import { type PreparationContext, refusalOf } from './context.ts'
 import { movementOf } from './ledger.ts'
 
@@ -52,6 +59,15 @@ export function advancesSteps({ user }: PreparationContext): Partial<Steps> {
         'financing' in share ? await financingClaimId(share.financing, share.debtor) : await shareId(share)
       await refundShare(user.id, id, { amount: Number(amount.amount), on })
     },
+    async refundShareTwice({ amount, on, ...share }) {
+      const id = await shareId(share)
+      const context = await contextFor(user.id)
+      const pay = () =>
+        refusalOf(async () => {
+          await refundShareEntry(context, { id, amount: amount.amount, on })
+        })
+      assert.deepEqual([await pay(), await pay()], [null, 'advance_settled'])
+    },
     async correctShare({ expense, debtor, amount }) {
       const { id, shares } = await movementOf(user.id, expense)
       const corrected = await shareId({ expense, debtor })
@@ -71,6 +87,12 @@ export function advancesSteps({ user }: PreparationContext): Partial<Steps> {
     async planShare({ count, firstDueOn, plan, ...share }) {
       const lines = plan?.map((line) => ({ dueOn: line.dueOn, amount: Number(line.amount.amount) }))
       await setShareSchedule(user.id, await shareId(share), lines ? { lines } : { count, firstDueOn })
+    },
+    async proposeSharePlan({ count, firstDueOn, ...share }) {
+      const id = await shareId(share)
+      return refusalOf(async () => {
+        await planShare(await contextFor(user.id), { id, count, firstDueOn })
+      })
     },
     async dropSharePlan(share) {
       await setShareSchedule(user.id, await shareId(share), null)

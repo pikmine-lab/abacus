@@ -38,6 +38,12 @@ export interface OpenFinancingClaim extends FinancingShareRef, Awaited {}
 export interface AdvancesSteps {
   /** The debtor paid their share back, in full or in part, on that day. */
   refundShare(input: (ShareRef | FinancingShareRef) & { amount: Money; on: string }): Promise<void>
+  /**
+   * The debtor paid all that was left of their share, and the gesture was sent
+   * twice: the first one is recorded, the second one refused. Each interface has
+   * its own way to pay a claim back, so its own code: its driver holds it to that one.
+   */
+  refundShareTwice(input: ShareRef & { amount: Money; on: string }): Promise<void>
   /** Nobody owes that share any more: what came back of it becomes a plain income. */
   removeShare(share: ShareRef): Promise<void>
   /** States anew how much that person owes of the expense: the code of the refusal, or null once corrected. */
@@ -47,6 +53,8 @@ export interface AdvancesSteps {
    * day, unless its lines are written one by one.
    */
   planShare(input: ShareRef & { count: number; firstDueOn: string; plan?: Installment[] }): Promise<void>
+  /** The same equal payments, whether or not they can be: the code of the refusal, or null once recorded. */
+  proposeSharePlan(input: ShareRef & { count: number; firstDueOn: string }): Promise<RefusalCode | null>
   dropSharePlan(share: ShareRef): Promise<void>
   /** What is left of the share will never come back. */
   writeOffShare(share: ShareRef): Promise<void>
