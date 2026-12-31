@@ -5,6 +5,7 @@ import * as ledger from '@abacus/ledger'
 import { closeDb, db, inTransaction, Refusal } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
+  commitmentsPaidBy,
   financingPaidBy,
   holdPaidBy,
   occurrencesOf,
@@ -322,6 +323,34 @@ test('what paid the commitments is read in two queries, for one of them as for a
   await recordPayment(db(), OWNER, RENT, GROCERIES)
   assert.equal(await queriesOf(() => occurrencesOf(db(), OWNER, [SOFA])), 2)
   assert.equal(await queriesOf(() => occurrencesOf(db(), OWNER, [SOFA, RENT, TRIP])), 2)
+})
+
+test('movements name the commitment each paid, those that paid none or are someone else’s left out', async () => {
+  await db()`
+    insert into ledger.movement (id, user_id, happened_on, amount, source_account_id, target_actor_id)
+    values (${id(31)}, ${OWNER}, '2026-03-01', 900, ${CHECKING}, ${SHOP})
+  `
+  await recordPayment(db(), OWNER, RENT, id(31))
+
+  assert.deepEqual(
+    await commitmentsPaidBy(db(), OWNER, [GROCERIES, id(31), PAID, id(99)]),
+    new Map([
+      [id(31), RENT],
+      [PAID, SOFA],
+    ]),
+  )
+  assert.deepEqual(await commitmentsPaidBy(db(), OWNER, []), new Map())
+  assert.deepEqual(await commitmentsPaidBy(db(), STRANGER, [PAID, id(31)]), new Map())
+})
+
+test('what movements paid is read in one query, for one of them as for all, and holds nothing', async () => {
+  await recordPayment(db(), OWNER, RENT, GROCERIES)
+  assert.equal(await queriesOf(() => commitmentsPaidBy(db(), OWNER, [PAID])), 1)
+  assert.equal(await queriesOf(() => commitmentsPaidBy(db(), OWNER, [PAID, GROCERIES])), 1)
+  await inTransaction(async (tx) => {
+    await commitmentsPaidBy(tx, OWNER, [PAID, GROCERIES])
+    assert.deepEqual(await free(), [RENT, SOFA, TRIP])
+  })
 })
 
 test('the installment a movement paid is held once its financing is named', async () => {

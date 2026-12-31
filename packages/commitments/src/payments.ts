@@ -77,6 +77,26 @@ export async function financingPaidBy(
   return paid ? await commitmentOf(tx, userId, paid.commitmentId, on) : null
 }
 
+/**
+ * The commitment each of these movements paid, by movement; one that paid none,
+ * or a commitment of someone else, is left out. It holds nothing: a reading that
+ * starts from movements finds here the commitments to give to `occurrencesOf`.
+ * One query, however many there are.
+ */
+export async function commitmentsPaidBy(
+  sql: Executor,
+  userId: string,
+  movementIds: readonly string[],
+): Promise<Map<string, string>> {
+  const paid = await sql<{ movementId: string; commitmentId: string }[]>`
+    select p.movement_id, p.commitment_id
+    from commitments.payment p
+    join commitments.commitment c on c.id = p.commitment_id
+    where c.user_id = ${userId} and p.movement_id = any(${[...movementIds]})
+  `
+  return new Map(paid.map(({ movementId, commitmentId }) => [movementId, commitmentId]))
+}
+
 /** A commitment with all that paid it: what money received for it, or owed on it, is worked out from. */
 export interface Engaged {
   id: string

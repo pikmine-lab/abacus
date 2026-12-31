@@ -13,8 +13,9 @@
  * - declare.ts creates them, changes.ts corrects and cancels them.
  * - occurrences.ts says what falls next, confirms it or skips it, and
  *   schedule.ts revises the schedule of a financing.
- * - payments.ts keeps which movement paid which commitment, and `occurrencesOf`
- *   gives all that paid some of them.
+ * - payments.ts keeps which movement paid which commitment: `commitmentsPaidBy`
+ *   goes from movements to their commitments, and `occurrencesOf` gives all that
+ *   paid some of them.
  * - listing.ts lists them with their progress, and figures.ts says what they
  *   cost.
  *
