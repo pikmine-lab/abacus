@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -160,8 +161,6 @@ export function serverEnvironment(at: {
 }
 
 export async function globalSetup(): Promise<void> {
-  // Where each driver notes what it really called, read back at the end.
-  process.env.ABACUS_CASES_EXERCISED = mkdtempSync(`${tmpdir()}/abacus-cases-`)
   const base = process.env.TEST_DATABASE_URL
   if (!base) throw new Error('TEST_DATABASE_URL is not set: run `nr db:test:env` to write .env.test')
   const databaseUrl = packageDatabaseUrl(base, '@abacus/use-cases')
@@ -190,6 +189,9 @@ export async function globalSetup(): Promise<void> {
   }))
     cpSync(`${root}${helpers}/esm`, `${web}.next/standalone/${helpers}/esm`, { recursive: true })
 
+  // Where each driver notes what it really called, and each server what it
+  // writes: read back at the end, which takes the folder away.
+  process.env.ABACUS_CASES_EXERCISED = mkdtempSync(`${tmpdir()}/abacus-cases-`)
   try {
     await startServers(env, webPort, mcpPort)
   } catch (error) {
@@ -214,15 +216,19 @@ export async function globalTeardown(): Promise<void> {
   // Only a full run can say what no case covers: the package's test script
   // asks for it, a run narrowed to some cases or some drivers does not.
   const full = process.env.ABACUS_CASES_COVERAGE === '1'
-  const problems = [...(await checkLogs(full)), ...(full ? await checkCoverage() : [])]
-  for (const problem of problems) console.error(problem)
-  if (problems.length) process.exitCode = 1
+  const folder = process.env.ABACUS_CASES_EXERCISED as string
+  try {
+    const problems = [...(await checkLogs(folder, full)), ...(full ? await checkCoverage(folder) : [])]
+    for (const problem of problems) console.error(problem)
+    if (problems.length) process.exitCode = 1
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
 }
 
 /** What the servers wrote that a person entered. A narrowed run may have played no case that says. */
-async function checkLogs(full: boolean): Promise<string[]> {
+async function checkLogs(folder: string, full: boolean): Promise<string[]> {
   const { logProblems, tracedValues } = await import('../guards/logs.ts')
-  const folder = process.env.ABACUS_CASES_EXERCISED as string
   const entered = await tracedValues(folder)
   if (!full && !entered.length) return []
   const outputs = readdirSync(folder).flatMap((file) => {
@@ -233,11 +239,10 @@ async function checkLogs(full: boolean): Promise<string[]> {
 }
 
 /** The gestures and informations of the inventory that no case exercised. */
-async function checkCoverage(): Promise<string[]> {
+async function checkCoverage(folder: string): Promise<string[]> {
   const { coverageProblems } = await import('../guards/inventory.ts')
   const { realInterfaces } = await import('../guards/real-interfaces.ts')
   const { gestures, informations } = await import('../inventory/index.ts')
-  const folder = process.env.ABACUS_CASES_EXERCISED as string
   const exercised = readdirSync(folder)
     .filter((file) => file.endsWith('.jsonl'))
     .flatMap((file) =>
