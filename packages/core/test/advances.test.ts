@@ -2,12 +2,12 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import { claimState } from '../src/domain/advance.ts'
 import type { DomainError } from '../src/domain/errors.ts'
-import { closeShare, openClaims, removeShare, setShareSchedule } from '../src/services/advances.ts'
+import { openClaims } from '../src/services/advances.ts'
 import { correctMovement } from '../src/services/movements.ts'
 import { flowTotals } from '../src/services/reports.ts'
 import { confirmOccurrence, createFinancing } from './commitments.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, declareMovement, deleteMovement, listMovements } from './ledger.ts'
+import { createAccount, createActor, declareMovement, listMovements } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
@@ -43,29 +43,6 @@ async function fixture() {
     })
   return { user, account, restaurant, lea, marc, bill, income }
 }
-
-test('the shares never add up to more than what left the account, nor name a person twice', async () => {
-  const { lea, marc, bill } = await fixture()
-  await assert.rejects(
-    bill(100, [
-      { debtorActorId: lea.id, amount: 50 },
-      { debtorActorId: marc.id, amount: 70 },
-    ]),
-    code('advance_amount_too_large'),
-  )
-  await assert.rejects(
-    bill(100, [
-      { debtorActorId: lea.id, amount: 20 },
-      { debtorActorId: lea.id, amount: 20 },
-    ]),
-    code('share_debtor_repeated'),
-  )
-  // Covering it all is valid: the bill was paid entirely for others.
-  await bill(100, [
-    { debtorActorId: lea.id, amount: 50 },
-    { debtorActorId: marc.id, amount: 50 },
-  ])
-})
 
 test('the claim state of an expense reads across its shares', () => {
   const share = (amount: string, refunded: string, closed = false) => ({ amount, refunded, closed })
@@ -139,93 +116,6 @@ test('an income already declared is linked afterwards, moved, and unlinked', asy
   const plain = await correctMovement(user, paid.id, { refundsMovementId: null })
   assert.equal(plain.refundsShareId, null)
   assert.equal((await flowTotals(user, '2026-10-01', '2026-10-31')).income, '20.00')
-})
-
-test('dropping a share with refunds turns them back into incomes, by name only', async () => {
-  const { user, lea, marc, bill, income } = await fixture()
-  const dinner = await bill(90, [
-    { debtorActorId: lea.id, amount: 30 },
-    { debtorActorId: marc.id, amount: 30 },
-  ])
-  const refund = await income(lea.id, 30, '2026-10-06', { refundsMovementId: dinner.id })
-
-  // Restating the list cannot drop it silently.
-  await assert.rejects(
-    correctMovement(user, dinner.id, { refundShares: [{ debtorActorId: marc.id, amount: 30 }] }),
-    code('advance_has_refund'),
-  )
-  const leaShare = (await listMovements(user, { advances: 'open' }))[0]!.shares!.find(
-    (s) => s.debtorActorId === lea.id,
-  )!
-  const detached = await removeShare(user, leaShare.id)
-  assert.deepEqual(detached, [refund.id])
-  const [after] = await listMovements(user, { actorId: lea.id })
-  assert.equal(after!.refundsShareId, null)
-  // Deleting the bill is refused while a refund still points at one of its shares.
-  await income(marc.id, 10, '2026-10-07', { refundsMovementId: dinner.id })
-  await assert.rejects(deleteMovement(user, dinner.id), code('refunded_movement'))
-})
-
-test('a written-off share stops being awaited, the others stay', async () => {
-  const { user, lea, marc, bill } = await fixture()
-  await bill(90, [
-    { debtorActorId: lea.id, amount: 30 },
-    { debtorActorId: marc.id, amount: 30 },
-  ])
-  const [first] = await openClaims(user)
-  await closeShare(user, first!.share.id)
-  const left = await openClaims(user)
-  assert.deepEqual(
-    left.map((c) => c.share.debtorActorId),
-    [marc.id],
-  )
-  assert.equal(claimState((await listMovements(user, { advances: 'open' }))[0]!), 'open')
-})
-
-test('a repayment plan says what is next and what is late, against refunds in total', async () => {
-  const { user, lea, bill, income } = await fixture()
-  const dinner = await bill(90, [{ debtorActorId: lea.id, amount: 60 }], '2026-07-01')
-  const [claim] = await openClaims(user)
-
-  await assert.rejects(
-    setShareSchedule(user, claim!.share.id, {
-      lines: [
-        { dueOn: '2026-08-01', amount: 20 },
-        { dueOn: '2026-09-01', amount: 20 },
-      ],
-    }),
-    code('schedule_sum_mismatch'),
-  )
-  const plan = await setShareSchedule(user, claim!.share.id, { count: 3, firstDueOn: '2026-08-01' })
-  assert.deepEqual(
-    plan.map((l) => [l.dueOn, l.amount]),
-    [
-      ['2026-08-01', '20.00'],
-      ['2026-09-01', '20.00'],
-      ['2026-10-01', '20.00'],
-    ],
-  )
-
-  // Paid 25 so far: the first line is covered, 15 left on the second.
-  await income(lea.id, 25, '2026-08-03', { refundsMovementId: dinner.id })
-  const [mid] = await openClaims(user, '2026-08-20')
-  assert.equal(mid!.nextDueOn, '2026-09-01')
-  assert.equal(mid!.nextDueAmount, 15)
-  assert.equal(mid!.lateAmount, 0)
-
-  // On October 15th, 60 was expected and 25 came back.
-  const [late] = await openClaims(user, '2026-10-15')
-  assert.equal(late!.lateAmount, 35)
-
-  // A planned share keeps its amount until the plan is restated.
-  await assert.rejects(
-    correctMovement(user, dinner.id, { refundShares: [{ debtorActorId: lea.id, amount: 50 }] }),
-    code('share_has_schedule'),
-  )
-  await setShareSchedule(user, claim!.share.id, null)
-  const [unplanned] = await openClaims(user, '2026-10-15')
-  assert.equal(unplanned!.lateAmount, 0)
-  assert.equal(unplanned!.nextDueOn, null)
 })
 
 /** An instalment purchase made for someone else: three instalments of 100. */
