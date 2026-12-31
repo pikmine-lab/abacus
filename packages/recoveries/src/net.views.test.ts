@@ -9,9 +9,10 @@ import { inTurn, type PaidOccurrence } from './attribution.ts'
 import { type Net, type NetInput, netFrom } from './net.ts'
 
 /*
- * The calculation against the six views it replaces, which packages/core still
- * reads: the same figures to the cent, on data drawn at random. A seed draws the
- * same data every time. This file goes with the views.
+ * The calculation against the six views it replaces: the same figures to the cent,
+ * on data drawn at random. A seed draws the same data every time. Nothing here
+ * reads the views any more but an image deployed before this module, which a roll
+ * back serves again. This file goes with them, at step 6 of issue #192.
  */
 
 assertTestDatabase(process.env.DATABASE_URL ?? 'postgresql://unset/')

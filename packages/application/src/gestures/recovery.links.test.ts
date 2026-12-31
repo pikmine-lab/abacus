@@ -138,15 +138,16 @@ test('an income declared with what it pays back or was received for is tied in b
   }
   assert.deepEqual(await links(), known)
 
-  // Paid back on the spot, by an income that the gesture declares itself.
-  const lunch = await spent('40', { ...owe(lea, '12'), refundedNow: true })
-  const share = await shareOf(lunch, lea)
+  // Paid back on the spot by both, each by an income that the gesture declares itself.
+  const owed = [...owe(lea, '12').refundShares, ...owe(marc, '8').refundShares]
+  const lunch = await spent('40', { refundShares: owed, refundedNow: true })
   const now = await links()
-  const added = Object.entries(now).filter(([id]) => !(id in known))
-  assert.deepEqual(
-    added.map(([, link]) => link),
-    [{ share }],
-  )
+  const added = Object.entries(now).flatMap(([id, link]) => (id in known ? [] : [link]))
+  assert.equal(added.length, 2)
+  for (const debtor of [lea, marc]) {
+    const share = await shareOf(lunch, debtor)
+    assert.ok(added.some((link) => 'share' in link && link.share === share))
+  }
 
   // Refused after it was tied: nothing of it stays, in either place.
   await refused(

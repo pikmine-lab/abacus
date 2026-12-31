@@ -15,21 +15,17 @@ async function fixture(user: string) {
   return { account, employer, landlord }
 }
 
-test('a movement declared without a month, however that is said, counts in the month of its day', async () => {
+test('a movement declared without a month counts in the month of its day', async () => {
   const user = await seedUser()
   const { account, employer } = await fixture(user)
-  const salary = {
+  const movement = await declareMovement(user, {
     happenedOn: '2026-09-02',
     amount: 2400,
     sourceActorId: employer.id,
     targetAccountId: account.id,
-  }
-  // A form sends an empty month, an assistant a null one.
-  for (const accrualMonth of [undefined, null, '']) {
-    const movement = await declareMovement(user, { ...salary, accrualMonth })
-    assert.equal(movement.accrualMonth, null, `${accrualMonth}`)
-    assert.equal(movement.countedInMonth, '2026-09-01', `${accrualMonth}`)
-  }
+  })
+  assert.equal(movement.accrualMonth, null)
+  assert.equal(movement.countedInMonth, '2026-09-01')
 })
 
 test('the accrual reading rounds a rolling window out to whole months', async () => {

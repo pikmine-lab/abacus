@@ -1,6 +1,3 @@
-import * as commitments from '@abacus/commitments'
-import { actorOf } from '@abacus/ledger'
-import { reassignDebtor } from '@abacus/recoveries'
 import { compact, type Executor } from '../db/client.ts'
 import {
   actorsByIds,
@@ -10,7 +7,7 @@ import {
   updateActorRow,
 } from '../db/datasources/actors.ts'
 import { getActivity } from '../db/datasources/catalog.ts'
-import { DomainError, throughModule } from '../domain/errors.ts'
+import { DomainError } from '../domain/errors.ts'
 import type { Actor } from '../domain/types.ts'
 
 /**
@@ -84,30 +81,6 @@ export async function setClientTerms(
     ? (await countInheritingMovements(tx, userId, actorId, { previousActivityId: current.activityId })).count
     : 0
   return { ...termsIn(actor), leftBehind }
-}
-
-/**
- * The part of a merge the ledger does not see: the shares the absorbed actor
- * owes, its commitments and its invoices go to the kept one. It comes before
- * the ledger's own merge, which deletes the absorbed actor.
- *
- * Refuses with `actor_not_found` and `merge_shares_overlap`.
- */
-export async function reassignActor(
-  tx: Executor,
-  userId: string,
-  input: { keepId: string; absorbedId: string },
-): Promise<void> {
-  const [keep, absorbed] = await throughModule(async () => [
-    await actorOf(tx, userId, input.keepId),
-    await actorOf(tx, userId, input.absorbedId),
-  ])
-  // Nothing to move: the ledger refuses this merge.
-  if (keep.id === absorbed.id) return
-  // The commitments before the shares, the order every gesture takes them in.
-  await commitments.reassignActor(tx, userId, absorbed.id, keep.id)
-  await throughModule(() => reassignDebtor(tx, userId, absorbed.id, keep.id))
-  await reassignClient(tx, userId, absorbed.id, keep.id)
 }
 
 /** Gives the invoices issued to one actor to another, when the two turn out to be the same. */

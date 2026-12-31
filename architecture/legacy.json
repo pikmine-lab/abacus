@@ -19,7 +19,6 @@
     ],
     "ledger.movement": [
       "packages/core/src/db/datasources/actors.ts",
-      "packages/core/src/db/datasources/advances.ts",
       "packages/core/src/db/datasources/investments.ts",
       "packages/core/src/db/datasources/invoices.ts",
       "packages/core/src/db/datasources/levies.ts",
@@ -30,12 +29,6 @@
     "market.instrument": ["packages/core/src/db/datasources/investments.ts"],
     "market.instrument_price": ["packages/core/src/db/datasources/investments.ts"],
     "market.instrument_quote": ["packages/core/src/db/datasources/investments.ts"],
-    "recoveries.advance_share": [
-      "packages/core/src/db/datasources/actors.ts",
-      "packages/core/src/db/datasources/advances.ts",
-      "packages/core/src/db/datasources/movements.ts"
-    ],
-    "recoveries.advance_share_installment": ["packages/core/src/db/datasources/advances.ts"],
     "recoveries.refund": ["packages/core/src/db/datasources/movements.ts"],
     "recoveries.reserve_funding": ["packages/core/src/db/datasources/movements.ts"]
   },

@@ -138,80 +138,9 @@ export interface Movement {
   purchasedOn: string | null
   /** Deferred card only: the statement that debits it. */
   cardStatementId: string | null
-  /**
-   * Returned by a declaration on a deferred card: a purchase whose statement
-   * has no debit day yet, dated on the expected one and in no balance.
-   */
-  awaitingDebit?: boolean
 }
-
-/**
- * Someone's share of what was advanced for them: of one expense, or of a
- * commitment, either per occurrence (a rule each confirmed occurrence copies
- * onto its movement) or on a financing's total. In euros, except a share per
- * occurrence, which is part of a price and speaks its billing currency.
- */
-export interface AdvanceShare {
-  id: string
-  userId: string
-  movementId: string | null
-  commitmentId: string | null
-  perOccurrence: boolean
-  debtorActorId: string
-  amount: string
-  /** Written off: what is left will never come back. */
-  closed: boolean
-}
-
-/** A share with what came back on it, as every reading needs it. */
-export interface ShareState extends AdvanceShare {
-  refunded: string
-  lastRefundedOn: string | null
-}
-
-/** One line of the plan a debtor gave for paying a share back. */
-export interface ShareInstallment {
-  id: string
-  shareId: string
-  position: number
-  dueOn: string
-  amount: string
-}
-
-/** Where a claim stands: still owed, back in full, or closed short of that. */
-export type ClaimState = 'open' | 'settled' | 'written_off'
-
-/** What the movement list keeps of the advance mechanism: one claim state, or the refunds. */
-export type AdvanceFilter = ClaimState | 'refunds'
 
 export type PeriodUnit = 'week' | 'month' | 'year'
-
-/**
- * Money received for a commitment, and what its occurrences drew from it.
- * Once the commitment is over, `releasedOn` is the day what is left became an
- * income.
- */
-export interface CommitmentReserve {
-  commitmentId: string
-  received: string
-  drawn: string
-  remaining: string
-  releasedOn: string | null
-}
-
-/**
- * What covers a financing's installments, read from what every net deducts
- * of them (`financing_coverage`): `covered` of those paid, `ahead` received
- * and waiting for those to come. `refundsCovered` and `refundsAhead` are the
- * part of claims on its total, null when nobody owes anything of it.
- */
-export interface FinancingCoverage {
-  commitmentId: string
-  refundsCovered: string | null
-  refundsAhead: string | null
-  covered: string
-  ahead: string
-}
 
 /**
  * The mass a holding belongs to, which is what an allocation is read by. The

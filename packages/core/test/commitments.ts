@@ -1,17 +1,12 @@
 import * as commitments from '@abacus/commitments'
 import * as ledger from '@abacus/ledger'
 import { type CalendarDate, decimalText } from '@abacus/platform'
+import { createShares, setCommitmentShares } from '@abacus/recoveries'
 import { db, type Executor } from '../src/db/client.ts'
-import {
-  type CommitmentShareInput,
-  occurrenceShares,
-  setCommitmentSharesIn,
-} from '../src/services/advances.ts'
-import { advancesOn } from '../src/services/commitmentAdvances.ts'
 import { commitmentLinksOf, linkCommitment } from '../src/services/commitmentLinks.ts'
 import { currentDayOf } from '../src/services/day.ts'
 import { NO_RATES } from '../src/services/fx.ts'
-import { linkMovement } from '../src/services/movementLinks.ts'
+import { linkOthers } from '../src/services/movementLinks.ts'
 
 /**
  * The commitments the tests of core declare, confirm and end before they read
@@ -42,8 +37,11 @@ type NewPlan = Omit<commitments.PlanInput, 'amount' | 'firstDueOn'> & {
 
 async function tie(tx: Executor, userId: string, commitment: commitments.Commitment, ties: Ties) {
   await linkCommitment(tx, userId, commitment.id, { activityId: ties.activityId })
-  const shares = ties.refundShares?.map((share): CommitmentShareInput => ({ perOccurrence: true, ...share }))
-  await setCommitmentSharesIn(tx, userId, commitment, shares)
+  const shares = ties.refundShares?.map(({ debtorActorId, amount, perOccurrence = true }) => ({
+    ...{ debtorActorId, perOccurrence },
+    amount: decimalText(amount),
+  }))
+  await setCommitmentShares(tx, userId, commitment, shares, await currentDayOf(userId, tx))
   return commitment
 }
 
@@ -85,11 +83,8 @@ export async function confirmOccurrence(userId: string, id: string) {
     const occurrence = await commitments.occurrenceToConfirm(tx, userId, id, {}, today)
     const { activityId = null } = (await commitmentLinksOf(tx, userId, [id])).get(id) ?? {}
     const movement = await ledger.declareMovement(tx, userId, occurrence.movement, NO_RATES)
-    await linkMovement(tx, userId, movement, {
-      activityId,
-      commitmentId: id,
-      refundShares: await occurrenceShares(tx, id, movement),
-    })
+    await linkOthers(tx, userId, movement, { activityId, commitmentId: id })
+    await createShares(tx, userId, id, movement)
     await commitments.recordOccurrence(tx, userId, occurrence, movement, {}, today)
     return movement
   })
@@ -103,11 +98,4 @@ export async function moveAccount(userId: string, id: string, accountId: string)
 export async function cancelCommitment(userId: string, id: string, on: string) {
   const today = await currentDayOf(userId)
   return await db().begin((tx) => commitments.cancelCommitment(tx, userId, id, on as CalendarDate, today))
-}
-
-/** What others pay of one commitment, as it stands on the day of the person. */
-export async function advancesOf(userId: string, id: string) {
-  const on = await currentDayOf(userId)
-  const listed = await commitments.listWithProgress(db(), userId, { on, activeOnly: false })
-  return (await advancesOn(db(), userId, listed, on)).byId.get(id)!
 }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
+import { DEFAULT_MOVEMENT_SORT, MOVEMENT_SORTS } from '@abacus/ledger'
 import { resolveSort } from '../src/domain/sort.ts'
 import {
   declareAsset,
@@ -8,7 +9,6 @@ import {
   recordOperations,
   setManualPrice,
 } from '../src/services/investments.ts'
-import { DEFAULT_MOVEMENT_SORT, MOVEMENT_SORTS } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 import { createAccount } from './ledger.ts'
 

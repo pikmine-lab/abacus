@@ -1,48 +1,32 @@
-import * as commitments from '@abacus/commitments'
-import {
-  correctMovement,
-  declareMovement,
-  holdMovements,
-  type LedgerMovement,
-  type RateLookup,
-} from '@abacus/ledger'
-import { type CalendarDate, decimalText } from '@abacus/platform'
+import { holdMovements, type LedgerMovement } from '@abacus/ledger'
+import { decimalText } from '@abacus/platform'
 import * as recoveries from '@abacus/recoveries'
 import type { Executor } from '../db/client.ts'
 import { getActor } from '../db/datasources/actors.ts'
-import { sharesOfMovements } from '../db/datasources/advances.ts'
 import { getActivity, soleActivityOfAccount } from '../db/datasources/catalog.ts'
 import { keepCommitments } from '../db/datasources/commitmentLinks.ts'
 import { getInvoice, paidSoFar } from '../db/datasources/invoices.ts'
 import {
   detachOperation,
-  getMovement,
-  holdMovement,
   type LinkFilters,
-  type ListedLinks,
   linkedIds as linkedIdsDs,
-  listedLinks,
-  type MovementLinks,
-  movementLinks,
   type RecoveryGap,
   recoveryGapsIn,
   roundedToCents,
+  type StoredLinks,
+  storedLinks,
   type UnpaidLink,
   unpaidCommitments,
   unpaidMovements,
   writeLinks,
 } from '../db/datasources/movements.ts'
-import type { ShareInput } from '../domain/advance.ts'
 import { DomainError, throughModule } from '../domain/errors.ts'
-import type { Activity, Invoice, Movement, ShareState } from '../domain/types.ts'
-import { currentDayOf } from './day.ts'
-import { NO_RATES } from './fx.ts'
+import type { Activity, Invoice } from '../domain/types.ts'
 
 /**
- * What a movement is tied to and the ledger knows nothing of: the activity it
- * belongs to and the VAT inside it, the invoice it pays, the commitment it is
- * an occurrence of or was received for, the share it refunds and those it
- * carries.
+ * What a movement is tied to that no module owns yet: the activity it belongs to
+ * and the VAT inside it, the invoice it pays, the commitment it is an occurrence
+ * of, on the column that the payments of the module double.
  *
  * The ledger writes the movement first, and its links are checked against it
  * as it then is, in the transaction of the gesture: a refusal leaves neither.
@@ -52,47 +36,14 @@ import { NO_RATES } from './fx.ts'
  *
  * Who owes what, and what an income pays back or was received for, belong to the
  * module of the recoveries, which checks and records them. Two columns of the
- * movement still say the second: mirrorRecovery writes them in the same
- * transaction, and catchUpLinks brings the module what an image that knows only
- * those columns wrote there. The rest (activity, VAT, invoice, the commitment
- * paid) is kept here: linkOthers, relinkOthers and releaseOthers.
+ * movement still say the second, for what reads them there: mirrorRecovery writes
+ * them in the same transaction, and catchUpLinks brings the module what an image
+ * that knows only those columns wrote there.
  */
-export interface DeclaredLinks {
-  /** Omitted: inherited (see activityOf). Explicit null: none. */
-  activityId?: string | null | undefined
-  /** The VAT inside the amount, never on top of it. */
-  vatAmount?: number | undefined
-  invoiceId?: string | undefined
-  commitmentId?: string | undefined
-  reservesCommitmentId?: string | undefined
-  /** The share this income pays back, or the expense whose share it is. */
-  refundsShareId?: string | undefined
-  refundsMovementId?: string | undefined
-  /** Who owes what of this expense. */
-  refundShares?: ShareInput[] | undefined
-  /** The incomes, already declared, that pay this expense back. */
-  refundedBy?: string[] | undefined
-  /** Every share came back the same day: their refunds are written too. */
-  refundedNow?: boolean | undefined
-}
+export type { LinkFilters, RecoveryGap, StoredLinks }
 
-/** What a correction says of the links: absent keeps one as it is, null takes it away. */
-export interface CorrectedLinks {
-  activityId?: string | null | undefined
-  vatAmount?: number | null | undefined
-  invoiceId?: string | null | undefined
-  reservesCommitmentId?: string | null | undefined
-  refundsShareId?: string | null | undefined
-  refundsMovementId?: string | null | undefined
-  refundShares?: ShareInput[] | null | undefined
-  refundedBy?: string[] | undefined
-}
-
-/** The links the ledger's row carries for the modules that will own them. */
-export type { LinkFilters, MovementLinks, RecoveryGap }
-
-/** Those of them no module owns yet. */
-export type StoredLinks = Omit<MovementLinks, keyof recoveries.IncomeLinks>
+/** All the columns of a movement say: these links, and those the module of the recoveries records. */
+export type MovementLinks = StoredLinks & recoveries.IncomeLinks
 
 /** What is said of them. Absent on a declaration, the activity is inherited; on a correction, each is kept. */
 export interface OtherLinks {
@@ -105,10 +56,6 @@ export interface OtherLinks {
 }
 
 const isTransfer = (movement: LedgerMovement) => movement.kind === 'transfer'
-
-function storedIn({ refundsShareId, reservesCommitmentId, ...stored }: MovementLinks): StoredLinks {
-  return stored
-}
 
 /**
  * Checks these links on a movement and gives the columns that hold them. What
@@ -174,7 +121,8 @@ export async function otherLinksOf(
   userId: string,
   ids: readonly string[],
 ): Promise<Map<string, StoredLinks>> {
-  return new Map([...(await linksOf(sql, userId, ids))].map(([id, links]) => [id, storedIn(links)]))
+  const rows = await storedLinks(sql, userId, ids)
+  return new Map(rows.map(({ id, ...links }) => [id, links]))
 }
 
 async function othersOf(tx: Executor, userId: string, movementId: string): Promise<StoredLinks> {
@@ -187,7 +135,8 @@ async function othersOf(tx: Executor, userId: string, movementId: string): Promi
  * Writes on a movement what the module of the recoveries has just recorded of it,
  * in the same transaction: for what is still read on its columns, and for an image
  * that knows nothing else. Called only when a link changed: a gesture that says
- * nothing of one leaves the column alone, as it does the table.
+ * nothing of one leaves the column alone, as it does the table. It goes away with
+ * the columns, after step 8 of issue #192.
  */
 export async function mirrorRecovery(
   tx: Executor,
@@ -235,47 +184,6 @@ export async function catchUpLinks(
   for (const { movementId, links } of await recoveryGapsIn(tx, { movementIds: own }))
     await throughModule(() => recoveries.restoreLinks(tx, userId, movementId, links))
 }
-
-/**
- * Ties an income to what it pays back or was received for, through the module, and
- * writes its columns when that changed. `before` is what it was, on a correction.
- */
-async function tie(
-  tx: Executor,
-  userId: string,
-  movement: LedgerMovement,
-  said: recoveries.IncomeSaid,
-  facts: { paysInvoice: boolean; before?: LedgerMovement },
-): Promise<void> {
-  const { links, changed } = await throughModule(() =>
-    recoveries.tieIncome(tx, userId, movement, said, facts),
-  )
-  if (changed) await mirrorRecovery(tx, movement.id, links)
-}
-
-/** What is said of the income side, as the module takes it: a share named wins over an expense. */
-function incomeSaid({
-  refundsShareId,
-  refundsMovementId,
-  reservesCommitmentId,
-}: Pick<
-  CorrectedLinks,
-  'refundsShareId' | 'refundsMovementId' | 'reservesCommitmentId'
->): recoveries.IncomeSaid {
-  const refund = refundsShareId
-    ? { shareId: refundsShareId }
-    : refundsMovementId
-      ? { movementId: refundsMovementId }
-      : null
-  return {
-    ...((refundsShareId !== undefined || refundsMovementId !== undefined) && { refund }),
-    ...(reservesCommitmentId !== undefined && { reservesCommitmentId: reservesCommitmentId || null }),
-  }
-}
-
-/** The shares as the module takes them: their amounts as texts, what is no number included. */
-const sharesSaid = (shares: readonly ShareInput[]) =>
-  shares.map(({ debtorActorId, amount }) => ({ debtorActorId, amount: decimalText(amount) }))
 
 /**
  * The movements that filters on links keep (`among`), or those they leave out
@@ -427,125 +335,6 @@ async function checkInvoiceLink(
 }
 
 /**
- * Ties to a movement the ledger has just declared what the person says of it:
- * what it pays back or was received for and its columns, then the shares it
- * carries, then the incomes that paid it back, already declared or written now.
- */
-export async function linkMovement(
-  tx: Executor,
-  userId: string,
-  movement: LedgerMovement,
-  links: DeclaredLinks,
-  rates: RateLookup = NO_RATES,
-): Promise<Movement> {
-  // Its own row is new, and nobody waits for it: the others can still be held after it.
-  await holdMovements(tx, userId, [links.refundsMovementId, ...(links.refundedBy ?? [])])
-  await catchUpLinks(tx, userId, {
-    movementIds: [links.refundsMovementId],
-    shareIds: [links.refundsShareId],
-  })
-  await tie(tx, userId, movement, incomeSaid(links), { paysInvoice: Boolean(links.invoiceId) })
-  await linkOthers(tx, userId, movement, links)
-  const linked = await getMovement(tx, userId, movement.id)
-  const { refundShares } = links
-  if (refundShares)
-    await throughModule(() => recoveries.setMovementShares(tx, userId, movement, sharesSaid(refundShares)))
-  await takeRefunds(tx, userId, movement.id, links.refundedBy, rates)
-  if (links.refundedNow) {
-    if (!refundShares?.length)
-      throw new DomainError(
-        'not_an_advance',
-        'Only an advance can be refunded on the spot: state who owes what',
-      )
-    const today = await currentDayOf(userId, tx)
-    for (const share of await recoveries.sharesOn(tx, userId, { movementIds: [movement.id] }))
-      await writeRefund(tx, userId, share.id, today, {})
-  }
-  return movement.cardStatementId ? { ...linked!, awaitingDebit: movement.awaitingDebit } : linked!
-}
-
-/** Makes each of these incomes the refund of its sender's share of an expense. */
-async function takeRefunds(
-  tx: Executor,
-  userId: string,
-  movementId: string,
-  incomes: string[] | undefined,
-  rates: RateLookup,
-): Promise<void> {
-  for (const id of incomes ?? []) {
-    const before = await getMovement(tx, userId, id)
-    // Nothing of the movement changes: its rules are checked again all the same.
-    const after = await throughModule(() => correctMovement(tx, userId, id, {}, rates))
-    await relinkMovement(tx, userId, before!, after, { refundsMovementId: movementId }, rates)
-  }
-}
-
-/**
- * Settles the links of a movement the ledger has just corrected, `before`
- * being what it was. A link the correction does not name is kept as it is
- * recorded now, whatever `before` says of it: another correction may have tied
- * the movement meanwhile. It is checked against what the movement now says.
- *
- * Whoever calls holds the expense this income pays back before correcting it,
- * and the incomes that pay this expense back: the shares of an expense only add
- * up right when nobody states one meanwhile.
- */
-export async function relinkMovement(
-  tx: Executor,
-  userId: string,
-  before: Movement,
-  after: LedgerMovement,
-  links: CorrectedLinks,
-  rates: RateLookup = NO_RATES,
-): Promise<Movement> {
-  await catchUpLinks(tx, userId, {
-    movementIds: [after.id, links.refundsMovementId],
-    shareIds: [links.refundsShareId],
-  })
-  const stored = await othersOf(tx, userId, after.id)
-  const invoiceId = links.invoiceId === undefined ? stored.invoiceId : links.invoiceId
-  // The same row, whose days the old code types as mere texts.
-  const was = before as unknown as LedgerMovement
-  await tie(tx, userId, after, incomeSaid(links), { paysInvoice: Boolean(invoiceId), before: was })
-  await relinkOthers(tx, userId, after, links)
-  const linked = await getMovement(tx, userId, after.id)
-  const shares = links.refundShares === null ? [] : links.refundShares
-  // A schedule is revised without a word on the links, and it changes what each of
-  // its lines is a part of: what others owe of one is held against that anew, even
-  // when the line itself costs the same.
-  const compared = Object.keys(links).length > 0 ? was : undefined
-  await throughModule(() =>
-    recoveries.setMovementShares(tx, userId, after, shares && sharesSaid(shares), compared),
-  )
-  await takeRefunds(tx, userId, after.id, links.refundedBy, rates)
-  await throughModule(() => commitments.realignInstallment(tx, userId, after))
-  return linked!
-}
-
-/**
- * Frees what is tied to a movement about to be deleted, so that nothing is left
- * to the foreign keys: its shares go with it, the investment operation it paid
- * for stands without it, and the commitment it paid no longer counts it. The
- * caller holds that commitment, and deletes several movements by ascending id.
- *
- * Refused while another movement refunds one of its shares: the refund would be
- * left pointing at nothing, and the person has to decide which of the two is
- * wrong.
- */
-export async function releaseMovement(tx: Executor, userId: string, id: string): Promise<void> {
-  const movement = await getMovement(tx, userId, id)
-  if (!movement) throw new DomainError('movement_not_found', `No movement ${id} for this user`)
-  // The movement before its payment and its shares, as every gesture takes them.
-  // Not the adjustment of a balance check: whoever deletes one holds that check
-  // first, and may not hold it yet.
-  if (movement.balanceCheckId === null) await holdMovement(tx, id)
-  await catchUpLinks(tx, userId, { movementIds: [id] })
-  await throughModule(() => recoveries.releaseMovement(tx, userId, id))
-  await releaseOthers(tx, userId, id)
-  await throughModule(() => commitments.releaseMovement(tx, userId, id))
-}
-
-/**
  * The movements tied to a commitment that its module does not know they paid:
  * an image that ignores the table of the payments wrote them. Both are kept
  * until the transaction ends, so that none is deleted before its payment is
@@ -587,61 +376,4 @@ export async function heldGap(tx: Executor, found: RecoveryGap): Promise<Recover
   const [gap] = await recoveryGapsIn(tx, { movementIds: [movementId] })
   const named = gap?.links.reservesCommitmentId
   return gap && (!named || named === kept) ? gap : null
-}
-
-/** The links of these movements, by movement; none for one that is missing or someone else's. */
-export async function linksOf(
-  sql: Executor,
-  userId: string,
-  ids: readonly string[],
-): Promise<Map<string, MovementLinks>> {
-  const rows = await movementLinks(sql, userId, ids)
-  return new Map(rows.map(({ id, ...links }) => [id, links]))
-}
-
-/**
- * What a page of the list says of each of its movements beside what the ledger
- * keeps: its links, what came back of an advance and who owes what of it, what
- * an occurrence drew from a reserve. Two queries, whatever the page holds.
- */
-export async function listedLinksOf(
-  sql: Executor,
-  userId: string,
-  ids: readonly string[],
-): Promise<Map<string, ListedLinks & { shares: ShareState[] }>> {
-  const rows = await listedLinks(sql, userId, ids)
-  const shares = await sharesOfMovements(
-    sql,
-    rows.map(({ id }) => id),
-  )
-  const owed = Map.groupBy(shares, ({ movementId }) => movementId)
-  return new Map(rows.map(({ id, ...links }) => [id, { ...links, shares: owed.get(id) ?? [] }]))
-}
-
-/**
- * The income that brings a share back: it lands on the account that paid,
- * comes from the person who owed it, and defaults to what they still owe. One
- * place decides that, because the web panel, the MCP and an advance refunded
- * on the spot must all write the same movement.
- */
-export async function writeRefund(
-  tx: Executor,
-  userId: string,
-  shareId: string,
-  today: CalendarDate,
-  { amount, on }: { amount?: number | undefined; on?: string | undefined },
-): Promise<Movement> {
-  await catchUpLinks(tx, userId, { shareIds: [shareId] })
-  const income = await throughModule(async () => {
-    const said = {
-      ...(amount !== undefined && { amount: decimalText(amount) }),
-      ...(on !== undefined && { on: on as CalendarDate }),
-    }
-    return await declareMovement(
-      tx,
-      userId,
-      await recoveries.refundDefaults(tx, userId, shareId, said, today),
-    )
-  })
-  return await linkMovement(tx, userId, income, { refundsShareId: shareId })
 }

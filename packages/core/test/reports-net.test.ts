@@ -6,7 +6,6 @@ import { netOf } from '@abacus/recoveries'
 import { db } from '../src/db/client.ts'
 import { currentDayOf } from '../src/services/day.ts'
 import { NO_RATES } from '../src/services/fx.ts'
-import { correctMovement, refundShare } from '../src/services/movements.ts'
 import {
   flowMovements,
   flowTotals,
@@ -17,8 +16,16 @@ import {
   spendingByCategoryGroup,
 } from '../src/services/reports.ts'
 import { cancelCommitment, confirmOccurrence, createFinancing, createSubscription } from './commitments.ts'
-import { seedUser, setupDb, shareOf, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, createCategory, declareMovement, listMovements } from './ledger.ts'
+import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import {
+  correctMovement,
+  createAccount,
+  createActor,
+  createCategory,
+  declareMovement,
+  listMovements,
+  refundShare,
+} from './ledger.ts'
 
 /*
  * What came back on an expense, or was received for a commitment, as the
@@ -127,7 +134,7 @@ test('a financing paid off releases what its reserve holds beyond what it cost, 
 test('an income that no longer pays anything back is earned again, and the expense costs its whole price', async () => {
   const { user, spent } = await fixture()
   const dinner = await spent(90, '2026-03-05', 30)
-  const refund = await refundShare(user, await shareOf(dinner.id), { on: '2026-04-08' })
+  const refund = await refundShare(user, dinner.id, '2026-04-08')
   const read = async () => {
     const { expenseNet, income, incomeCount } = await flowTotals(user, ...YEAR)
     return { expenseNet, income, incomeCount }
@@ -167,7 +174,7 @@ test('every reading of a period deducts the same money, that of the expenses it 
   const food = await createCategory(user, 'Food', 'Living')
   const dinner = await spent(90, '2026-03-05', 30)
   await correctMovement(user, dinner.id, { categoryId: food.id })
-  await refundShare(user, await shareOf(dinner.id), { on: '2026-04-08' })
+  await refundShare(user, dinner.id, '2026-04-08')
   const membership = await gym()
   await received(100, '2026-01-02', membership.id)
   // Left out of the analyses, so what it would pay is not deducted there either.

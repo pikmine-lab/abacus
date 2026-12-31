@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import type { DomainError } from '../src/domain/errors.ts'
-import { closeShare } from '../src/services/advances.ts'
 import { spendingBreakdown } from '../src/services/reports.ts'
-import { seedUser, setupDb, shareOf, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, createCategory, declareMovement } from './ledger.ts'
+import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { closeShare, createAccount, createActor, createCategory, declareMovement } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
@@ -69,7 +68,7 @@ test('advances track partial refunds, net vs gross, and explicit write-off', asy
   )
 
   // "They will never pay the rest": the claim closes, the expense stays whole.
-  await closeShare(user, await shareOf(advance.id))
+  await closeShare(user, advance.id)
   const after = await spendingBreakdown(user, '2026-04-01', '2026-04-30', 'category')
   assert.deepEqual(
     [...after],

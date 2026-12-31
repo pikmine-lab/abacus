@@ -6,9 +6,10 @@ import { netOf } from './reading.ts'
 
 /*
  * The net of a person with 4,800 installments: the figures of the views it
- * replaces, which packages/core still reads, and in far less time. Everything is
- * paid down its contract, the one order both sides attribute money alike in.
- * This file goes with the views.
+ * replaces, and in far less time. Everything is paid down its contract, the one
+ * order both sides attribute money alike in. Nothing here reads the views any more
+ * but an image deployed before this module, which a roll back serves again. This
+ * file goes with them, at step 6 of issue #192.
  */
 
 assertTestDatabase(process.env.DATABASE_URL ?? 'postgresql://unset/')

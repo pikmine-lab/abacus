@@ -310,6 +310,12 @@ test('a kept link is checked again once what it was checked on changes, and only
   assert.equal((await correct(refund, { amount: 29, targetAccountId: JOINT })).changed, false)
   // Its link taken away by the same correction, nothing holds it back.
   assert.deepEqual(await correct(refund, EXPENSE, { refund: null }), { links: NONE, changed: true })
+  const spent = await written({ amount: 30 })
+  await tie(spent, { reservesCommitmentId: GYM })
+  assert.deepEqual(await correct(spent, EXPENSE, { reservesCommitmentId: null }), {
+    links: NONE,
+    changed: true,
+  })
 
   // Out of the rules already: more came back than the share. Its note is still corrected.
   const over = await written({ amount: 30 })

@@ -1,9 +1,10 @@
 import type { IncomeLinks } from '@abacus/recoveries'
-import type { AdvanceFilter, LevyDue, Movement } from '../../domain/types.ts'
+import type { AdvanceFilter } from '@abacus/recoveries/vocabulary'
+import type { LevyDue, Movement } from '../../domain/types.ts'
 import type { Executor } from '../client.ts'
 
 /** What the ledger's row carries for the modules that will own it. */
-export type MovementLinks = Pick<
+export type StoredLinks = Pick<
   Movement,
   | 'activityId'
   | 'vatAmount'
@@ -13,19 +14,17 @@ export type MovementLinks = Pick<
   | 'levyPeriodStart'
   | 'levyInstalment'
   | 'commitmentId'
-  | 'reservesCommitmentId'
-  | 'refundsShareId'
 >
 
-export async function movementLinks(
+export async function storedLinks(
   sql: Executor,
   userId: string,
   ids: readonly string[],
-): Promise<(MovementLinks & { id: string })[]> {
+): Promise<(StoredLinks & { id: string })[]> {
   if (ids.length === 0) return []
-  return await sql<(MovementLinks & { id: string })[]>`
+  return await sql<(StoredLinks & { id: string })[]>`
     select id, activity_id, vat_amount, invoice_id, levy_id, levy_entry, levy_period_start, levy_instalment,
-           commitment_id, reserves_commitment_id, refunds_share_id
+           commitment_id
     from movement where user_id = ${userId} and id in ${sql(ids)}
   `
 }
@@ -94,54 +93,11 @@ export async function linkedIds(
   return kept.length > 0 ? { among: ids } : { except: ids }
 }
 
-/** What a list says of a movement beside the ledger's own row. */
-export interface ListedLinks extends MovementLinks {
-  /** On an advance only: what came back of its shares, zero included, and the day the last of it landed. */
-  refunded: string | null
-  lastRefundedOn: string | null
-  /** On an occurrence of a commitment with a reserve: what it drew from it. */
-  drawn: string | null
-  /** On a refund only: the expense it pays back, or the financing. */
-  refundsMovementId: string | null
-  refundsCommitmentId: string | null
-}
-
-/**
- * Reads the two halves of `expense_refund` one movement at a time: joined
- * whole, that view works out every advance of everyone for a single page.
- * `offset 0` keeps Postgres from joining them whole again.
- */
-export async function listedLinks(
-  sql: Executor,
-  userId: string,
-  ids: readonly string[],
-): Promise<(ListedLinks & { id: string })[]> {
-  return await sql<(ListedLinks & { id: string })[]>`
-    select m.id, m.activity_id, m.vat_amount, m.invoice_id, m.levy_id, m.levy_entry, m.levy_period_start,
-           m.levy_instalment, m.commitment_id, m.reserves_commitment_id, m.refunds_share_id,
-           case when exists (select 1 from advance_share s where s.movement_id = m.id)
-                then coalesce(back.refunded, 0)::numeric(14,2) end as refunded,
-           back.last_refunded_on, reserve.drawn,
-           paid.movement_id as refunds_movement_id, paid.commitment_id as refunds_commitment_id
-    from movement m
-    left join advance_share paid on paid.id = m.refunds_share_id
-    left join lateral (
-      select r.refunded, r.last_refunded_on from share_refund r where r.movement_id = m.id offset 0
-    ) back on true
-    left join lateral (
-      select d.drawn from reserve_draw d
-      where d.commitment_id = m.commitment_id and d.movement_id = m.id and (d.drawn > 0 or d.counted > 0)
-      offset 0
-    ) reserve on true
-    where m.user_id = ${userId} and m.id = any(${[...ids]}::uuid[])
-  `
-}
-
 /** Writes the links given, once checked, on a movement already recorded. */
 export async function writeLinks(
   tx: Executor,
   movementId: string,
-  links: Partial<MovementLinks>,
+  links: Partial<StoredLinks & IncomeLinks>,
 ): Promise<void> {
   await tx`update movement set ${tx(links)}, updated_at = now() where id = ${movementId}`
 }
@@ -150,11 +106,6 @@ export async function writeLinks(
 export async function roundedToCents(tx: Executor, amount: string): Promise<string> {
   const [row] = await tx<[{ cents: string }]>`select round(${amount}::numeric, 2) as cents`
   return row.cents
-}
-
-/** Holds a movement that is about to be deleted, until the transaction ends. */
-export async function holdMovement(tx: Executor, movementId: string): Promise<void> {
-  await tx`select from ledger.movement where id = ${movementId} for update`
 }
 
 /** The investment operation a movement paid for stands without it. */
@@ -250,16 +201,4 @@ export async function setLevyDue(tx: Executor, movementId: string, due: LevyDue)
 export async function getMovement(tx: Executor, userId: string, id: string): Promise<Movement | undefined> {
   const [movement] = await tx<Movement[]>`select * from movement where user_id = ${userId} and id = ${id}`
   return movement
-}
-
-/** Some movements, by id; what is missing or someone else's is left out. */
-export async function movementsById(
-  sql: Executor,
-  userId: string,
-  ids: readonly string[],
-): Promise<Map<string, Movement>> {
-  const rows = await sql<Movement[]>`
-    select * from movement where user_id = ${userId} and id = any(${[...ids]}::uuid[])
-  `
-  return new Map(rows.map((movement) => [movement.id, movement]))
 }
