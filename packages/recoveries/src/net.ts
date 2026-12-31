@@ -25,6 +25,13 @@ import { NOTHING, read, wholeCents } from './cents.ts'
  * out leaves less to draw on, which moves every occurrence after it.
  */
 
+/**
+ * What `netFrom` counts from. It has to be whole, and nothing here can tell when
+ * it is not: a part left out gives another net, without an error. Whatever
+ * expense is asked for, the shares and the refunds are those of every
+ * occurrence of the commitments given, since what one of them draws depends on
+ * what came back on those paid before it.
+ */
 export interface NetInput {
   /** On an expense, or on a commitment: of each occurrence, a rule that brings nothing back itself, or of its total. */
   shares: {
@@ -40,7 +47,11 @@ export interface NetInput {
   fundings: { movementId: string; commitmentId: string }[]
   /** The commitments, each with all it was paid: an occurrence depends on those before it. */
   engaged: ReadonlyMap<string, Engaged>
-  /** Every movement named above, as `settledMovements` orders them. One that is missing counts for nothing. */
+  /**
+   * Every movement named above, as one call to `settledMovements` gives them:
+   * their order is the one they are served in, which two lists put end to end
+   * do not keep. One that is missing counts for nothing.
+   */
   movements: readonly SettledMovement[]
 }
 
