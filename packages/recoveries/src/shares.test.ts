@@ -584,6 +584,42 @@ test('a plan is refused by what is wrong with it, and the one before stays', asy
   assert.deepEqual(await planOf(lea), before)
 })
 
+test('a plan no calendar nor column can hold is refused by its reason, and the one before stays', async () => {
+  const lea = await planned('60')
+  const before = await plan(lea, { count: 1, firstDueOn: day('2026-08-01') })
+  for (const [code, stated] of [
+    ['schedule_too_long', from('2026-08-01', { count: 1601 })],
+    ['bad_period', from('2026-08-01', { periodCount: 121 })],
+    ['bad_period', from('2026-08-01', { periodCount: 0 })],
+    ['bad_period', from('2026-08-01', { periodCount: 1.5 })],
+    ['bad_period', from('2026-08-01', { periodUnit: 'day' })],
+    ['bad_day', from('2026-02-31')],
+    ['bad_day', from('0000-01-01')],
+    ['bad_day', from('9999-12-01')],
+    ['bad_day', lines(['2026-02-31', '60'])],
+    ['bad_amount', lines(['2026-08-01', '60'], ['2026-09-01', '0.004'])],
+  ] as const)
+    await assert.rejects(plan(lea, stated), refused(code), JSON.stringify(stated))
+  assert.deepEqual(await planOf(lea), before)
+
+  await plan(lea, null)
+  await share(DINNER, [owes(LEA, '16.01')])
+  const cents = Array.from({ length: 1601 }, (): [string, string] => ['2026-08-01', '0.01'])
+  await assert.rejects(plan(lea, lines(...cents)), refused('schedule_too_long'))
+})
+
+test('the longest plan is recorded, and one already longer is read and dropped', async () => {
+  const lea = await planned('90')
+  await plan(lea, { count: 1600, firstDueOn: day('2026-08-01'), periodUnit: 'week' })
+  await db()`
+    insert into recoveries.advance_share_installment (share_id, position, due_on, amount)
+    values (${lea}, 1601, '2026-08-01', 1)
+  `
+  assert.equal((await planOf(lea)).length, 1601)
+  assert.deepEqual(await plan(lea, null), [])
+  assert.deepEqual(await planOf(lea), [])
+})
+
 test('the shares of an absorbed actor go to the one that is kept, unless both owe on the same thing', async () => {
   const merge = (from: string, to: string) => inTransaction((tx) => reassignDebtor(tx, OWNER, from, to))
   await share(DINNER, [owes(LEA, '30')])

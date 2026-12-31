@@ -4,6 +4,9 @@ import {
   defaultSchedule,
   financingPaidBy,
   financingSchedule,
+  MAX_INSTALLMENTS,
+  MAX_PERIODS,
+  PERIOD_UNITS,
 } from '@abacus/commitments'
 import {
   add,
@@ -12,6 +15,7 @@ import {
   compare,
   type Money,
   type PeriodUnit,
+  parseCalendarDate,
   proportion,
   round,
   subtract,
@@ -119,12 +123,18 @@ async function claimableOf(tx: Executor, userId: string, movement: LedgerMovemen
   return leftOf(amount, claimed, read(financing.totalAmount!))
 }
 
+/** An amount as its column keeps it, or null when it rounds to nothing. */
+function kept(amount: Money): string | null {
+  const cents = round(amount)
+  return compare(cents, NOTHING) > 0 ? amountOf(cents) : null
+}
+
 /** What a share is recorded at. A cent at least: what rounds to less was above zero, and is refused here. */
 function recordedAt(amount: string): string {
-  const cents = round(read(amount))
-  if (compare(cents, NOTHING) <= 0)
+  const cents = kept(read(amount))
+  if (!cents)
     throw new Refusal('advance_amount_invalid', 'The amount expected back is at least a cent, once rounded')
-  return amountOf(cents)
+  return cents
 }
 
 /**
@@ -425,7 +435,8 @@ export type SchedulePlan =
  *
  * Refuses with `claim_not_found` and `claim_is_a_rule`; for equal payments with
  * `bad_count`, `bad_amount` when there are more of them than cents to pay,
- * for lines with `schedule_empty`, `bad_amount` and `schedule_sum_mismatch`.
+ * `schedule_too_long`, `bad_period` and `bad_day`; for lines with `schedule_empty`,
+ * `bad_amount`, `schedule_sum_mismatch`, `schedule_too_long` and `bad_day`.
  */
 export async function setShareSchedule(
   tx: Executor,
@@ -462,7 +473,12 @@ function statedLines(lines: readonly PlanLine[], owed: string): PlanLine[] {
       'schedule_sum_mismatch',
       `The plan adds up to ${amountOf(planned)} but the share is ${owed}`,
     )
-  return lines.map(({ dueOn, amount }) => ({ dueOn, amount: amountOf(round(read(amount))) }))
+  requireLength(lines.length)
+  return lines.map(({ dueOn, amount }) => {
+    const due = kept(read(amount))
+    if (!due) throw new Refusal('bad_amount', 'An amount is at least a cent, once rounded')
+    return { dueOn: dayOf(dueOn), amount: due }
+  })
 }
 
 function equalLines(
@@ -478,7 +494,39 @@ function equalLines(
     throw new Refusal('bad_count', 'A plan has a whole, positive number of payments')
   if (count > wholeCents(read(owed)))
     throw new Refusal('bad_amount', `${owed} does not split into ${count} payments of at least a cent`)
-  return defaultSchedule({ totalAmount: owed, installmentsTotal: count, firstDueOn, periodUnit, periodCount })
+  requireLength(count)
+  if (!PERIOD_UNITS.includes(periodUnit))
+    throw new Refusal('bad_period', `"${periodUnit}" is not a week, a month or a year`)
+  if (!Number.isInteger(periodCount) || periodCount < 1 || periodCount > MAX_PERIODS)
+    throw new Refusal(
+      'bad_period',
+      `${periodCount} is not a whole number of periods, from 1 to ${MAX_PERIODS}`,
+    )
+  const schedule = {
+    totalAmount: owed,
+    installmentsTotal: count,
+    firstDueOn: dayOf(firstDueOn),
+    periodUnit,
+    periodCount,
+  }
+  try {
+    return defaultSchedule(schedule)
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    throw new Refusal('bad_day', 'A payment would fall after the year 9999')
+  }
+}
+
+function requireLength(lines: number): void {
+  if (lines > MAX_INSTALLMENTS)
+    throw new Refusal('schedule_too_long', `A plan holds ${MAX_INSTALLMENTS} payments at most`)
+}
+
+/** The calendar of the kernel has a year 0, that of Postgres does not. */
+function dayOf(raw: string): CalendarDate {
+  const day = raw.startsWith('0000') ? null : parseCalendarDate(raw)
+  if (!day) throw new Refusal('bad_day', `"${raw}" is not a day of the calendar, written YYYY-MM-DD`)
+  return day
 }
 
 /**
