@@ -539,3 +539,18 @@ test('an income declared for a commitment goes through while the commitment goes
   )
   assert.deepEqual(outcomes, ['done', 'done'])
 })
+
+for (const [how, takeAway] of Object.entries(takenAway))
+  test(`a check ${how} while its adjustment is corrected lets both go through`, async () => {
+    for (const correctedFirst of [true, false]) {
+      const { check, adjustment } = await settledCheck(`Savings ${correctedFirst}`)
+      const corrected = () => correctMovement(person, { id: adjustment, note: 'Coins' })
+      const gone = () => takeAway(check)
+      const [first, second] = correctedFirst ? [corrected, gone] : [gone, corrected]
+      assert.deepEqual(await crossed(movementHeld(adjustment), first, second), [
+        'done',
+        correctedFirst ? 'done' : 'movement_not_found',
+      ])
+      assert.equal(await read(adjustment), undefined)
+    }
+  })

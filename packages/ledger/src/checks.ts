@@ -112,9 +112,13 @@ export async function checkOf(sql: Executor, userId: string, id: string): Promis
  * The check, held until the transaction ends: settled meanwhile by another
  * gesture, it would be corrected as if nothing settled it. Read once it is held,
  * so that what the wait let through is seen.
+ *
+ * No stronger than two gestures on one check need: correcting its adjustment makes
+ * Postgres verify that the check is still there, and that one holds the movement
+ * already. Waiting here, it would wait for a gesture that waits for the movement.
  */
 async function heldCheck(tx: Executor, userId: string, id: string): Promise<Check> {
-  await tx`select from ledger.balance_check where user_id = ${userId} and id = ${id} for update`
+  await tx`select from ledger.balance_check where user_id = ${userId} and id = ${id} for no key update`
   return await checkOf(tx, userId, id)
 }
 
