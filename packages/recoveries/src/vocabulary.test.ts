@@ -41,6 +41,11 @@ test('a plan is read against what came back in total: the next line, what is lef
     nextDue: { dueOn: '2026-08-01', amount: '20.00' },
     late: '20.00',
   })
+  // The first line is covered to the cent: the second one is next, whole.
+  assert.deepEqual(on('2026-08-20', '20.00'), {
+    nextDue: { dueOn: '2026-09-01', amount: '20.00' },
+    late: '0.00',
+  })
   assert.deepEqual(on('2026-08-20', '25.00'), {
     nextDue: { dueOn: '2026-09-01', amount: '15.00' },
     late: '0.00',
