@@ -10,13 +10,21 @@ import type { LinkChoice } from '@/components/advance-links'
 import { getFormat } from '@/lib/format-server'
 import type { MovementRead } from '@/lib/movement-rows'
 
+/**
+ * What a link is written with, read once for a whole list: outside a page, each
+ * reading of it asks again who is signed in and which language they chose.
+ */
+async function linkWords() {
+  const [t, format] = await Promise.all([getTranslations('movements.links'), getFormat()])
+  return { t, format }
+}
+
 /** What a claim was advanced on, in a few words: the expense and its day, or the financing. */
-async function advancedOn(
+function advancedOn(
   on: { label: string } | { actorId: string | null; purchasedOn: string | null; happenedOn: string },
   actorName: Map<string, string>,
-): Promise<string> {
-  const t = await getTranslations('movements.links')
-  const format = await getFormat()
+  { t, format }: Awaited<ReturnType<typeof linkWords>>,
+): string {
   if ('label' in on) return t('onFinancing', { label: on.label })
   return t('onExpense', {
     label: actorName.get(on.actorId!) ?? '?',
@@ -40,7 +48,7 @@ export async function refundLabels(
   { expenses, commitments }: { expenses: MovementRead[]; commitments: { id: string; label: string }[] },
   actorName: Map<string, string>,
 ): Promise<Map<string, string>> {
-  const t = await getTranslations('movements.links')
+  const words = await linkWords()
   const expenseOf = new Map(expenses.map((m) => [m.id, m]))
   const commitmentOf = new Map(commitments.map((c) => [c.id, c]))
   const labels = new Map<string, string>()
@@ -59,7 +67,10 @@ export async function refundLabels(
     if (refundsShareId && on)
       labels.set(
         refundsShareId,
-        t('shareOf', { debtor: actorName.get(debtorId!) ?? '?', on: await advancedOn(on, actorName) }),
+        words.t('shareOf', {
+          debtor: actorName.get(debtorId!) ?? '?',
+          on: advancedOn(on, actorName, words),
+        }),
       )
   }
   return labels
@@ -75,8 +86,7 @@ async function movementChoices(
   movements: MovementRead[],
   actorName: Map<string, string>,
 ): Promise<LinkChoice[]> {
-  const t = await getTranslations('movements.links')
-  const format = await getFormat()
+  const { t, format } = await linkWords()
   return movements.map((m) => ({
     value: side === 'expense' ? `movement:${m.id}` : m.id,
     label: t('movementOption', {
@@ -131,33 +141,31 @@ export async function linkChoices(
   commitments: LinkChoice[]
   incomes: LinkChoice[]
 }> {
-  const t = await getTranslations('movements.links')
-  const format = await getFormat()
+  const words = await linkWords()
+  const { t, format } = words
   const [expenses, incomes, commitments] = await Promise.all([
     linkCandidates(context, 'expense', RECENT),
     linkCandidates(context, 'income', RECENT),
     commitmentsOf(context, { sort: { field: 'next', direction: 'asc' } }).then((read) => read.commitments),
   ])
   return {
-    claims: await Promise.all(
-      claims.map(async (c) => {
-        const debtor = actorName.get(c.debtorActorId) ?? '?'
-        const on = await advancedOn(c.commitment ?? c.movement!, actorName)
-        return {
-          value: `claim:${c.id}`,
-          label: t('claimOption', { debtor, remaining: format.eur(c.remaining.amount, 2), on }),
-          // Searched by what the reader remembers of it, as a movement is.
-          search: {
-            texts: [debtor, on, c.movement?.note ?? ''],
-            amounts: [
-              Number(c.remaining.amount),
-              Number(c.amount.amount),
-              ...(c.movement ? [Number(c.movement.amount.amount)] : []),
-            ],
-          },
-        }
-      }),
-    ),
+    claims: claims.map((c) => {
+      const debtor = actorName.get(c.debtorActorId) ?? '?'
+      const on = advancedOn(c.commitment ?? c.movement!, actorName, words)
+      return {
+        value: `claim:${c.id}`,
+        label: t('claimOption', { debtor, remaining: format.eur(c.remaining.amount, 2), on }),
+        // Searched by what the reader remembers of it, as a movement is.
+        search: {
+          texts: [debtor, on, c.movement?.note ?? ''],
+          amounts: [
+            Number(c.remaining.amount),
+            Number(c.amount.amount),
+            ...(c.movement ? [Number(c.movement.amount.amount)] : []),
+          ],
+        },
+      }
+    }),
     expenses: await movementChoices('expense', expenses, actorName),
     // Only those whose occurrences are expenses, the ones a reserve is drawn by.
     commitments: commitments
