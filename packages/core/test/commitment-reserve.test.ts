@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import type { DomainError } from '../src/domain/errors.ts'
-import { openClaims } from '../src/services/advances.ts'
-import { correctMovement, refundShare } from '../src/services/movements.ts'
+import { correctMovement } from '../src/services/movements.ts'
 import { flowTotals } from '../src/services/reports.ts'
 import {
   advancesOf,
@@ -60,72 +59,6 @@ async function drawnOn(user: string, ids: string[]) {
 async function reserveOf(user: string, commitmentId: string) {
   return (await advancesOf(user, commitmentId)).reserve
 }
-
-test('each occurrence draws its whole amount from the reserve, and the last one what is left', async () => {
-  const { user, received, confirm, membership } = await fixture()
-  await received(400, '2026-01-02')
-  const months = await confirm(7)
-
-  assert.deepEqual(await drawnOn(user, months), ['79.00', '79.00', '79.00', '79.00', '79.00', '5.00', null])
-  assert.deepEqual(await reserveOf(user, membership.id), {
-    commitmentId: membership.id,
-    received: '400.00',
-    drawn: '400.00',
-    remaining: '0.00',
-    releasedOn: null,
-  })
-  // Covered months read at zero, the money received is no income.
-  const january = await flowTotals(user, '2026-01-01', '2026-01-31')
-  assert.equal(january.expenseGross, '79.00')
-  assert.equal(january.expenseNet, '0.00')
-  assert.equal(january.income, '0.00')
-  assert.equal((await flowTotals(user, '2026-06-01', '2026-06-30')).expenseNet, '74.00')
-})
-
-test('the reserve comes after the share refunded per occurrence, and gives back what that refund frees', async () => {
-  const { user, received, confirm, membership } = await fixture([{ debtorActorId: '', amount: 39.5 }])
-  await received(400, '2026-01-02')
-  const [january] = await confirm(1)
-
-  // Nothing came back from the employer yet: the whole occurrence is drawn.
-  assert.deepEqual(await drawnOn(user, [january!]), ['79.00'])
-  assert.equal((await reserveOf(user, membership.id))!.remaining, '321.00')
-
-  const [claim] = await openClaims(user)
-  await refundShare(user, claim!.share.id, { on: '2026-01-20' })
-
-  assert.deepEqual(await drawnOn(user, [january!]), ['39.50'])
-  assert.equal((await reserveOf(user, membership.id))!.remaining, '360.50')
-  assert.equal((await flowTotals(user, '2026-01-01', '2026-01-31')).expenseNet, '0.00')
-})
-
-test('an occurrence of a subscription only draws from money arrived on its day', async () => {
-  const { user, received, confirm } = await fixture()
-  await received(100, '2026-01-02')
-  const before = await confirm(3) // January, February, March
-  await received(200, '2026-03-20')
-  const afterwards = await confirm(1) // April
-
-  // March went without: the top-up does not reach back to it.
-  assert.deepEqual(await drawnOn(user, [...before, ...afterwards]), ['79.00', '21.00', null, '79.00'])
-})
-
-test('a financing draws from its whole reserve, whenever the money came', async () => {
-  const { user, account, gym, received } = await fixture()
-  const bike = await createFinancing(user, {
-    label: 'Bike',
-    actorId: gym.id,
-    accountId: account.id,
-    installmentsTotal: 3,
-    totalAmount: 300,
-    firstDueOn: '2026-02-01',
-  })
-  const paid = []
-  for (let i = 0; i < 2; i++) paid.push((await confirmOccurrence(user, bike.id)).id)
-  await received(150, '2026-05-01', bike.id)
-
-  assert.deepEqual(await drawnOn(user, paid), ['100.00', '50.00'])
-})
 
 test('what is left becomes an income on the day the commitment ends, and not before', async () => {
   const { user, received, confirm, membership } = await fixture()

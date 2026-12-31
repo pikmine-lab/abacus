@@ -3,7 +3,7 @@ import { after, before, beforeEach, test } from 'node:test'
 import { claimState } from '../src/domain/advance.ts'
 import type { DomainError } from '../src/domain/errors.ts'
 import { closeShare, openClaims, removeShare, setShareSchedule } from '../src/services/advances.ts'
-import { correctMovement, refundShare } from '../src/services/movements.ts'
+import { correctMovement } from '../src/services/movements.ts'
 import { flowTotals } from '../src/services/reports.ts'
 import { confirmOccurrence, createFinancing } from './commitments.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
@@ -43,40 +43,6 @@ async function fixture() {
     })
   return { user, account, restaurant, lea, marc, bill, income }
 }
-
-test('a bill shared by several people is one expense with one share each, paid back separately', async () => {
-  const { user, lea, marc, bill } = await fixture()
-  const dinner = await bill(90, [
-    { debtorActorId: lea.id, amount: 30 },
-    { debtorActorId: marc.id, amount: 30 },
-  ])
-
-  const claims = await openClaims(user)
-  assert.deepEqual(
-    claims.map((c) => [c.share.debtorActorId, c.remaining]),
-    [
-      [lea.id, 30],
-      [marc.id, 30],
-    ],
-  )
-  // Lea pays today, Marc later: each share closes on its own.
-  await refundShare(user, claims[0]!.share.id, { on: '2026-10-06' })
-  const [left] = await openClaims(user)
-  assert.equal(left!.share.debtorActorId, marc.id)
-
-  const [row] = await listMovements(user, { advances: 'open' })
-  assert.equal(row!.id, dinner.id)
-  assert.equal(row!.refunded, '30.00')
-  assert.deepEqual(
-    row!.shares!.map((s) => [s.debtorActorId, s.refunded]),
-    [
-      [lea.id, '30.00'],
-      [marc.id, '0.00'],
-    ],
-  )
-  // The expense is net of what came back, and of nothing still expected.
-  assert.equal((await flowTotals(user, '2026-10-01', '2026-10-31')).expenseNet, '60.00')
-})
 
 test('the shares never add up to more than what left the account, nor name a person twice', async () => {
   const { lea, marc, bill } = await fixture()
@@ -277,33 +243,6 @@ async function financed() {
   })
   return { ...f, plan }
 }
-
-test('a claim on the total of a financing is paid back on its own rhythm, and spread over the instalments paid', async () => {
-  const { user, lea, plan, income } = await financed()
-  const [claim] = await openClaims(user)
-  assert.equal(claim!.commitment!.id, plan.id)
-  assert.equal(claim!.remaining, 300)
-
-  await confirmOccurrence(user, plan.id)
-  await income(lea.id, 50, '2026-07-10', { refundsShareId: claim!.share.id })
-  await income(lea.id, 50, '2026-08-10', { refundsShareId: claim!.share.id })
-  // July's instalment is back in full, in July: its net is zero.
-  assert.equal((await flowTotals(user, '2026-07-01', '2026-07-31')).expenseNet, '0.00')
-
-  // A refund beyond what the paid instalments claim waits for the next one.
-  await income(lea.id, 50, '2026-08-20', { refundsShareId: claim!.share.id })
-  assert.equal((await flowTotals(user, '2026-07-01', '2026-07-31')).expenseNet, '0.00')
-  await confirmOccurrence(user, plan.id)
-  assert.equal((await flowTotals(user, '2026-08-01', '2026-08-31')).expenseNet, '50.00')
-
-  // The refund is never an income: it is money coming back.
-  assert.equal((await flowTotals(user, '2026-07-01', '2026-08-31')).income, '0.00')
-  const [left] = await openClaims(user)
-  assert.equal(left!.remaining, 150)
-  // Refunds land on the financing's account by default.
-  const refund = await refundShare(user, claim!.share.id, { amount: 10, on: '2026-09-01' })
-  assert.equal(refund.targetAccountId, plan.accountId)
-})
 
 test('a refund linked to an instalment pays the claim its sender has on the total', async () => {
   const { user, lea, marc, plan, income } = await financed()

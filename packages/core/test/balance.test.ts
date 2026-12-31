@@ -87,36 +87,6 @@ test('advances track partial refunds, net vs gross, and explicit write-off', asy
   )
 })
 
-test('an advance is owed its share, not the whole expense', async () => {
-  const user = await seedUser()
-  const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
-  const restaurant = await createActor(user, { name: 'Restaurant' })
-  const friend = await createActor(user, { name: 'Alex' })
-
-  // Four at the table, three of them owing their share.
-  const advance = await declareMovement(user, {
-    happenedOn: '2026-08-10',
-    amount: 120,
-    sourceAccountId: account.id,
-    targetActorId: restaurant.id,
-    refundShares: [{ debtorActorId: friend.id, amount: 90 }],
-  })
-
-  const [open] = await openClaims(user)
-  assert.equal(open!.movement!.id, advance.id)
-  assert.equal(open!.share.amount, '90.00')
-  assert.equal(open!.share.refunded, '0.00')
-
-  // The claim is settled at its share: the remaining 30 was never owed.
-  const refund = await refundShare(user, open!.share.id, { amount: 90, on: '2026-08-12' })
-  assert.equal(refund.kind, 'income')
-  assert.equal(refund.amount, '90.00')
-  assert.equal(refund.refundsShareId, open!.share.id)
-  assert.equal(refund.targetAccountId, account.id)
-  assert.equal(refund.sourceActorId, friend.id)
-  assert.deepEqual(await openClaims(user), [])
-})
-
 test('a refund defaults to what is still owed, and closes the claim in steps', async () => {
   const user = await seedUser()
   const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })

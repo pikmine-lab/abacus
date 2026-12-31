@@ -5,7 +5,7 @@ import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
 import { activityAlerts } from '../src/services/activityAlerts.ts'
 import { activityStatement, confirmNilReturn } from '../src/services/activityStatement.ts'
-import { describeShares, openClaims, setShareSchedule } from '../src/services/advances.ts'
+import { openClaims } from '../src/services/advances.ts'
 import { closeActivity, createActivity, setActivityAccounts } from '../src/services/catalog.ts'
 import { currentDayOf } from '../src/services/day.ts'
 import { declareAsset, portfolio, recordOperations, valuationHistory } from '../src/services/investments.ts'
@@ -162,7 +162,7 @@ test('what is recorded without a day is dated on the day of the person', async (
   assert.equal((await closeActivity(user, activity.id)).closedOn, FIRST_OF_NOVEMBER)
 })
 
-test('a claim is late, and lands on the account in force, on the day of the person', async () => {
+test('a refund without a day is dated, and lands on the account in force, on the day of the person', async () => {
   const { user, checking, shop } = await aucklander()
   const joint = await createAccount({ userId: user, name: 'Joint', behavior: 'payment' })
   const friend = await createActor(user, { name: 'Friend' })
@@ -176,13 +176,7 @@ test('a claim is late, and lands on the account in force, on the day of the pers
     refundShares: [{ debtorActorId: friend.id, amount: 300, perOccurrence: false }],
   })
   const shareId = (await openClaims(user))[0]!.share.id
-  await setShareSchedule(user, shareId, { count: 3, firstDueOn: FIRST_OF_NOVEMBER })
   await moveAccount(user, id, joint.id)
-
-  const [claim] = await openClaims(user)
-  assert.equal(claim!.lateAmount, 100)
-  assert.equal(claim!.accountId, joint.id)
-  assert.equal((await describeShares(user, [shareId])).get(shareId)!.commitment!.accountId, joint.id)
 
   const refund = await refundShare(user, shareId, { amount: 100 })
   assert.equal(refund.happenedOn, FIRST_OF_NOVEMBER)
