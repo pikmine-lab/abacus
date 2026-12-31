@@ -45,11 +45,16 @@ function served({ payments, purchase, linked, returned }, counts) {
  * Whether a person's figures give a purchase what its payments should get, each
  * within the cent of its rounding. The list counts the ghost movements, the
  * analyses do not: both have to follow the order.
+ *
+ * The money is what the version before read (`old`), so what the new one no
+ * longer sees is missing from a payment. A version from before the entries of
+ * the commitments does not say what is owed of the total: the new one does.
  */
-export function servedInTurn({ id, payments }, { commitments, linked, nets, returned }) {
-  const purchase = commitments.find((commitment) => commitment.id === id)?.purchase
-  if (!purchase || payments.some((paid) => !linked[paid.id])) return false
-  const given = { payments, purchase: { ...purchase, id }, linked, returned }
+export function servedInTurn({ id, payments }, old, { commitments, nets, returned }) {
+  const purchaseIn = (list) => list.find((commitment) => commitment.id === id)?.purchase
+  const purchase = purchaseIn(old.commitments) ?? purchaseIn(commitments)
+  if (!purchase || payments.some((paid) => !old.linked[paid.id])) return false
+  const given = { payments, purchase: { ...purchase, id }, linked: old.linked, returned: old.returned }
   const near = (figure, expected) => {
     const off = cents(figure ?? '0.00') - expected
     return off <= 1n && off >= -1n
@@ -59,9 +64,9 @@ export function servedInTurn({ id, payments }, { commitments, linked, nets, retu
     // The list says what came back of an expense only when someone owes on it.
     return near(said?.drawn, drawn) && (said?.refunded == null || near(said.refunded, refunded))
   })
-  // A ghost payment, or one out of the window read, is in no analysis.
-  const analysed = served(given, ({ ghost }) => !ghost).every(
-    ({ id, net }) => !(id in nets) || near(nets[id], net),
+  // A ghost payment is in no analysis. Any other that is missing there cannot be checked, and is refused.
+  const analysed = served(given, ({ ghost }) => !ghost).every(({ id, net }) =>
+    id in nets ? near(nets[id], net) : old.linked[id].ghost,
   )
   return listed && analysed
 }

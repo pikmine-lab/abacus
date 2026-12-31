@@ -68,8 +68,9 @@ function compareCurves(old, now, on) {
 /**
  * The purchases of a person paid out of order that may be told apart, by their
  * id: what came back now goes to their payments in the order they were made,
- * and each payment says nothing else new. Their whole cost moves by a cent a
- * payment at most, the rounding of each.
+ * to the cent of each, and each payment says nothing else new. Their whole cost
+ * in the analyses is not compared: it moves when a ghost payment, which they
+ * leave out, gets what another had.
  */
 function reorderedOf(old, now, disordered) {
   const besides = ({ refunded, drawn, ...rest } = NOTHING_RETURNED) => ({
@@ -79,11 +80,7 @@ function reorderedOf(old, now, disordered) {
   const kept = disordered.filter(({ id, payments }) => {
     const most = BigInt(payments.length)
     const total = (figure) => sum(payments.map(({ id }) => moved(figure(old, id), figure(now, id))))
-    const figures = [
-      ({ nets }, id) => nets[id],
-      ({ returned }, id) => returned[id]?.refunded,
-      ({ returned }, id) => returned[id]?.drawn,
-    ]
+    const figures = [({ returned }, id) => returned[id]?.refunded, ({ returned }, id) => returned[id]?.drawn]
     return (
       figures.every((figure) => within(total(figure), most)) &&
       payments.every(
@@ -91,7 +88,7 @@ function reorderedOf(old, now, disordered) {
           id in old.nets === id in now.nets &&
           isDeepStrictEqual(besides(old.returned[id]), besides(now.returned[id])),
       ) &&
-      servedInTurn({ id, payments }, now)
+      servedInTurn({ id, payments }, old, now)
     )
   })
   return new Map(kept.map((purchase) => [purchase.id, purchase]))

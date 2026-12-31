@@ -468,9 +468,11 @@ function paidOutOfOrder() {
   Object.assign(person.nets, { [FIRST]: '16.66', [SECOND]: '0.00' })
   person.returned[FIRST].drawn = '16.67'
   person.returned[SECOND].drawn = '33.33'
-  person.commitments[1].purchase = { total: '66.66', claims: [], lines: [FIRST, SECOND] }
   const paid = { amount: '33.33', kind: 'expense', ghost: false, share: null, funds: null }
-  person.linked = { [FIRST]: paid, [SECOND]: paid, [FUNDING]: income(50, { funds: SOFA }) }
+  for (const { people } of [old, now]) {
+    people[0].commitments[1].purchase = { total: '66.66', claims: [], lines: [FIRST, SECOND] }
+    people[0].linked = { [FIRST]: paid, [SECOND]: paid, [FUNDING]: income(50, { funds: SOFA }) }
+  }
   return { old, now, person }
 }
 
@@ -507,8 +509,9 @@ const euros = (amount) => amount.toFixed(2)
  * third, and which was paid second, first, third. `was` and `is` are what each
  * version gives to the three of them, in the order of the contract. `drawn`
  * is what the list says of it, the ghosts included, when that is not the same.
+ * `ghosts` are the payments no analysis counts.
  */
-function threePayments({ claims = [], incomes, was, is, drawn = { was, is } }) {
+function threePayments({ claims = [], incomes, was, is, drawn = { was, is }, ghosts = [] }) {
   const sides = [before(), after()]
   const payments = [SECOND, FIRST, THIRD].map((id, i) => ({
     id,
@@ -528,17 +531,18 @@ function threePayments({ claims = [], incomes, was, is, drawn = { was, is } }) {
     for (const [i, id] of [FIRST, SECOND, THIRD].entries()) {
       person.linked = {
         ...person.linked,
-        [id]: { amount: '60.00', kind: 'expense', ghost: false, share: null, funds: null },
+        [id]: { amount: '60.00', kind: 'expense', ghost: ghosts.includes(id), share: null, funds: null },
       }
-      person.nets[id] = euros(60 - given[i])
+      if (!ghosts.includes(id)) person.nets[id] = euros(60 - given[i])
+      else delete person.nets[id]
       delete person.returned[id]
       if (listed?.[i]) person.returned[id] = bare({ drawn: euros(listed[i]) })
     }
     person.months = payments.map(({ id, cash }) => ({
       reading: 'cash',
       month: `${cash}-01`,
-      expenseGross: '60.00',
-      expenseNet: person.nets[id],
+      expenseGross: person.nets[id] ? '60.00' : '0.00',
+      expenseNet: person.nets[id] ?? '0.00',
       income: '0.00',
     }))
   }
@@ -678,6 +682,67 @@ test('what covers a purchase paid out of order moves by a cent a payment, and no
       part[figure] = amount
       assert.deepEqual(gapsOf(compare(old, now)), gaps)
     }
+})
+
+test('a ghost payment takes its turn: what it gets leaves the analyses, and is no loss', () => {
+  for (const given of [
+    { incomes: { [FUNDING]: income(70, { funds: SOFA }) } },
+    {
+      claims: owedInAll(180),
+      incomes: { [REFUND]: income(70, { share: ON_TOTAL }) },
+      drawn: NOT_LISTED,
+    },
+  ]) {
+    const paid = { ...given, ghosts: [SECOND], was: [60, 10, 0] }
+    assert.deepEqual(gapsOf(compare(...threePayments({ ...paid, is: [10, 60, 0] }))), {})
+    // What the other payments get is still theirs to the cent.
+    for (const is of [
+      [0, 60, 0],
+      [0, 60, 10],
+      [10, 0, 60],
+    ])
+      assert.ok('Net par mouvement' in gapsOf(compare(...threePayments({ ...paid, is }))))
+  }
+})
+
+test('a payment that enters the analyses, or leaves them, is a gap', () => {
+  const given = { incomes: { [FUNDING]: income(70, { funds: SOFA }) }, was: [60, 10, 0], is: [10, 60, 0] }
+  for (const side of [0, 1]) {
+    const sides = threePayments(given)
+    delete sides[side].people[0].nets[THIRD]
+    assert.ok('Net par mouvement' in gapsOf(compare(...sides)))
+  }
+  // Missing from both, and no ghost: nothing says what it costs.
+  const sides = threePayments(given)
+  for (const { people } of sides) delete people[0].nets[THIRD]
+  assert.ok('Net par mouvement' in gapsOf(compare(...sides)))
+})
+
+test('money that the new version no longer sees is a gap, though it shares out the rest in order', () => {
+  for (const [id, given] of [
+    [FUNDING, { incomes: { [FUNDING]: income(70, { funds: SOFA }) } }],
+    [
+      REFUND,
+      {
+        claims: owedInAll(180),
+        incomes: { [REFUND]: income(70, { share: ON_TOTAL }) },
+        drawn: NOT_LISTED,
+      },
+    ],
+  ]) {
+    const [old, now] = threePayments({ ...given, was: [60, 10, 0], is: [0, 40, 0] })
+    now.people[0].linked[id] = { ...now.people[0].linked[id], amount: '40.00' }
+    assert.ok('Net par mouvement' in gapsOf(compare(old, now)))
+  }
+  const [old, now] = threePayments({
+    claims: owedInAll(180),
+    incomes: { [REFUND]: income(180, { share: ON_TOTAL }) },
+    drawn: NOT_LISTED,
+    was: [60, 60, 60],
+    is: [30, 30, 30],
+  })
+  now.people[0].commitments[1].purchase.claims = owedInAll(90)
+  assert.ok('Net par mouvement' in gapsOf(compare(old, now)))
 })
 
 test('a purchase paid out of order may cost a cent more or less by payment, and no more', () => {
