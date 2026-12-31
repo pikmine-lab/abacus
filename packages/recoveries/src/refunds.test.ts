@@ -557,6 +557,14 @@ const paysBack = (income: LedgerMovement, movementId: string) => async (tx: Exec
   return await tieIncome(tx, OWNER, income, { refund: { movementId } }, { paysInvoice: false })
 }
 
+test('two people paying back the same expense at once never owe more than it together', TIMEOUT, async () => {
+  const fromLea = await written({ amount: 40 })
+  const fromMarc = await written({ amount: 40, sourceActorId: MARC })
+  refusedBy(await meanwhile(paysBack(fromLea, TRAIN), paysBack(fromMarc, TRAIN)), 'advance_amount_too_large')
+  assert.deepEqual(await owedOn(TRAIN), [[LEA, '40.00', '40.00']])
+  assert.deepEqual(await linksOf(fromMarc.id), NONE)
+})
+
 /** What writes the income that pays a share back, from its id alone. */
 const refund = (shareId: string) => async (tx: Executor) => {
   const { amount, sourceActorId, targetAccountId } = await refundDefaults(tx, OWNER, shareId, {}, TODAY)
