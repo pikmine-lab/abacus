@@ -758,6 +758,28 @@ test(
   },
 )
 
+test('a share changes amount or gets a plan, whichever comes last sees the other', TIMEOUT, async () => {
+  await share(DINNER, [owes(LEA, '30')])
+  const { id: lea } = await shareOn(ON_DINNER, LEA)
+  const once = { count: 1, firstDueOn: day('2026-08-01') }
+  for (const amount of ['10', '40'])
+    await assert.rejects(
+      meanwhile(
+        (tx) => setShareSchedule(tx, OWNER, lea, once),
+        () => share(DINNER, [owes(LEA, amount)]),
+      ),
+      refused('share_has_schedule'),
+    )
+  assert.deepEqual(await planOf(lea), [{ dueOn: '2026-08-01', amount: '30.00' }])
+
+  await plan(lea, null)
+  const planned = await meanwhile(
+    (tx) => share(DINNER, [owes(LEA, '10')], tx),
+    () => plan(lea, once),
+  )
+  assert.deepEqual(planned, [{ dueOn: '2026-08-01', amount: '10.00' }])
+})
+
 test('a share is held after the installment its expense paid', TIMEOUT, async () => {
   await share(SOFA_PAID, [owes(MARC, '30')])
   const { id: marc } = await shareOn({ movementIds: [SOFA_PAID] }, MARC)
