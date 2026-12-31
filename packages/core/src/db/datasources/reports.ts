@@ -1,5 +1,13 @@
+import type { Net } from '@abacus/recoveries'
 import type { Reading } from '../../domain/types.ts'
 import type { Executor } from '../client.ts'
+
+/**
+ * What came back on the expenses of a person, and what their reserves gave back
+ * once their commitments ended, as the module of the recoveries counts it: of all
+ * they spent, whatever the period, and read once for every figure of an answer.
+ */
+export type CameBack = Pick<Net, 'byMovement' | 'releases'>
 
 /**
  * The period clause of an analysis, in the reading it was asked for.
@@ -32,8 +40,8 @@ function notGhost(tx: Executor) {
  * Every movement a flow analysis reads, as the CTE `flow`: the side it counts
  * on (`side`: income, expense, or null for a refund, a transfer and money
  * fed into a commitment's reserve), what of it came back as linked refunds or
- * was drawn from a reserve (`refunded`), and the share of it that counts
- * on that side (`scale`). A figure is `amount * scale` on the income side, and
+ * was drawn from a reserve (`refunded`, from `cameBack`), and the share of it
+ * that counts on that side (`scale`). A figure is `amount * scale` on the income side, and
  * `amount * scale` gross or `(amount - refunded) * scale` net on the expense
  * side. Each figure is computed per window, `window_start`: the whole period,
  * or each month when `byMonth`.
@@ -54,7 +62,16 @@ function notGhost(tx: Executor) {
  * way to get a net, and it is wrong: an expense of the activity would then
  * count without the money that paid it.
  */
-function ledger(tx: Executor, userId: string, from: string, to: string, reading: Reading, byMonth = false) {
+function ledger(
+  tx: Executor,
+  userId: string,
+  { byMovement, releases }: CameBack,
+  from: string,
+  to: string,
+  reading: Reading,
+  byMonth = false,
+) {
+  const counted = [...byMovement.values()].map((returned) => returned.counted)
   const windowStart = !byMonth
     ? tx`${from}::date`
     : reading === 'accrual'
@@ -82,7 +99,8 @@ function ledger(tx: Executor, userId: string, from: string, to: string, reading:
                where l.activity_id = m.activity_id and l.settlement_category_id = m.category_id
              ) as settles
       from movement m
-      left join expense_refund er on er.movement_id = m.id
+      left join unnest(${[...byMovement.keys()]}::uuid[], ${counted}::numeric[]) er (movement_id, counted)
+        on er.movement_id = m.id
       where m.user_id = ${userId}
         ${notGhost(tx)}
         ${inPeriod(tx, from, to, reading)}
@@ -95,9 +113,11 @@ function ledger(tx: Executor, userId: string, from: string, to: string, reading:
              ${releaseStart},
              0,
              false
-      from reserve_release rr
+      from unnest(${releases.map(({ movementId }) => movementId)}::uuid[],
+                  ${releases.map(({ releasedOn }) => releasedOn)}::date[],
+                  ${releases.map(({ released }) => released)}::numeric[]) rr (movement_id, released_on, released)
       join movement m on m.id = rr.movement_id
-      where m.user_id = ${userId} and rr.released > 0
+      where m.user_id = ${userId}
         ${notGhost(tx)}
         ${releaseIn}
     ),
@@ -219,6 +239,7 @@ function rowFigures(tx: Executor) {
 export async function spendingBreakdown(
   tx: Executor,
   userId: string,
+  cameBack: CameBack,
   from: string,
   to: string,
   groupBy: BreakdownGroup,
@@ -246,7 +267,7 @@ export async function spendingBreakdown(
     categoryGroup: { join: entity, key: tx`g.group_label`, label: tx`g.group_label` },
   }[groupBy]
   return await tx<BreakdownRow[]>`
-    with ${ledger(tx, userId, from, to, reading)}
+    with ${ledger(tx, userId, cameBack, from, to, reading)}
     select ${dimension.key} as key, ${dimension.label} as label, ${rowFigures(tx)}
     from flow m
     ${dimension.join}
@@ -271,6 +292,7 @@ export interface WithinRow extends BreakdownRow {
 export async function categoriesWithin(
   tx: Executor,
   userId: string,
+  cameBack: CameBack,
   from: string,
   to: string,
   within: 'actor' | 'activity',
@@ -282,7 +304,7 @@ export async function categoriesWithin(
       ? tx`left join actor w on w.id = ${counterparty(tx, kind)}`
       : tx`left join activity w on w.id = m.activity_id`
   return await tx<WithinRow[]>`
-    with ${ledger(tx, userId, from, to, reading)}
+    with ${ledger(tx, userId, cameBack, from, to, reading)}
     select w.id::text as within_key, w.name as within_label,
            c.id::text as key, c.name as label, ${rowFigures(tx)}
     from flow m
@@ -343,6 +365,7 @@ export type FlowCut = 'category' | 'activity' | 'actor'
 export async function flowMovements(
   tx: Executor,
   userId: string,
+  cameBack: CameBack,
   from: string,
   to: string,
   kind: FlowKind,
@@ -358,7 +381,7 @@ export async function flowMovements(
   const activityCut = per.includes('activity') ? tx`m.activity_id` : tx`null::uuid`
   const actorCut = per.includes('actor') ? actorColumn : tx`null::uuid`
   const rows = await tx<(FlowMovement & FlowPlace & { rank: string; restCount: string | null })[]>`
-    with ${ledger(tx, userId, from, to, reading)},
+    with ${ledger(tx, userId, cameBack, from, to, reading)},
     ranked as (
       select m.id, m.happened_on, m.note, g.id as actor_id, g.name as actor,
              ${categoryCut} as category_id, ${activityCut} as activity_id, ${actorCut} as cut_actor_id,
@@ -432,12 +455,13 @@ export interface FlowTotals {
 export async function flowTotals(
   tx: Executor,
   userId: string,
+  cameBack: CameBack,
   from: string,
   to: string,
   reading: Reading = 'cash',
 ): Promise<FlowTotals> {
   const [row] = await tx<FlowTotals[]>`
-    with ${ledger(tx, userId, from, to, reading)}
+    with ${ledger(tx, userId, cameBack, from, to, reading)}
     select
       coalesce(sum(amount * scale) filter (where side = 'expense'), 0)::numeric(14,2) as expense_gross,
       coalesce(sum((amount - refunded) * scale) filter (where side = 'expense'), 0)::numeric(14,2) as expense_net,
@@ -469,6 +493,7 @@ export interface MonthlyFlow {
 export async function monthlyFlows(
   tx: Executor,
   userId: string,
+  cameBack: CameBack,
   from: string,
   to: string,
   reading: Reading = 'cash',
@@ -477,7 +502,7 @@ export async function monthlyFlows(
     with months as (
       select generate_series(date_trunc('month', ${from}::date), date_trunc('month', ${to}::date), interval '1 month')::date as month
     ),
-    ${ledger(tx, userId, from, to, reading, true)},
+    ${ledger(tx, userId, cameBack, from, to, reading, true)},
     flows as (
       select window_start as month,
              sum(amount * scale) filter (where side = 'expense') as expense_gross,
