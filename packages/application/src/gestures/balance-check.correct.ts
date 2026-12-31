@@ -36,6 +36,8 @@ export const correctBalanceCheck = defineEntry({
     throughLegacy(async () => {
       const edit = stated(said)
       const { adjustmentId, becomes } = await ledger.planCheckCorrection(sql, userId, id, edit)
+      // The check is held, then its adjustment, before what is tied to it is read or released.
+      await ledger.holdMovements(sql, userId, [adjustmentId], { toDelete: becomes === 'removed' })
       const before = adjustmentId === null ? null : await movementBefore(sql, userId, adjustmentId)
       if (before && becomes === 'removed') await releaseMovement(sql, userId, before.id)
       const { check, adjustment } = await ledger.correctBalanceCheck(sql, userId, id, edit)

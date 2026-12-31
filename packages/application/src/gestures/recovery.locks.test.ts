@@ -421,3 +421,59 @@ test('a balance check deleted while its correction drops what settled it goes th
     assert.equal(await read(movement.id), undefined)
   }
 })
+
+/** An account of its own checked at -500, and the adjustment that settled the gap, of which Alex owes 30. */
+async function settledCheck(name: string) {
+  const { id: accountId } = await createAccount(person, { name, behavior: 'payment' })
+  const said = { accountId, checkedOn: '2026-03-10', declaredBalance: '-500' }
+  const { id: check } = await recordBalanceCheck(person, said)
+  const { movement } = await settleCheckGap(person, { checkId: check, actor: { id: sam } })
+  await correctMovement(person, { id: movement.id, refundShares: sharesOf([{ by: alex, amount: '30' }]) })
+  return { check, adjustment: movement.id, share: await shareOn(movement.id) }
+}
+
+/** Both take the adjustment of a check away. */
+const takenAway = {
+  deleted: (id: string) => deleteBalanceCheck(person, { id }),
+  squared: (id: string) => correctBalanceCheck(person, { id, declaredBalance: '0' }),
+}
+
+for (const [how, takeAway] of Object.entries(takenAway)) {
+  test(`a check ${how} is held before its adjustment, and that one before its shares`, async () => {
+    const { check, adjustment, share } = await settledCheck('Savings')
+    let gone: Promise<unknown> | undefined
+    await inTransaction(async (tx) => {
+      await movementHeld(adjustment)(tx)
+      gone = takeAway(check)
+      gone.catch(() => {})
+      await waiting(1)
+      const free = [
+        await tx`select id from ledger.balance_check where id = ${check} for update skip locked`,
+        await tx`select id from recoveries.advance_share where id = ${share} for update skip locked`,
+      ]
+      assert.deepEqual(
+        free.map((rows) => rows.length),
+        [0, 1],
+      )
+    })
+    await gone
+    assert.equal(await read(adjustment), undefined)
+  })
+
+  test(`a check ${how} while its adjustment is paid back goes through, or is refused in words`, async () => {
+    for (const goneFirst of [true, false])
+      for (const by of ['refundsMovementId', 'refundsShareId']) {
+        const { check, adjustment, share } = await settledCheck(`Savings ${goneFirst} ${by}`)
+        const named = by === 'refundsShareId' ? share : adjustment
+        const gone = () => takeAway(check)
+        const paidBack = () => received(alex, '30', { [by]: named })
+        const [first, second] = goneFirst ? [gone, paidBack] : [paidBack, gone]
+        const notFound = by === 'refundsShareId' ? 'claim_not_found' : 'movement_not_found'
+        assert.deepEqual(await crossed(shareHeld(share), first, second), [
+          'done',
+          goneFirst ? notFound : 'refunded_movement',
+        ])
+        assert.equal(Boolean(await read(adjustment)), !goneFirst)
+      }
+  })
+}
