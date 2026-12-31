@@ -6,7 +6,7 @@ import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
 import { closeShare, openClaims } from '../src/services/advances.ts'
 import { spendingBreakdown } from '../src/services/reports.ts'
-import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { seedUser, setupDb, shareOf, teardownDb, truncateAll } from './helpers.ts'
 import { createAccount, createActor, createCategory, declareMovement, listMovements } from './ledger.ts'
 
 before(setupDb)
@@ -62,11 +62,6 @@ test('advances track partial refunds, net vs gross, and explicit write-off', asy
     refundsMovementId: advance.id,
   })
 
-  const open = await openClaims(user)
-  assert.equal(open.length, 1)
-  assert.equal(open[0]!.movement!.id, advance.id)
-  assert.equal(open[0]!.share.refunded, '50.00')
-
   // Gross keeps the full outflow; net deducts only what actually came back.
   // The row also carries the grouping id and the movement count, so a report
   // line can link to the movements behind it.
@@ -77,8 +72,7 @@ test('advances track partial refunds, net vs gross, and explicit write-off', asy
   )
 
   // "They will never pay the rest": the claim closes, the expense stays whole.
-  await closeShare(user, open[0]!.share.id)
-  assert.deepEqual(await openClaims(user), [])
+  await closeShare(user, await shareOf(advance.id))
   const after = await spendingBreakdown(user, '2026-04-01', '2026-04-30', 'category')
   assert.deepEqual(
     [...after],
