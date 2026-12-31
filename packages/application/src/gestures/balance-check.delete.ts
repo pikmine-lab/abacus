@@ -17,7 +17,9 @@ export const deleteBalanceCheck = defineEntry({
   input: z.object({ id }),
   output: z.void(),
   async run({ sql, context: { userId } }, { id }) {
-    const { adjustmentId } = await ledger.checkOf(sql, userId, id)
+    // A correction that says nothing: the check is held before its adjustment and the
+    // shares of that movement, the order a real one takes them in.
+    const { adjustmentId } = await ledger.planCheckCorrection(sql, userId, id, {})
     if (adjustmentId !== null) await throughLegacy(() => releaseMovement(sql, userId, adjustmentId))
     await ledger.deleteBalanceCheck(sql, userId, id)
   },

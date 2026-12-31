@@ -7,14 +7,19 @@ import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
   contextFor,
+  correctBalanceCheck,
   correctMovement,
   createAccount,
   createActor,
   createSubscription,
   declareMovement,
+  deleteBalanceCheck,
   deleteMovement,
+  mergeActors,
   movements,
   Refusal,
+  recordBalanceCheck,
+  settleCheckGap,
 } from '../index.ts'
 
 /*
@@ -335,5 +340,41 @@ test('an expense and the income that pays it back, tied from both sides at once,
       [`dinner ${round}`, `thanks ${round}`],
     )
     await correctMovement(person, { id: income, refundsMovementId: null })
+  }
+})
+
+test('two people merged while a refund of one of them is corrected both go through', async () => {
+  for (const mergeFirst of [true, false]) {
+    const twin = (await createActor(person, { name: 'Alexandre' })).id
+    const expense = await dinner([{ by: twin, amount: '30' }])
+    const share = await shareOn(expense)
+    const income = await received(twin, '30', { refundsShareId: share })
+    const merged = () => mergeActors(person, { keepId: alex, absorbedId: twin })
+    const lowered = () => correctMovement(person, { id: income, amount: '20' })
+    const [first, second] = mergeFirst ? [merged, lowered] : [lowered, merged]
+    assert.deepEqual(await crossed(shareHeld(share), first, second), ['done', 'done'])
+    assert.equal((await read(income))?.sourceActorId, alex)
+    assert.deepEqual(await owedOn(expense), [['Alex', '30.00', '20.00']])
+    // The name is free again for the next round.
+    await db()`delete from ledger.actor_alias where actor_id = ${alex}`
+  }
+})
+
+test('a balance check deleted while its correction drops what settled it goes through', async () => {
+  for (const deletedFirst of [true, false]) {
+    const check = await recordBalanceCheck(person, {
+      accountId: checking,
+      checkedOn: '2026-03-10',
+      declaredBalance: '-500',
+    })
+    const { movement } = await settleCheckGap(person, { checkId: check.id, actor: { id: sam } })
+    await correctMovement(person, { id: movement.id, refundShares: sharesOf([{ by: alex, amount: '30' }]) })
+    const deleted = () => deleteBalanceCheck(person, { id: check.id })
+    const squared = () =>
+      correctBalanceCheck(person, { id: check.id, declaredBalance: check.computedBalance.amount })
+    const [first, second] = deletedFirst ? [deleted, squared] : [squared, deleted]
+    const outcomes = await crossed(shareHeld(await shareOn(movement.id)), first, second)
+    assert.deepEqual(outcomes, ['done', deletedFirst ? 'check_not_found' : 'done'])
+    assert.equal(await read(movement.id), undefined)
   }
 })

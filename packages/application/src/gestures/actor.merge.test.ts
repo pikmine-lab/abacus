@@ -126,9 +126,19 @@ test('a refused merge moves nothing', async () => {
 test('someone else is neither kept nor absorbed', async () => {
   const mine = await createActor(person, { name: 'Alex' })
   const theirs = await createActor(await contextFor('second'), { name: 'Alexandre' })
+  const account = await createAccount(person, { name: 'Main', behavior: 'payment' })
+  await createSubscription(person, {
+    label: 'Rent',
+    actor: { id: mine.id },
+    accountId: account.id,
+    amount: '900',
+    periodUnit: 'month',
+    firstDueOn: '2026-03-01',
+  })
   for (const input of [
     { keepId: mine.id, absorbedId: theirs.id },
     { keepId: theirs.id, absorbedId: mine.id },
+    { keepId: '00000000-0000-4000-8000-000000000000', absorbedId: mine.id },
   ])
     await assert.rejects(mergeActors(person, input), refusal('actor_not_found'))
   assert.deepEqual(
