@@ -476,6 +476,12 @@ test('a purchase paid out of order costs its months otherwise: told apart, and t
     // What was received no longer covers both payments, so their order says which one it covers.
     `update ledger.movement set amount = 90
      where reserves_commitment_id = (select id from commitment where label = 'Lave-linge en 10 fois')`,
+    // Paid the same day, a microsecond apart: only the database tells which came first.
+    `with paid as (
+       select m.id, row_number() over (order by m.happened_on) as n, min(m.happened_on) over () as day
+       from ledger.movement m join commitment c on c.id = m.commitment_id where c.label = 'Lave-linge en 10 fois')
+     update ledger.movement m set happened_on = paid.day, created_at = '2026-01-01'::timestamptz + n * interval '1 microsecond'
+     from paid where m.id = paid.id and n <= 2`,
   )
   const from = branchWith('order', IN_THE_ORDER_PAID)
   const { code, output, last } = await rehearse(file, { from })

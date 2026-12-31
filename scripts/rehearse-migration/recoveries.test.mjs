@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { claimsReader, readReturned } from './recoveries.mjs'
+import { claimsReader, readMovements } from './recoveries.mjs'
 
 const euros = (amount) => ({ amount, currency: 'EUR' })
 const CONTEXT = { userId: 'user-1', today: '2026-03-10' }
@@ -88,6 +88,12 @@ test('a claim reads the same through the service and through the entry', async (
 test('the movements are read to the last page, and only those that something came back on are kept', async () => {
   const movement = (id, figures) => ({
     id,
+    amount: euros('12.00'),
+    kind: 'expense',
+    ghost: false,
+    commitmentId: null,
+    refundsShareId: null,
+    reservesCommitmentId: null,
     refunded: null,
     drawn: null,
     lastRefundedOn: null,
@@ -98,12 +104,20 @@ test('the movements are read to the last page, and only those that something cam
     ...figures,
   })
   const pages = {
-    first: { movements: [movement('m1'), movement('m2', { drawn: euros('5.00') })], next: 'second' },
+    first: {
+      movements: [movement('m1'), movement('m2', { drawn: euros('5.00'), commitmentId: 'e1' })],
+      next: 'second',
+    },
     second: { movements: [movement('m3', { refunded: euros('0.00') })], next: 'third' },
-    third: { movements: [movement('m4', { refundsMovementId: 'm3' })], next: null },
+    third: { movements: [movement('m4', { refundsMovementId: 'm3', refundsShareId: 's1' })], next: null },
   }
-  const returned = await readReturned({ movements: async (_, { after = 'first' }) => pages[after] }, CONTEXT)
+  const { returned, linked } = await readMovements(
+    { movements: async (_, { after = 'first' }) => pages[after] },
+    CONTEXT,
+  )
   assert.deepEqual(Object.keys(returned), ['m2', 'm3', 'm4'])
   assert.equal(returned.m2.drawn, '5.00')
   assert.equal(returned.m3.refunded, '0.00')
+  assert.deepEqual(Object.keys(linked), ['m2', 'm4'])
+  assert.deepEqual(linked.m4, { amount: '12.00', kind: 'expense', ghost: false, share: 's1', funds: null })
 })

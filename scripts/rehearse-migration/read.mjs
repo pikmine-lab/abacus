@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url'
 import { refusedValues } from './bounds.mjs'
 import { commitmentsReader } from './commitments.mjs'
 import { describe } from './processes.mjs'
-import { claimsReader, readNets, readReturned } from './recoveries.mjs'
+import { claimsReader, readMovements, readNets } from './recoveries.mjs'
 
 const [folder, task] = process.argv.slice(2)
 // Node resolves links: an address through one would load a module twice, each with its own connection.
@@ -71,7 +71,7 @@ async function figuresOf({ application, reports, commitmentsOf, claimsOf }, cont
     curve: curvesOf(points, ({ balance }) => balance.amount),
     months: await monthsOf(reports, userId, window),
     commitments: await commitmentsOf(context),
-    returned: await readReturned(application, context),
+    ...(await readMovements(application, context)),
     nets: await readNets(reports, userId, window),
     claims: await claimsOf(context),
   }

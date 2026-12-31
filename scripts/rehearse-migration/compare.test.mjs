@@ -468,6 +468,9 @@ function paidOutOfOrder() {
   Object.assign(person.nets, { [FIRST]: '16.66', [SECOND]: '0.00' })
   person.returned[FIRST].drawn = '16.67'
   person.returned[SECOND].drawn = '33.33'
+  person.commitments[1].purchase = { total: '66.66', claims: [], lines: [FIRST, SECOND] }
+  const paid = { amount: '33.33', kind: 'expense', ghost: false, share: null, funds: null }
+  person.linked = { [FIRST]: paid, [SECOND]: paid, [FUNDING]: income(50, { funds: SOFA }) }
   return { old, now, person }
 }
 
@@ -496,12 +499,130 @@ test('a purchase paid out of order that nothing changes is not told apart', () =
   assert.doesNotMatch(report(compare(old, old)), /à part/)
 })
 
+const THIRD = 'b0000000-0000-4000-8000-000000000007'
+const euros = (amount) => amount.toFixed(2)
+
+/**
+ * A purchase of 180 in three payments of 60, whose contract says first, second,
+ * third, and which was paid second, first, third. `was` and `is` are what each
+ * version gives to the three of them, in the order of the contract. `drawn`
+ * is what the list says of it, the ghosts included, when that is not the same.
+ */
+function threePayments({ claims = [], incomes, was, is, drawn = { was, is } }) {
+  const sides = [before(), after()]
+  const payments = [SECOND, FIRST, THIRD].map((id, i) => ({
+    id,
+    cash: `2026-0${i + 1}`,
+    accrual: `2026-0${i + 1}`,
+  }))
+  for (const [side, given, listed] of [
+    [sides[0], was, drawn.was],
+    [sides[1], is, drawn.is],
+  ]) {
+    side.recoveries.disordered = [{ id: SOFA, payments }]
+    const [person] = side.people
+    const sofa = person.commitments[1]
+    Object.assign(sofa, { reserve: null, coverage: null })
+    sofa.purchase = { total: '180.00', claims, lines: [FIRST, SECOND, THIRD] }
+    person.linked = incomes
+    for (const [i, id] of [FIRST, SECOND, THIRD].entries()) {
+      person.linked = {
+        ...person.linked,
+        [id]: { amount: '60.00', kind: 'expense', ghost: false, share: null, funds: null },
+      }
+      person.nets[id] = euros(60 - given[i])
+      delete person.returned[id]
+      if (listed?.[i]) person.returned[id] = bare({ drawn: euros(listed[i]) })
+    }
+    person.months = payments.map(({ id, cash }) => ({
+      reading: 'cash',
+      month: `${cash}-01`,
+      expenseGross: '60.00',
+      expenseNet: person.nets[id],
+      income: '0.00',
+    }))
+  }
+  return sides
+}
+
+const income = (amount, link) => ({
+  amount: euros(amount),
+  kind: 'income',
+  ghost: false,
+  share: null,
+  funds: null,
+  ...link,
+})
+const NOT_LISTED = { was: null, is: null }
+const owedInAll = (amount) => [{ id: ON_TOTAL, amount: euros(amount) }]
+
+test('money given to the payments in another order than they were made stops the delivery', () => {
+  const ways = {
+    'a reserve': { incomes: { [FUNDING]: income(70, { funds: SOFA }) } },
+    'a share of the total': {
+      claims: owedInAll(180),
+      incomes: { [REFUND]: income(70, { share: ON_TOTAL }) },
+      drawn: NOT_LISTED,
+    },
+  }
+  for (const [way, given] of Object.entries(ways)) {
+    const right = compare(...threePayments({ ...given, was: [60, 10, 0], is: [10, 60, 0] }))
+    assert.deepEqual(gapsOf(right), {}, way)
+    assert.match(report(right), /^Net par mouvement : identique\n {2}à part, achat payé dans un autre ordre/m)
+
+    // The last line of the contract gives all it had to the first payment, which had nothing.
+    assert.deepEqual(gapsOf(compare(...threePayments({ ...given, was: [10, 0, 60], is: [10, 60, 0] }))), {})
+
+    // The last payment first, all of them alike, or the money before the payment it had to reach.
+    for (const is of [
+      [10, 0, 60],
+      [20, 30, 20],
+      [0, 60, 10],
+    ]) {
+      const wrong = compare(...threePayments({ ...given, was: [60, 10, 0], is }))
+      assert.deepEqual(Object.keys(gapsOf(wrong)), ['Totaux mensuels', 'Net par mouvement'], way)
+      assert.doesNotMatch(report(wrong), /à part|\d[.,]\d{2}(?!\d)/)
+    }
+  }
+})
+
+test('a share of a part of the total covers that part of each payment, and a reserve what is left of it', () => {
+  // Half of each payment is owed, 45 came back of it, and 40 were received: 30 and 30, then 15 and 10.
+  const both = {
+    claims: owedInAll(90),
+    incomes: { [REFUND]: income(45, { share: ON_TOTAL }), [FUNDING]: income(40, { funds: SOFA }) },
+    was: [60, 25, 0],
+  }
+  const drawn = { was: [30, 10, 0], is: [10, 30, 0] }
+  assert.deepEqual(gapsOf(compare(...threePayments({ ...both, is: [25, 60, 0], drawn }))), {})
+  // The refund skips to the last payment: what was drawn, and the whole, stay the same.
+  const wrong = compare(...threePayments({ ...both, is: [10, 60, 15], drawn }))
+  assert.deepEqual(Object.keys(gapsOf(wrong)), ['Totaux mensuels', 'Net par mouvement'])
+})
+
+test('a ghost income reaches the list and not the analyses, each in the order of the payments', () => {
+  const given = {
+    incomes: {
+      [FUNDING]: income(10, { funds: SOFA }),
+      [PAYMENT]: income(70, { funds: SOFA, ghost: true }),
+    },
+    was: [10, 0, 0],
+  }
+  const listed = [60, 20, 0]
+  const right = threePayments({ ...given, is: [0, 10, 0], drawn: { was: listed, is: [20, 60, 0] } })
+  assert.deepEqual(gapsOf(compare(...right)), {})
+  const wrong = threePayments({ ...given, is: [0, 10, 0], drawn: { was: listed, is: [20, 0, 60] } })
+  assert.ok('Net par mouvement' in gapsOf(compare(...wrong)))
+})
+
 test('a purchase paid out of order may cost a cent more or less by payment, and no more', () => {
   const twoCents = paidOutOfOrder()
-  twoCents.person.nets[SECOND] = '0.02'
-  twoCents.person.returned[SECOND].drawn = '33.31'
-  twoCents.person.months[0].expenseNet = '23.36'
-  Object.assign(twoCents.person.months[2], { expenseNet: '100.02' })
+  Object.assign(twoCents.person.nets, { [FIRST]: '16.67', [SECOND]: '0.01' })
+  twoCents.person.returned[FIRST].drawn = '16.66'
+  twoCents.person.returned[SECOND].drawn = '33.32'
+  twoCents.person.months[0].expenseNet = '23.35'
+  twoCents.person.months[1].expenseNet = '76.67'
+  twoCents.person.months[2].expenseNet = '100.02'
   twoCents.person.commitments[1].reserve = {
     received: '50.00',
     drawn: '33.31',

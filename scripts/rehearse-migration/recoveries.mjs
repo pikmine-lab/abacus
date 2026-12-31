@@ -3,6 +3,8 @@
 // versions have. The claims go through theirs once a version has it, and
 // through the service of `packages/core` before.
 
+import { isDeepStrictEqual } from 'node:util'
+
 /** A figure as Postgres writes it, whether a version gives a number or a text. */
 const decimal = (amount) => Number(amount).toFixed(2)
 
@@ -30,22 +32,45 @@ const returnedOf = (movement) => ({
   shares: movement.shares.map(shareOf),
 })
 
-const isBare = ({ shares, ...figures }) =>
-  shares.length === 0 && Object.values(figures).every((figure) => figure === null)
+/** What the list says of a movement that nothing came back on, and that pays nothing back. */
+export const NOTHING_RETURNED = {
+  refunded: null,
+  drawn: null,
+  lastRefundedOn: null,
+  claimState: null,
+  refundsMovementId: null,
+  refundsCommitmentId: null,
+  shares: [],
+}
 
-/** What the list says came back, by movement. One that nothing came back on, and that pays nothing back, is left out. */
-export async function readReturned(application, context) {
-  const returned = {}
+/** A payment of a commitment, or an income that pays back a share or was received for a commitment. */
+const linkedOf = ({ amount, kind, ghost, refundsShareId, reservesCommitmentId }) => ({
+  amount: decimal(amount.amount),
+  kind,
+  ghost,
+  share: refundsShareId,
+  funds: reservesCommitmentId,
+})
+
+/**
+ * What the list says, by movement: what came back in `returned`, where a
+ * movement it says nothing of is left out, and in `linked` those that money
+ * goes to or comes from, to work out who it should reach.
+ */
+export async function readMovements(application, context) {
+  const [returned, linked] = [{}, {}]
   let after
   do {
     const page = await application.movements(context, { limit: PAGE, ...(after && { after }) })
     for (const movement of page.movements) {
       const figures = returnedOf(movement)
-      if (!isBare(figures)) returned[movement.id] = figures
+      if (!isDeepStrictEqual(figures, NOTHING_RETURNED)) returned[movement.id] = figures
+      if (movement.commitmentId ?? movement.refundsShareId ?? movement.reservesCommitmentId)
+        linked[movement.id] = linkedOf(movement)
     }
     after = page.next
   } while (after)
-  return returned
+  return { returned, linked }
 }
 
 /**

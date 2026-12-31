@@ -10,12 +10,14 @@
 // commitment recorded before its name, its period or its schedule had bounds
 // stays as it is. What came back on a financing goes to its payments in the
 // order they were made: one paid in another order than its contract may see it
-// move from a payment to another, never its whole cost. Everything else is a gap.
+// move from a payment to another, in that order and never in its whole cost. Everything else is a gap.
 //
 // Shares, refunds and repayment plans already over a rule are named beside
 // these, changed or not: they come from before, and stop nothing.
 
 import { isDeepStrictEqual } from 'node:util'
+import { servedInTurn } from './in-turn.mjs'
+import { NOTHING_RETURNED } from './recoveries.mjs'
 
 const OUT_OF_ORDER = 'achat payé dans un autre ordre que son contrat'
 
@@ -65,13 +67,16 @@ function compareCurves(old, now, on) {
 
 /**
  * The purchases of a person paid out of order that may be told apart, by their
- * id: what came back moved between their payments, and each payment says
- * nothing else new. Their whole cost moves by a cent a payment at most, the
- * rounding of each.
+ * id: what came back now goes to their payments in the order they were made,
+ * and each payment says nothing else new. Their whole cost moves by a cent a
+ * payment at most, the rounding of each.
  */
 function reorderedOf(old, now, disordered) {
-  const besides = ({ refunded, drawn, ...rest } = {}) => ({ ...rest, claimed: refunded != null })
-  const kept = disordered.filter(({ payments }) => {
+  const besides = ({ refunded, drawn, ...rest } = NOTHING_RETURNED) => ({
+    ...rest,
+    claimed: refunded != null,
+  })
+  const kept = disordered.filter(({ id, payments }) => {
     const most = BigInt(payments.length)
     const total = (figure) => sum(payments.map(({ id }) => moved(figure(old, id), figure(now, id))))
     const figures = [
@@ -85,7 +90,8 @@ function reorderedOf(old, now, disordered) {
         ({ id }) =>
           id in old.nets === id in now.nets &&
           isDeepStrictEqual(besides(old.returned[id]), besides(now.returned[id])),
-      )
+      ) &&
+      servedInTurn({ id, payments }, now)
     )
   })
   return new Map(kept.map((purchase) => [purchase.id, purchase]))
@@ -227,7 +233,7 @@ const COMMITMENT_CHECKS = [
 
 const NOBODY = {
   ...{ accounts: [], curve: {}, months: [], commitments: [] },
-  ...{ returned: {}, nets: {}, claims: [] },
+  ...{ returned: {}, linked: {}, nets: {}, claims: [] },
 }
 
 /** One check on the figures of every person. */
