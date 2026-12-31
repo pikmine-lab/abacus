@@ -1,9 +1,11 @@
 import { accountEntries } from './entries/accounts.ts'
 import { actorEntries } from './entries/actors.ts'
+import { claimEntries } from './entries/claims.ts'
 import { commitmentReadEntries } from './entries/commitment-reads.ts'
 import { commitmentEntries } from './entries/commitments.ts'
 import { movementEntries } from './entries/movements.ts'
 import { occurrenceEntries } from './entries/occurrences.ts'
+import { shareEntries } from './entries/shares.ts'
 import type { Entry } from './entry.ts'
 import { setLanguage } from './gestures/preferences.language.ts'
 import { setRankingView } from './gestures/preferences.ranking-view.ts'
@@ -31,10 +33,12 @@ export {
 export { contextFor } from './context.ts'
 export * from './entries/accounts.ts'
 export * from './entries/actors.ts'
+export * from './entries/claims.ts'
 export * from './entries/commitment-reads.ts'
 export * from './entries/commitments.ts'
 export * from './entries/movements.ts'
 export * from './entries/occurrences.ts'
+export * from './entries/shares.ts'
 export {
   type Access,
   type Context,
@@ -73,4 +77,6 @@ export const entries: readonly Entry[] = [
   ...commitmentEntries,
   ...occurrenceEntries,
   ...commitmentReadEntries,
+  ...shareEntries,
+  ...claimEntries,
 ]

@@ -6,14 +6,17 @@ import { assertTestDatabase } from '@abacus/test-harness/database'
 import * as z from 'zod'
 import { accountTrials } from './entries/accounts.trials.ts'
 import { actorTrials } from './entries/actors.trials.ts'
+import { claimTrials } from './entries/claims.trials.ts'
 import { commitmentReadTrials } from './entries/commitment-reads.trials.ts'
 import { commitmentTrials } from './entries/commitments.trials.ts'
 import { movementTrials } from './entries/movements.trials.ts'
 import { occurrenceTrials } from './entries/occurrences.trials.ts'
+import { shareTrials } from './entries/shares.trials.ts'
 import type { Owned, Trials } from './entries/trials.ts'
 import {
   accountEntries,
   actorEntries,
+  claimEntries,
   commitmentEntries,
   commitmentReadEntries,
   contextFor,
@@ -35,6 +38,7 @@ import {
   setRankingView,
   setReading,
   setTimeZone,
+  shareEntries,
 } from './index.ts'
 import type { Language, RankingView, Reading } from './vocabulary.ts'
 
@@ -84,6 +88,8 @@ const recordEntries = [
   ...commitmentEntries,
   ...occurrenceEntries,
   ...commitmentReadEntries,
+  ...shareEntries,
+  ...claimEntries,
 ]
 const recordTrials: Trials = {
   ...accountTrials,
@@ -92,6 +98,8 @@ const recordTrials: Trials = {
   ...commitmentTrials,
   ...occurrenceTrials,
   ...commitmentReadTrials,
+  ...shareTrials,
+  ...claimTrials,
 }
 const gestures = entries.filter((entry) => entry.kind === 'gesture' && !recordEntries.includes(entry))
 
@@ -104,6 +112,8 @@ test('every gesture, and every query on what a person recorded, is tried by the 
   assert.deepEqual(names(commitmentEntries), Object.keys(commitmentTrials).sort())
   assert.deepEqual(names(occurrenceEntries), Object.keys(occurrenceTrials).sort())
   assert.deepEqual(names(commitmentReadEntries), Object.keys(commitmentReadTrials).sort())
+  assert.deepEqual(names(shareEntries), Object.keys(shareTrials).sort())
+  assert.deepEqual(names(claimEntries), Object.keys(claimTrials).sort())
 })
 
 test('an entry reserved to its owner refuses a call without a person', async () => {
@@ -155,6 +165,15 @@ async function kept(): Promise<string[]> {
     union all select y::text from activity y where user_id = 'first'
     union all select t::text from asset t where user_id = 'first'
     union all select h::text from advance_share h where user_id = 'first'
+    union all
+      select r::text from recoveries.refund r
+      join ledger.movement m on m.id = r.movement_id where m.user_id = 'first'
+    union all
+      select f::text from recoveries.reserve_funding f
+      join ledger.movement m on m.id = f.movement_id where m.user_id = 'first'
+    union all
+      select q::text from recoveries.advance_share_installment q
+      join recoveries.advance_share h on h.id = q.share_id where h.user_id = 'first'
     union all select n::text from investment_operation n where user_id = 'first'
     order by 1
   `
@@ -215,6 +234,36 @@ async function firstRecords(): Promise<Owned> {
     installments as (
       insert into commitments.financing_installment (commitment_id, position, due_on, amount)
       select id, 1, '2026-02-01', 30 from commitments where kind = 'financing' returning id
+    ),
+    advanced as (
+      insert into ledger.movement (user_id, happened_on, amount, source_account_id, target_actor_id)
+      select 'first', '2026-01-05', 40, a.id, b.id from accounts a, actors b
+      where a.behavior = 'payment' and b.name = 'Bakery' returning id
+    ),
+    shares as (
+      insert into recoveries.advance_share (user_id, movement_id, debtor_actor_id, amount)
+      select 'first', m.id, b.id, 20 from advanced m, actors b where b.name = 'Butcher' returning id
+    ),
+    plans as (
+      insert into recoveries.advance_share_installment (share_id, position, due_on, amount)
+      select id, 1, '2026-02-05', 20 from shares
+    ),
+    received as (
+      insert into ledger.movement (user_id, happened_on, amount, source_actor_id, target_account_id,
+                                   refunds_share_id, reserves_commitment_id)
+      select 'first', '2026-01-06', 10, b.id, a.id,
+             case when b.name = 'Butcher' then s.id end, case when b.name = 'Bakery' then c.id end
+      from accounts a, actors b, shares s, commitments c
+      where a.behavior = 'payment' and c.kind = 'subscription'
+      returning id, refunds_share_id, reserves_commitment_id
+    ),
+    refunds as (
+      insert into recoveries.refund (movement_id, share_id)
+      select id, refunds_share_id from received where refunds_share_id is not null
+    ),
+    fundings as (
+      insert into recoveries.reserve_funding (movement_id, commitment_id)
+      select id, reserves_commitment_id from received where reserves_commitment_id is not null
     )
     select (select id from accounts where behavior = 'payment') as account,
            (select id from accounts where behavior = 'investment') as investment,
@@ -229,6 +278,9 @@ async function firstRecords(): Promise<Owned> {
            (select id from commitments where kind = 'financing') as financing,
            (select id from installments) as installment,
            (select id from commitments where kind = 'investment_plan') as plan,
+           (select id from shares) as share,
+           (select id from received where refunds_share_id is not null) as refund,
+           (select id from received where reserves_commitment_id is not null) as reserve,
            (select id from activities) as activity,
            (select id from assets) as asset
   `
