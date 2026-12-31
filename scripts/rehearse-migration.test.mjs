@@ -28,6 +28,8 @@ import { run } from './rehearse-migration/processes.mjs'
  * reach it. It moves with what `read.mjs` calls in each version.
  */
 const BEFORE = '84ae290911624ea241e35693d47dbd1a7507505d'
+/** A later commit of `main`, which already has the commitments module: a delivery may add no migration to it. */
+const LATEST = '1258a2283f9e589292d5b2f248f13c77ffba5eb1'
 /** One quick test file of that version, in place of the forty the real run plays. */
 const PREVIOUS_TESTS = 'test/referential.test.ts'
 
@@ -85,8 +87,8 @@ function branchWith(name, sql) {
 // Left in place, it makes the test runner the script starts skip every test.
 const { NODE_TEST_CONTEXT: _, ...inherited } = process.env
 
-const start = (file, { from = root, env = {} } = {}) =>
-  spawn(join(from, SCRIPT), ['--before', BEFORE, '--tests', PREVIOUS_TESTS, file], {
+const start = (file, { from = root, over = BEFORE, env = {} } = {}) =>
+  spawn(join(from, SCRIPT), ['--before', over, '--tests', PREVIOUS_TESTS, file], {
     cwd: root,
     // A group of its own, as a terminal gives a command: a signal reaches all of it.
     detached: true,
@@ -257,6 +259,10 @@ test('the demo goes through, a second run beside it: everything is identical, no
         'Réserves et couvertures : identique',
         'Ce que disent les listes : identique',
         'Paiements : identique',
+        'Net par mouvement : identique',
+        'Créances : identique',
+        'Remboursements : identique',
+        'Réserves : identique',
         'Liens : identique',
         'Autres valeurs enregistrées : identique',
         'Valeurs que les nouvelles bornes refusent : aucune',
@@ -267,6 +273,14 @@ test('the demo goes through, a second run beside it: everything is identical, no
       ].join('\n')}\n$`,
     ),
   )
+})
+
+test('the demo goes through over the latest version too, whether or not the branch adds a migration', async () => {
+  const { code, output } = await rehearse(backup, { over: LATEST })
+  assert.equal(code, 0, output)
+  assert.match(output, /^Migration : (aucune, cette branche n'en ajoute pas\.|0040_)/m)
+  for (const title of ['Totaux mensuels', 'Net par mouvement', 'Créances', 'Remboursements', 'Réserves'])
+    assert.match(output, new RegExp(`^${title} : identique\\n(?! )`, 'm'))
 })
 
 const REFUSED = /^Verdict : la livraison ne doit pas partir/
@@ -373,6 +387,161 @@ test('a payment lost, one moved to another commitment and one added stop the del
     'financing_installment [0-9a-f-]{36}, réglée par un mouvement qui ne paie pas son engagement',
   ])
     assert.match(output, new RegExp(`^ {2}${gap}$`, 'm'))
+})
+
+test('a refund or money received lost, added or moved stops the delivery, wherever the link is kept', async () => {
+  // As the module will keep them, in tables of its own. The columns keep saying
+  // what they said: only the new tables are wrong.
+  const from = branchWith(
+    'recoveries',
+    `create schema if not exists recoveries;
+     create table if not exists recoveries.refund as
+       select id as movement_id, refunds_share_id as share_id from ledger.movement where refunds_share_id is not null;
+     create table if not exists recoveries.reserve_funding as
+       select id as movement_id, reserves_commitment_id as commitment_id from ledger.movement
+       where reserves_commitment_id is not null;
+     create temp table ranked as select movement_id, row_number() over (order by movement_id) as n from recoveries.refund;
+     delete from recoveries.refund r using ranked where ranked.movement_id = r.movement_id and n = 1;
+     update recoveries.refund r set share_id =
+       (select o.id from advance_share o join advance_share s on s.id = r.share_id
+        where o.debtor_actor_id <> s.debtor_actor_id order by o.id limit 1)
+     from ranked where ranked.movement_id = r.movement_id and n = 2;
+     insert into recoveries.refund
+     select (select id from ledger.movement where kind = 'income' and refunds_share_id is null
+               and reserves_commitment_id is null order by id limit 1),
+            (select id from advance_share order by id limit 1);
+     update recoveries.reserve_funding f set commitment_id =
+       (select id from commitments.commitment where id <> f.commitment_id order by id limit 1)
+     where movement_id = (select min(movement_id::text)::uuid from recoveries.reserve_funding);
+     delete from recoveries.reserve_funding
+     where movement_id = (select max(movement_id::text)::uuid from recoveries.reserve_funding);`,
+  )
+  const { code, output, last } = await rehearse(backup, { from })
+  assert.equal(code, 1, output)
+  assert.match(last, REFUSED)
+  assert.match(output, /^Liens : identique$/m)
+  const movement = ' {2}movement [0-9a-f-]{36}, lien'
+  assert.match(output, /^Remboursements : 3 écarts$/m)
+  for (const gap of ['perdu', 'vers une autre part', 'ajouté'])
+    assert.match(output, new RegExp(`^${movement} ${gap}$`, 'm'))
+  assert.match(output, /^Réserves : 2 écarts$/m)
+  assert.match(output, new RegExp(`^${movement} vers un autre engagement$`, 'm'))
+})
+
+test('a refund a cent off, a share of someone else and a plan that moves show in what they compute', async () => {
+  const from = branchWith(
+    'shares',
+    `update ledger.movement set amount = amount - 0.01
+     where id = (select id from ledger.movement where refunds_share_id is not null and not ghost order by id limit 1);
+     update advance_share s set debtor_actor_id =
+       (select a.id from ledger.actor a where a.user_id = s.user_id and a.id <> s.debtor_actor_id
+        and not exists (select from advance_share o where o.debtor_actor_id = a.id) order by a.id limit 1)
+     where s.id = (select id from advance_share where movement_id is not null order by id limit 1);
+     update advance_share_installment set due_on = due_on + 1;`,
+  )
+  const { code, output, last } = await rehearse(backup, { from })
+  assert.equal(code, 1, output)
+  assert.match(last, REFUSED)
+  assert.match(output, /^Remboursements : identique$/m)
+  assert.match(output, /^Net par mouvement : \d+ écarts?\n {2}movement [0-9a-f-]{36}, utilisateur \w+$/m)
+  assert.match(output, /^Créances : \d+ écarts?\n {2}advance_share [0-9a-f-]{36}, utilisateur \w+$/m)
+})
+
+/** Gives the two first lines of these purchases, both paid, each other's place in the contract. */
+const swapped = (labels) => {
+  const theirs = `commitment_id in (select id from commitment where label in (${labels}))`
+  return [
+    `update financing_installment set position = 103 - position where position <= 2 and ${theirs}`,
+    `update financing_installment set position = position - 100 where position > 100 and ${theirs}`,
+  ]
+}
+
+/** The views giving what came back to the payments in the order they were made, no longer in that of the contract. */
+const IN_THE_ORDER_PAID = `
+  create function pg_temp.reorder(view text, before text, after text) returns void language plpgsql as $$
+  declare body text := pg_get_viewdef(view::regclass);
+  begin
+    if position(before in body) = 0 then raise exception 'the view does not say this'; end if;
+    execute format('create or replace view %s as %s', view::regclass, replace(body, before, after));
+  end $$;
+  select pg_temp.reorder('share_refund', 'prior."position" < fi."position"',
+    '(coalesce(pm.purchased_on, pm.happened_on), pm.created_at, pm.id)
+     < (coalesce(m.purchased_on, m.happened_on), m.created_at, m.id)');
+  select pg_temp.reorder('reserve_draw', 'COALESCE(fi."position", 0)', '0');`
+
+test('a purchase paid out of order costs its months otherwise: told apart, and the delivery goes', async () => {
+  const file = await backupWith(
+    'reordered',
+    ...swapped("'Lave-linge en 10 fois', 'Ordinateur pour Nora'"),
+    // What was received no longer covers both payments, so their order says which one it covers.
+    `update ledger.movement set amount = 90
+     where reserves_commitment_id = (select id from commitment where label = 'Lave-linge en 10 fois')`,
+  )
+  const from = branchWith('order', IN_THE_ORDER_PAID)
+  const { code, output, last } = await rehearse(file, { from })
+  assert.equal(code, 0, output)
+  assert.equal(last, 'Verdict : la livraison peut partir.')
+  const apart = ' {2}à part, achat payé dans un autre ordre que son contrat'
+  const purchase = ' {4}engagement [0-9a-f-]{36}, \\d mouvements, utilisateur \\w+'
+  assert.match(
+    output,
+    new RegExp(`^Net par mouvement : identique\\n${apart} : 2 achats\\n${purchase}\\n${purchase}$`, 'm'),
+  )
+  assert.match(
+    output,
+    new RegExp(`^Totaux mensuels : identique\\n${apart} : \\d mois\\n {4}\\d{4}-\\d{2} \\(cash\\), `, 'm'),
+  )
+
+  // The same purchases, untouched by the branch: nothing to tell.
+  const untouched = await rehearse(file)
+  assert.equal(untouched.code, 0, untouched.output)
+  assert.doesNotMatch(untouched.output, /à part/)
+})
+
+test('shares, refunds and plans already over a rule are named, and the delivery goes', async () => {
+  const shares = 'select id from advance_share where not per_occurrence'
+  const file = await backupWith(
+    'over',
+    `update advance_share s set amount = m.amount + 1 from ledger.movement m
+     where m.id = s.movement_id and s.id = (${shares} and movement_id is not null order by id limit 1)`,
+    `update ledger.movement set amount = 5000
+     where id = (select id from ledger.movement where refunds_share_id is not null order by id desc limit 1)`,
+    `update advance_share_installment set amount = amount + 1
+     where id = (select id from advance_share_installment order by id limit 1)`,
+  )
+  const { code, output, last } = await rehearse(file)
+  assert.equal(code, 0, output)
+  assert.equal(last, 'Verdict : la livraison peut partir.')
+  assert.match(
+    output,
+    new RegExp(
+      `^Créances : identique\\n${[
+        ' {2}à part, parts au-dessus de leur dépense : 1 dépense',
+        ' {4}movement [0-9a-f-]{36}',
+        ' {2}à part, remboursements au-dessus de leur part : 1 part',
+        ' {4}advance_share [0-9a-f-]{36}',
+        ' {2}à part, plan qui ne fait pas sa part : 1 part',
+        ' {4}advance_share [0-9a-f-]{36}',
+      ].join('\\n')}$`,
+      'm',
+    ),
+  )
+})
+
+test('figures the branch can no longer read stop the delivery, without the row the error quotes', async () => {
+  const from = branchWith(
+    'unreadable',
+    `create function quoted(t text) returns numeric language plpgsql as
+       $$ begin raise exception 'cannot read %', t; end $$;
+     create or replace view reserve_draw as
+       select id as movement_id, commitment_id, quoted(note)::numeric(14,2) as drawn, 0::numeric(14,2) as counted
+       from ledger.movement;`,
+  )
+  const { code, output, last } = await rehearse(backup, { from })
+  assert.equal(code, 1, output)
+  assert.match(last, REFUSED)
+  assert.match(output, /^La nouvelle version ne lit pas la copie migrée : .*P0001/m)
+  assert.doesNotMatch(output, /cannot read/)
 })
 
 test('a schedule out of order falls next on its oldest line: told apart, and the delivery goes', async () => {
@@ -569,7 +738,7 @@ for (const [signal, code] of [
 
 test('nothing is left, and no output said a name or an amount', async () => {
   assert.deepEqual(await leftovers(), [])
-  assert.ok(outputs.length >= 22)
+  assert.ok(outputs.length >= 29)
   for (const output of outputs) assertSaysNothing(output)
   assert.ok(existsSync(backup), 'the backup is the person’s: it stays')
 })
