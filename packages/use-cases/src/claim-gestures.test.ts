@@ -65,6 +65,11 @@ function claimAt(page: Page, payee: string) {
   return { menu, line }
 }
 
+const chooseIn = async (panel: Locator, field: string, option: string) => {
+  await panel.getByRole('combobox', { name: field, exact: true }).click()
+  await panel.page().getByRole('option', { name: option, exact: true }).click()
+}
+
 /** Posts in place of a field the screen fills itself what it would never put there. */
 const forge = (panel: Locator, field: string, value: string) =>
   panel.locator(`[name="${field}"]`).evaluate((filled, said) => {
@@ -156,6 +161,41 @@ for (const language of ['fr', 'en'] as const) {
     )
   })
 }
+
+test('a refused plan keeps its rhythm and its lines, and is recorded as shown once put right', async (t) => {
+  await advance('Boucher', '30.00')
+  const page = await openTab(t, '/movements')
+  const planning = async () => {
+    await claimAt(page, 'Boucher').menu.click()
+    await page.getByRole('menuitem', { name: /chéancier…$/ }).click()
+    return page.getByRole('dialog', { name: 'Quand Alex rembourse' })
+  }
+  const panel = await planning()
+  const count = panel.getByRole('textbox', { name: 'Nombre d’échéances' })
+  const rhythm = panel.getByRole('combobox', { name: 'Périodicité' })
+  const second = panel.getByRole('textbox', { name: 'Montant de l’échéance 2' })
+  const save = panel.getByRole('button', { name: 'Enregistrer l’échéancier' })
+  await chooseIn(panel, 'Périodicité', 'toutes les 2 semaines')
+  await count.fill('3')
+  await panel.getByRole('button', { name: 'Ajuster chaque échéance' }).click()
+  await second.fill('4')
+  await save.click()
+  await panel.getByText(WORDS.fr.sum, { exact: true }).waitFor()
+  assert.deepEqual([await rhythm.innerText(), await second.inputValue()], ['toutes les 2 semaines', '4'])
+
+  await panel.getByRole('button', { name: 'Revenir au calcul' }).click()
+  await count.fill('1601')
+  await save.click()
+  await panel.getByText(WORDS.fr.tooLong, { exact: true }).waitFor()
+  await count.fill('3')
+  await save.click()
+  await panel.waitFor({ state: 'detached' })
+  const lines = await (await planning()).getByRole('listitem').allInnerTexts()
+  assert.deepEqual(
+    lines.map((line) => line.replace(/\s+/g, ' ')),
+    ['15/06/26 10,00 €', '29/06/26 10,00 €', '13/07/26 10,00 €'],
+  )
+})
 
 const refusal = (page: Page) => page.locator('main [role="alert"]')
 

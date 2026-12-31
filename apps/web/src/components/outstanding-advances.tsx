@@ -65,6 +65,17 @@ export function OutstandingAdvances({
   )
 }
 
+/**
+ * React resets a form once its action has answered, a refusal included: the
+ * rhythm would go back to the one the panel opened on, and take the adjusted
+ * lines with it. Stopped before it reaches the form, for a refused plan to be
+ * put right and not typed again.
+ */
+function keepTyped(reset: React.FormEvent) {
+  reset.preventDefault()
+  reset.stopPropagation()
+}
+
 function ClaimRow({ claim, today, back }: { claim: OpenClaimRow; today: string; back: string }) {
   const t = useTranslations('movements.advances')
   const format = useFormat()
@@ -162,7 +173,7 @@ function ClaimRow({ claim, today, back }: { claim: OpenClaimRow; today: string; 
               {t('planDescription', { owed: format.eur(claim.owed, 2), on: claim.on })}
             </SheetDescription>
           </SheetHeader>
-          <div className="flex flex-col gap-6 p-4">
+          <div className="flex flex-col gap-6 p-4" onResetCapture={keepTyped}>
             {claim.plan.length > 0 && (
               <div className="flex flex-col gap-2">
                 <p className="text-[12px] text-muted-foreground">{t('currentPlan')}</p>
