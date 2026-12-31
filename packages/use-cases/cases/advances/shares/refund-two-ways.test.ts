@@ -34,6 +34,9 @@ useCase('advances.share.refund-two-ways', async ({ arrange, act }) => {
     refunds: { counterparty: 'Chez Paul', on: '2026-06-04' },
   })
 
+  // Both on the day the money came back, which is not today.
+  const refund = { on: '2026-06-10', counterparty: 'Alex', amount: eur('20.00') }
+  assert.deepEqual(await act.readMovements({ advances: 'refunds' }), [refund, refund])
   const claims = await act.readOpenClaims()
   assert.deepEqual(
     claims.sort((a, b) => a.expense.on.localeCompare(b.expense.on)),
