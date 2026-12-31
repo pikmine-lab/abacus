@@ -8,9 +8,10 @@
 // NOT_STORED fails it.
 //
 // A commitment is corrected without its name, its period or its schedule being
-// refused for what they were before they had bounds. What only its declaration
-// refuses, with the code `lifted` names, is therefore told apart. Any other
-// refusal counts, the correction's own included.
+// refused for what they were before they had bounds. A plan with more payments
+// than the bound is still read, and dropped or stated anew: nothing sends it back
+// as it is. What is refused only for that, with the code `lifted` names, is
+// therefore told apart. Any other refusal counts, the correction's own included.
 
 const field = (table, column, ...fields) => ({ table, column, fields })
 /** Postgres gives a decimal as a text, and these fields take a number. */
@@ -82,12 +83,12 @@ export const BOUNDS = [
 
   // A correction states the shares of an expense whole: one value per expense.
   {
-    ...field('advance_share', 'amount', ...onMovement('refundShares')),
+    ...field('recoveries.advance_share', 'amount', ...onMovement('refundShares')),
     query: `
       select movement_id::text as id,
              json_agg(json_build_object('debtor', json_build_object('id', debtor_actor_id),
                                         'amount', amount::text)) as value
-      from advance_share where movement_id is not null group by movement_id`,
+      from recoveries.advance_share where movement_id is not null group by movement_id`,
   },
 
   { ...field('commitments.commitment', 'label', ...onCommitment('label')), lifted: 'bad_label' },
@@ -150,32 +151,39 @@ export const BOUNDS = [
   },
   // So are the shares of a commitment.
   {
-    ...field('advance_share', 'amount', ...onPayment('refundShares'), 'commitment.edit.refundShares'),
+    ...field(
+      'recoveries.advance_share',
+      'amount',
+      ...onPayment('refundShares'),
+      'commitment.edit.refundShares',
+    ),
     query: `
       select commitment_id::text as id,
              json_agg(json_build_object('debtor', json_build_object('id', debtor_actor_id),
                                         'amount', amount::text, 'perOccurrence', per_occurrence)) as value
-      from advance_share where commitment_id is not null group by commitment_id`,
+      from recoveries.advance_share where commitment_id is not null group by commitment_id`,
   },
   // The plan of a share is stated whole too: its lines, or their number and the first day.
   {
-    ...field('advance_share_installment', 'amount', 'share.plan.lines'),
+    ...field('recoveries.advance_share_installment', 'amount', 'share.plan.lines'),
+    lifted: 'schedule_too_long',
     query: `
       select share_id::text as id,
              json_agg(json_build_object('dueOn', due_on::text, 'amount', amount::text)) as value
-      from advance_share_installment group by share_id`,
+      from recoveries.advance_share_installment group by share_id`,
   },
   {
-    ...numeric('advance_share_installment', 'position', 'share.plan.count'),
+    ...numeric('recoveries.advance_share_installment', 'position', 'share.plan.count'),
+    lifted: 'schedule_too_long',
     query: `
       select share_id::text as id, count(*)::text as value
-      from advance_share_installment group by share_id`,
+      from recoveries.advance_share_installment group by share_id`,
   },
   {
-    ...field('advance_share_installment', 'due_on', 'share.plan.firstDueOn'),
+    ...field('recoveries.advance_share_installment', 'due_on', 'share.plan.firstDueOn'),
     query: `
       select share_id::text as id, min(due_on)::text as value
-      from advance_share_installment group by share_id`,
+      from recoveries.advance_share_installment group by share_id`,
   },
   // The line a person has in front of them is told by its day, and paid what it says.
   field('commitments.financing_installment', 'due_on', 'occurrence.confirm.dueOn'),
@@ -226,13 +234,13 @@ function refusalsOf(application, { fields, read = (value) => value }, value) {
 /** Whether one of the entries that write this column would refuse the value it holds. */
 export const isRefused = (application, bound, value) => refusalsOf(application, bound, value).length > 0
 
-/** Whether they refuse it for nothing but the bound a correction lifts. */
+/** Whether they refuse it for nothing but the bound that came after it. */
 export const isLifted = (application, bound, value) =>
   refusalsOf(application, bound, value).every((code) => code === bound.lifted)
 
 /**
  * The rows that hold a value the entries refuse, as `<table>.<column> <id>`:
- * those that can no longer be saved again, and those only a declaration refuses.
+ * those that can no longer be saved again, and those only refused for a bound that came after them.
  */
 export async function refusedValues(sql, application) {
   const found = { refused: [], lifted: [] }

@@ -4,14 +4,13 @@
 //
 // The figures are those of the functions the interfaces end up calling, not of
 // queries rewritten here. Both versions are read through the same ones, but for
-// the commitments (`commitments.mjs`) and the claims (`recoveries.mjs`), which
-// each reads its own way.
+// the claims (`recoveries.mjs`), which each reads its own way.
 
 import { realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { refusedValues } from './bounds.mjs'
-import { commitmentsReader } from './commitments.mjs'
+import { readCommitments } from './commitments.mjs'
 import { describe } from './processes.mjs'
 import { claimsReader, readMovements, readNets } from './recoveries.mjs'
 
@@ -52,7 +51,7 @@ async function monthsOf({ monthlyFlows }, userId, { from, to }) {
 }
 
 /** The figures of one person, by the code of the version loaded. */
-async function figuresOf({ application, reports, commitmentsOf, claimsOf }, context) {
+async function figuresOf({ application, reports, claimsOf }, context) {
   const { userId, today } = context
   const accounts = await application.accounts(context, {})
   const [newest] = (await application.movements(context, { limit: 1 })).movements
@@ -70,7 +69,7 @@ async function figuresOf({ application, reports, commitmentsOf, claimsOf }, cont
     accounts: accounts.map(({ id, balance }) => ({ id, balance: balance.amount })),
     curve: curvesOf(points, ({ balance }) => balance.amount),
     months: await monthsOf(reports, userId, window),
-    commitments: await commitmentsOf(context),
+    commitments: await readCommitments(application, context),
     ...(await readMovements(application, context)),
     nets: await readNets(reports, userId, window),
     claims: await claimsOf(context),
@@ -89,9 +88,8 @@ async function loadVersion() {
   const application = await load('packages/application/src/index.ts')
   const { db } = await load('packages/core/src/db/client.ts')
   const reports = await load('packages/core/src/services/reports.ts')
-  const commitmentsOf = await commitmentsReader(application, load)
   const claimsOf = await claimsReader(application, load)
-  return { application, reports, commitmentsOf, claimsOf, sql: db() }
+  return { application, reports, claimsOf, sql: db() }
 }
 
 async function before() {

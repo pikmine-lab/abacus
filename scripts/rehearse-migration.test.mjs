@@ -27,9 +27,7 @@ import { run } from './rehearse-migration/processes.mjs'
  * The version the branch is rehearsed over: a commit of `main`, so that CI can
  * reach it. It moves with what `read.mjs` calls in each version.
  */
-const BEFORE = '84ae290911624ea241e35693d47dbd1a7507505d'
-/** A later commit of `main`, which already has the commitments module: a delivery may add no migration to it. */
-const LATEST = '1258a2283f9e589292d5b2f248f13c77ffba5eb1'
+const BEFORE = '1258a2283f9e589292d5b2f248f13c77ffba5eb1'
 /** One quick test file of that version, in place of the forty the real run plays. */
 const PREVIOUS_TESTS = 'test/referential.test.ts'
 
@@ -46,6 +44,8 @@ let admin
 /** What the seeded person entered: every name, and every amount. */
 let names
 let amounts
+/** How many purchases the demo of that version paid out of order: a stove, once it holds one. */
+let disordered
 
 const psql = (database, ...statements) =>
   run('docker', [
@@ -160,7 +160,7 @@ before(async () => {
     union select alias from ledger.actor_alias
     union select name from ledger.category union select group_label from ledger.category
     union select name from ledger.card union select note from ledger.movement
-    union select note from ledger.balance_check union select label from commitment
+    union select note from ledger.balance_check union select label from commitments.commitment
     union select name from activity union select name from asset union select reference from invoice
     union select name from auth_user union select email from auth_user`
   names = (await sql.unsafe(texts)).map(({ name }) => name).filter(Boolean)
@@ -173,6 +173,7 @@ before(async () => {
   amounts = (await sql.unsafe(numbers.map(({ query }) => query).join(' union '))).map(({ amount }) => amount)
   await sql.end()
   assert.ok(names.length > 50 && amounts.length > 100, 'the demo entered something to look for')
+  disordered = names.includes('Poêle à bois') ? 1 : 0
 })
 
 after(async () => {
@@ -230,7 +231,15 @@ function saying(child, text) {
 }
 
 /** What a rehearsal says of the migrations since the version it goes over. */
-const MIGRATION = 'Migration : 0039_commitments\\.sql(, \\d{4}_\\w+\\.sql)*, en \\d+ ms\\.'
+const MIGRATION = 'Migration : 0040_recoveries\\.sql(, \\d{4}_\\w+\\.sql)*, en \\d+ ms\\.'
+
+/** A line of the report under a check that finds nothing: that many purchases paid out of order, or their months. */
+const OUT_OF_ORDER = ' {2}à part, achat payé dans un autre ordre que son contrat'
+const PURCHASE = ' {4}engagement [0-9a-f-]{36}, \\d mouvements, utilisateur \\w+'
+const MONTH = ' {4}\\d{4}-\\d{2} \\((cash|accrual)\\), utilisateur \\w+'
+const purchasesApart = (many) =>
+  many ? [`${OUT_OF_ORDER} : ${many} achats?`, ...Array(many).fill(PURCHASE)] : []
+const monthsApart = (many) => (many ? [`${OUT_OF_ORDER} : \\d+ mois(\\n${MONTH})+`] : [])
 
 test('the demo goes through, a second run beside it: everything is identical, nothing else is said', async () => {
   const child = start(backup)
@@ -245,13 +254,14 @@ test('the demo goes through, a second run beside it: everything is identical, no
     output,
     new RegExp(
       `^${[
-        "Avant : 84ae290\\. Après : [0-9a-f]+( et ce qui n'est pas commité)?\\.",
+        `Avant : ${BEFORE.slice(0, 7)}\\. Après : [0-9a-f]+( et ce qui n'est pas commité)?\\.`,
         'Sauvegarde restaurée\\.',
         MIGRATION,
         '',
         'Soldes du jour : identique',
         'Courbe des soldes : identique',
         'Totaux mensuels : identique',
+        ...monthsApart(disordered),
         'Échéances en attente : identique',
         'Coût mensuel : identique',
         'Attendu en retour : identique',
@@ -260,6 +270,7 @@ test('the demo goes through, a second run beside it: everything is identical, no
         'Ce que disent les listes : identique',
         'Paiements : identique',
         'Net par mouvement : identique',
+        ...purchasesApart(disordered),
         'Créances : identique',
         'Remboursements : identique',
         'Réserves : identique',
@@ -275,10 +286,11 @@ test('the demo goes through, a second run beside it: everything is identical, no
   )
 })
 
-test('the demo goes through over the latest version too, whether or not the branch adds a migration', async () => {
-  const { code, output } = await rehearse(backup, { over: LATEST })
+test('the demo goes through over this very version too: nothing to migrate, and both read by the entries', async () => {
+  const { code, output } = await rehearse(backup, { over: 'HEAD' })
   assert.equal(code, 0, output)
-  assert.match(output, /^Migration : (aucune, cette branche n'en ajoute pas\.|0040_)/m)
+  assert.match(output, /^Plus ancienne que la version en service : 0040_recoveries\.sql.* d'abord\.$/m)
+  assert.match(output, /^Migration : aucune, cette branche n'en ajoute pas\.$/m)
   for (const title of ['Totaux mensuels', 'Net par mouvement', 'Créances', 'Remboursements', 'Réserves'])
     assert.match(output, new RegExp(`^${title} : identique\\n(?! )`, 'm'))
 })
@@ -305,10 +317,10 @@ test('a monthly cost a cent off is counted apart, two cents off stops the delive
   const from = branchWith(
     'cost',
     `with monthly as (
-       select id, row_number() over (order by id) as n from commitment
+       select id, row_number() over (order by id) as n from commitments.commitment
        where kind = 'subscription' and period_unit = 'month' and period_count = 1
          and currency = 'EUR' and cancelled_on is null)
-     update commitment c set amount = c.amount + 0.01 * monthly.n
+     update commitments.commitment c set amount = c.amount + 0.01 * monthly.n
      from monthly where c.id = monthly.id and monthly.n <= 2;`,
   )
   const { code, output, last } = await rehearse(backup, { from })
@@ -324,12 +336,13 @@ test('a monthly cost a cent off is counted apart, two cents off stops the delive
 test('a schedule, a share or a reserve that changes shows in what the commitments compute', async () => {
   const from = branchWith(
     'commitments',
-    `update financing_installment set amount = amount + 1
-     where id = (select id from financing_installment where movement_id is null
+    `update commitments.financing_installment set amount = amount + 1
+     where id = (select id from commitments.financing_installment where movement_id is null
                  order by commitment_id, position limit 1);
-     update advance_share set amount = amount - 1 where per_occurrence;
-     update ledger.movement set amount = amount + 1 where reserves_commitment_id is not null;
-     update commitment set next_due_on = next_due_on + 1 where kind = 'subscription';`,
+     update recoveries.advance_share set amount = amount - 1 where per_occurrence;
+     update ledger.movement set amount = amount + 1
+     where id in (select movement_id from recoveries.reserve_funding);
+     update commitments.commitment set next_due_on = next_due_on + 1 where kind = 'subscription';`,
   )
   const { code, output, last } = await rehearse(backup, { from })
   assert.equal(code, 1, output)
@@ -360,7 +373,7 @@ test('one link lost stops the delivery, though no balance moves', async () => {
 })
 
 test('a payment lost, one moved to another commitment and one added stop the delivery', async () => {
-  // The column of the movement keeps saying what it said: only the new table is wrong.
+  // The column of the movement keeps saying what it said: only the table of the module is wrong.
   const from = branchWith(
     'payments',
     `with paid as (
@@ -378,7 +391,7 @@ test('a payment lost, one moved to another commitment and one added stop the del
   const { code, output, last } = await rehearse(backup, { from })
   assert.equal(code, 1, output)
   assert.match(last, REFUSED)
-  assert.match(output, /^Liens : identique$/m)
+  assert.doesNotMatch(output, /movement\.commitment_id/)
   assert.match(output, /^Paiements : 4 écarts$/m)
   for (const gap of [
     'movement [0-9a-f-]{36}, lien perdu',
@@ -389,27 +402,20 @@ test('a payment lost, one moved to another commitment and one added stop the del
     assert.match(output, new RegExp(`^ {2}${gap}$`, 'm'))
 })
 
-test('a refund or money received lost, added or moved stops the delivery, wherever the link is kept', async () => {
-  // As the module will keep them, in tables of its own. The columns keep saying
-  // what they said: only the new tables are wrong.
+test('a refund or money received lost, added or moved stops the delivery', async () => {
+  // The columns keep saying what they said: only the tables of the module are wrong.
   const from = branchWith(
     'recoveries',
-    `create schema if not exists recoveries;
-     create table if not exists recoveries.refund as
-       select id as movement_id, refunds_share_id as share_id from ledger.movement where refunds_share_id is not null;
-     create table if not exists recoveries.reserve_funding as
-       select id as movement_id, reserves_commitment_id as commitment_id from ledger.movement
-       where reserves_commitment_id is not null;
-     create temp table ranked as select movement_id, row_number() over (order by movement_id) as n from recoveries.refund;
+    `create temp table ranked as select movement_id, row_number() over (order by movement_id) as n from recoveries.refund;
      delete from recoveries.refund r using ranked where ranked.movement_id = r.movement_id and n = 1;
      update recoveries.refund r set share_id =
-       (select o.id from advance_share o join advance_share s on s.id = r.share_id
+       (select o.id from recoveries.advance_share o join recoveries.advance_share s on s.id = r.share_id
         where o.debtor_actor_id <> s.debtor_actor_id order by o.id limit 1)
      from ranked where ranked.movement_id = r.movement_id and n = 2;
      insert into recoveries.refund
      select (select id from ledger.movement where kind = 'income' and refunds_share_id is null
                and reserves_commitment_id is null order by id limit 1),
-            (select id from advance_share order by id limit 1);
+            (select id from recoveries.advance_share order by id limit 1);
      update recoveries.reserve_funding f set commitment_id =
        (select id from commitments.commitment where id <> f.commitment_id order by id limit 1)
      where movement_id = (select min(movement_id::text)::uuid from recoveries.reserve_funding);
@@ -434,11 +440,11 @@ async function sharedInTheDemo() {
   try {
     const [month] = await sql`
       select m.id as movement, s.id as share, r.id as refund from ledger.movement m
-      join commitment c on c.id = m.commitment_id join advance_share s on s.movement_id = m.id
+      join commitments.commitment c on c.id = m.commitment_id join advance_share s on s.movement_id = m.id
       join ledger.movement r on r.refunds_share_id = s.id
       where c.label = 'Abonnement transports' order by m.happened_on limit 1`
     const [laptop] = await sql`
-      select s.id as share from advance_share s join commitment c on c.id = s.commitment_id
+      select s.id as share from advance_share s join commitments.commitment c on c.id = s.commitment_id
       where c.label = 'Ordinateur pour Nora'`
     return { month, laptop }
   } finally {
@@ -447,7 +453,7 @@ async function sharedInTheDemo() {
 }
 
 const owedBySomeoneElse = (share) => `
-  update advance_share s set debtor_actor_id =
+  update recoveries.advance_share s set debtor_actor_id =
     (select a.id from ledger.actor a where a.user_id = s.user_id and a.id <> s.debtor_actor_id order by a.id limit 1)
   where s.id = '${share}';`
 
@@ -470,7 +476,7 @@ for (const [name, change, gaps] of [
   [
     'a plan a day late',
     ({ laptop }) =>
-      `update advance_share_installment set due_on = due_on + 1 where share_id = '${laptop.share}';`,
+      `update recoveries.advance_share_installment set due_on = due_on + 1 where share_id = '${laptop.share}';`,
     ({ laptop }) => ({ net: [], claims: [`advance_share ${laptop.share}`] }),
   ],
 ])
@@ -486,18 +492,18 @@ for (const [name, change, gaps] of [
     assert.deepEqual(gapsUnder(output, 'Remboursements'), [])
   })
 
-/** What a check names, without the user it belongs to. */
+/** What a check names as a gap, without the user it belongs to: what it tells apart comes after. */
 function gapsUnder(output, title) {
-  const [, rows] = new RegExp(`^${title} : .+\\n((?: .*\\n)*)`, 'm').exec(output)
+  const [, rows] = new RegExp(`^${title} : .+\\n((?: {2}(?! |à part).*\\n)*)`, 'm').exec(output)
   return rows.split('\n').flatMap((row) => (row ? [row.trim().replace(/, utilisateur \w+$/, '')] : []))
 }
 
 /** Gives the two first lines of these purchases, both paid, each other's place in the contract. */
 const swapped = (labels) => {
-  const theirs = `commitment_id in (select id from commitment where label in (${labels}))`
+  const theirs = `commitment_id in (select id from commitments.commitment where label in (${labels}))`
   return [
-    `update financing_installment set position = 103 - position where position <= 2 and ${theirs}`,
-    `update financing_installment set position = position - 100 where position > 100 and ${theirs}`,
+    `update commitments.financing_installment set position = 103 - position where position <= 2 and ${theirs}`,
+    `update commitments.financing_installment set position = position - 100 where position > 100 and ${theirs}`,
   ]
 }
 
@@ -519,11 +525,11 @@ const paidOutOfOrder = () =>
     ...swapped("'Lave-linge en 10 fois', 'Ordinateur pour Nora'"),
     // What was received no longer covers both payments, so their order says which one it covers.
     `update ledger.movement set amount = 90
-     where reserves_commitment_id = (select id from commitment where label = 'Lave-linge en 10 fois')`,
+     where reserves_commitment_id = (select id from commitments.commitment where label = 'Lave-linge en 10 fois')`,
     // Paid the same day, a microsecond apart: only the database tells which came first.
     `with paid as (
        select m.id, row_number() over (order by m.happened_on) as n, min(m.happened_on) over () as day
-       from ledger.movement m join commitment c on c.id = m.commitment_id where c.label = 'Lave-linge en 10 fois')
+       from ledger.movement m join commitments.commitment c on c.id = m.commitment_id where c.label = 'Lave-linge en 10 fois')
      update ledger.movement m set happened_on = paid.day, created_at = '2026-01-01'::timestamptz + n * interval '1 microsecond'
      from paid where m.id = paid.id and n <= 2`,
   )
@@ -532,28 +538,23 @@ test('a purchase paid out of order costs its months otherwise: told apart, and t
   const { code, output, last } = await rehearse(await paidOutOfOrder())
   assert.equal(code, 0, output)
   assert.equal(last, 'Verdict : la livraison peut partir.')
-  const apart = ' {2}à part, achat payé dans un autre ordre que son contrat'
-  const purchase = ' {4}engagement [0-9a-f-]{36}, \\d mouvements, utilisateur \\w+'
-  assert.match(
-    output,
-    new RegExp(`^Net par mouvement : identique\\n${apart} : 2 achats\\n${purchase}\\n${purchase}$`, 'm'),
-  )
-  assert.match(
-    output,
-    new RegExp(`^Totaux mensuels : identique\\n${apart} : \\d mois\\n {4}\\d{4}-\\d{2} \\(cash\\), `, 'm'),
-  )
+  const purchases = ['Net par mouvement : identique', ...purchasesApart(disordered + 2), 'Créances : ']
+  assert.match(output, new RegExp(`^${purchases.join('\\n')}`, 'm'))
+  const months = ['Totaux mensuels : identique', ...monthsApart(disordered + 2), 'Échéances en attente : ']
+  assert.match(output, new RegExp(`^${months.join('\\n')}`, 'm'))
 
-  // What was received covers every payment of this one, in any order: nothing to tell.
+  // What was received covers every payment of this one, in any order: nothing more to tell.
   const covered = await rehearse(await backupWith('covered', ...swapped("'Lave-linge en 10 fois'")))
   assert.equal(covered.code, 0, covered.output)
-  assert.doesNotMatch(covered.output, /à part/)
+  const told = ['Net par mouvement : identique', ...purchasesApart(disordered), 'Créances : ']
+  assert.match(covered.output, new RegExp(`^${told.join('\\n')}`, 'm'))
 })
 
 test('a version that gives what came back to the last payment first stops the delivery', async () => {
   const sql = connect(seeded)
   // What came back covers one of its three payments: the last one here, the first one when they are served in turn.
   const paid = await sql`
-    select m.id from ledger.movement m join commitment c on c.id = m.commitment_id
+    select m.id from ledger.movement m join commitments.commitment c on c.id = m.commitment_id
     where c.label = 'Ordinateur pour Nora' order by m.happened_on`
   await sql.end()
   assert.equal(paid.length, 3)
@@ -614,45 +615,30 @@ test('figures the branch can no longer read stop the delivery, without the row t
   assert.doesNotMatch(output, /cannot read/)
 })
 
-test('a schedule out of order falls next on its oldest line: told apart, and the delivery goes', async () => {
-  // As the version in service leaves it: what falls next is the first line of the contract still due.
-  const due = `select i.*, row_number() over (order by i.position) as n, count(*) over () as lines
-               from financing_installment i join commitment c on c.id = i.commitment_id
-               where c.label = 'Vélo électrique' and i.movement_id is null`
-  const file = await backupWith(
-    'disordered',
-    `update financing_installment i set due_on = other.due_on, amount = i.amount + due.n
-     from (${due}) due join (${due}) other on other.n = due.lines + 1 - due.n where i.id = due.id`,
-    `update commitment c set next_due_on = due.due_on, amount = due.amount
-     from (${due}) due where c.id = due.commitment_id and due.n = 1`,
-  )
-  const { code, output, last } = await rehearse(file)
-  assert.equal(code, 0, output)
-  assert.equal(last, 'Verdict : la livraison peut partir.')
-  for (const title of ['Coût mensuel', 'Avancement des financements', 'Ce que disent les listes'])
-    assert.match(
-      output,
-      new RegExp(
-        `^${title} : identique\\n {2}à part, échéancier en désordre, .+ : 1 engagement\\n {4}engagement [0-9a-f-]{36}, utilisateur \\w+$`,
-        'm',
-      ),
-    )
-})
-
-test('a name, a period and a schedule over the new bounds are told apart: a correction takes them back', async () => {
+test('a name, a period, a schedule and a plan over the new bounds are told apart: they are read, and corrected', async () => {
   const file = await backupWith(
     'lifted',
-    `update commitment set label = repeat('x', 300)
-     where id = (select id from commitment where kind = 'subscription' order by id limit 1)`,
-    `update commitment set period_count = 1000
-     where id = (select id from commitment where kind = 'subscription' order by id desc limit 1)`,
-    `with financing as (select id from commitment where label = 'Vélo électrique'),
+    `update commitments.commitment set label = repeat('x', 300)
+     where id = (select id from commitments.commitment where kind = 'subscription' order by id limit 1)`,
+    `update commitments.commitment set period_count = 1000
+     where id = (select id from commitments.commitment where kind = 'subscription' order by id desc limit 1)`,
+    `with financing as (select id from commitments.commitment where label = 'Vélo électrique'),
      added as (
-       insert into financing_installment (commitment_id, position, due_on, amount)
+       insert into commitments.financing_installment (commitment_id, position, due_on, amount)
        select financing.id, 100 + n, date '2040-01-01' + n, 1 from financing, generate_series(1, 1601) n
        returning commitment_id)
-     update commitment c set installments_total = c.installments_total + 1601, total_amount = c.total_amount + 1601
+     update commitments.commitment c set installments_total = c.installments_total + 1601, total_amount = c.total_amount + 1601
      from financing where c.id = financing.id`,
+    // A plan of 1601 payments that still makes its share, to the cent.
+    `with planned as (
+       select s.id, s.amount from advance_share s join commitments.commitment c on c.id = s.commitment_id
+       where c.label = 'Ordinateur pour Nora'),
+     dropped as (delete from advance_share_installment l using planned where l.share_id = planned.id and l.position > 1),
+     lengthened as (
+       insert into advance_share_installment (share_id, position, due_on, amount)
+       select planned.id, n, date '2040-01-01' + n, 0.01 from planned, generate_series(1000, 2599) n)
+     update advance_share_installment l set amount = planned.amount - 16
+     from planned where l.share_id = planned.id and l.position = 1`,
   )
   const { code, output, last } = await rehearse(file)
   assert.equal(code, 0, output)
@@ -660,13 +646,15 @@ test('a name, a period and a schedule over the new bounds are told apart: a corr
   assert.match(
     output,
     new RegExp(
-      `^Valeurs que les nouvelles bornes refusent : aucune\\n {2}à part, .+ : 4 valeurs\\n${[
-        'commitment\\.label',
-        'commitment\\.period_count',
-        'commitment\\.installments_total',
-        'financing_installment\\.amount',
+      `^Valeurs que les nouvelles bornes refusent : aucune\\n {2}à part, .+ : 6 valeurs\\n${[
+        'commitments\\.commitment\\.label',
+        'commitments\\.commitment\\.period_count',
+        'commitments\\.commitment\\.installments_total',
+        'commitments\\.financing_installment\\.amount',
+        'recoveries\\.advance_share_installment\\.amount',
+        'recoveries\\.advance_share_installment\\.position',
       ]
-        .map((column) => ` {4}commitments\\.${column} [0-9a-f-]{36}`)
+        .map((column) => ` {4}${column} [0-9a-f-]{36}`)
         .join('\\n')}$`,
       'm',
     ),
@@ -770,11 +758,11 @@ test('a backup older than the version in service is brought to it first, one alr
 
   const migrated = await backupWith(
     'migrated',
-    `insert into schema_migrations (name) values ('0039_commitments.sql')`,
+    `insert into schema_migrations (name) values ('0040_recoveries.sql')`,
   )
   const refused = await rehearse(migrated)
   assert.equal(refused.code, 2, refused.output)
-  assert.match(refused.output, /^Cette sauvegarde est déjà passée par 0039_commitments\.sql\.$/m)
+  assert.match(refused.output, /^Cette sauvegarde est déjà passée par 0040_recoveries\.sql\.$/m)
 })
 
 test('a server that is not the local container is refused before anything is written', async () => {

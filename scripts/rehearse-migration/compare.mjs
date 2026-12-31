@@ -4,13 +4,13 @@
 // A gap names rows by their identifiers, a month or a day, never by what they
 // hold: the result is pasted in a public pull request.
 //
-// Four differences are let through, told apart. A monthly figure one cent off,
-// cost or expected back, is a rounding and not a loss. A financing whose lines
-// still due do not follow their dates now falls next on the oldest of them. A
-// commitment recorded before its name, its period or its schedule had bounds
-// stays as it is. What came back on a financing goes to its payments in the
-// order they were made: one paid in another order than its contract may see it
-// move from a payment to another, in that order and never in its whole cost. Everything else is a gap.
+// Three differences are let through, told apart. A monthly figure one cent off,
+// cost or expected back, is a rounding and not a loss. A commitment recorded
+// before its name, its period or its schedule had bounds, or a share before its
+// plan had one, stays as it is. What came back on a financing goes to its
+// payments in the order they were made: one paid in another order than its
+// contract may see it move from a payment to another, in that order and never in
+// its whole cost. Everything else is a gap.
 //
 // Shares, refunds and repayment plans already over a rule are named beside
 // these, changed or not: they come from before, and stop nothing.
@@ -24,12 +24,11 @@ const OUT_OF_ORDER = 'achat payé dans un autre ordre que son contrat'
 /** `named`: each row is listed, for someone to look at, rather than only counted. */
 const APART = {
   cent: { label: "écart d'un centime", one: 'engagement' },
-  oldest: {
-    label: 'échéancier en désordre, la plus ancienne ligne due passe en premier',
-    one: 'engagement',
+  bounds: {
+    label: "d'avant les bornes, ce qui les dépasse reste lisible et corrigeable",
+    one: 'valeur',
     named: true,
   },
-  bounds: { label: "d'avant les bornes, l'engagement reste corrigeable", one: 'valeur', named: true },
   order: { label: OUT_OF_ORDER, one: 'achat', named: true },
   orderMonths: { label: OUT_OF_ORDER, one: 'mois', named: true },
   aboveExpense: { label: 'parts au-dessus de leur dépense', one: 'dépense', named: true },
@@ -172,25 +171,6 @@ const aCentOff = (was, is) => {
   return difference === 1n || difference === -1n ? 'cent' : undefined
 }
 
-/** What falls next is the oldest line due, where the order of the contract said another. */
-const fallsOnOldest = ({ progress, oldestDue }) =>
-  Boolean(oldestDue) && isDeepStrictEqual(oldestDue, { dueOn: progress.nextDueOn, amount: progress.amount })
-
-/** Lets what falls next change to the oldest line due, and nothing else beside it. */
-const nextIsOldest =
-  (...next) =>
-  (was, is, _, now) => {
-    const rest = (figure) => Object.entries(figure).filter(([key]) => !next.includes(key))
-    return was && is && fallsOnOldest(now) && isDeepStrictEqual(rest(was), rest(is)) ? 'oldest' : undefined
-  }
-
-/** A financing costs a month what its next line does: the cost moves as that line does, within the two roundings. */
-const costsOldest = (was, is, old, now) => {
-  if (!old.progress || !fallsOnOldest(now)) return
-  const ratio = now.progress.amount / old.progress.amount
-  return Math.abs(is - was * ratio) <= 0.01 * (1 + ratio) ? 'oldest' : undefined
-}
-
 /** What covers a purchase paid out of order moves by the rounding of each payment, and nothing else of it does. */
 const coveredByOrder = (was, is, { id }, _, { reordered }) => {
   if (!reordered.has(id)) return
@@ -209,23 +189,14 @@ const coveredByOrder = (was, is, { id }, _, { reordered }) => {
 
 const COMMITMENT_CHECKS = [
   ['Échéances en attente', perCommitment(({ pending }) => pending)],
-  [
-    'Coût mensuel',
-    perCommitment(
-      ({ monthly }) => monthly,
-      (...figures) => aCentOff(...figures) ?? costsOldest(...figures),
-    ),
-  ],
+  ['Coût mensuel', perCommitment(({ monthly }) => monthly, aCentOff)],
   ['Attendu en retour', perCommitment(({ expectedBack }) => expectedBack, aCentOff)],
-  [
-    'Avancement des financements',
-    perCommitment(({ progress }) => progress, nextIsOldest('nextDueOn', 'amount')),
-  ],
+  ['Avancement des financements', perCommitment(({ progress }) => progress)],
   [
     'Réserves et couvertures',
     perCommitment(({ reserve, coverage }) => ({ reserve, coverage }), coveredByOrder),
   ],
-  ['Ce que disent les listes', perCommitment(({ listed }) => listed, nextIsOldest('nextDueOn'))],
+  ['Ce que disent les listes', perCommitment(({ listed }) => listed)],
 ]
 
 const NOBODY = {
