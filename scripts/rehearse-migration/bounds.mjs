@@ -56,7 +56,13 @@ export const BOUNDS = [
   field('ledger.balance_check', 'declared_balance', ...onCheck('declaredBalance')),
   field('ledger.balance_check', 'note', ...onCheck('note')),
 
-  field('ledger.movement', 'happened_on', ...onMovement('happenedOn'), 'occurrence.confirm.happenedOn'),
+  field(
+    'ledger.movement',
+    'happened_on',
+    ...onMovement('happenedOn'),
+    'occurrence.confirm.happenedOn',
+    'share.refund.on',
+  ),
   field('ledger.movement', 'purchased_on', ...onMovement('happenedOn')),
   field('ledger.movement', 'accrual_month', ...onMovement('accrualMonth')),
   field(
@@ -66,6 +72,7 @@ export const BOUNDS = [
     ...onMovement('eurAmount'),
     'occurrence.confirm.amount',
     'occurrence.confirm.eurAmount',
+    'share.refund.amount',
   ),
   field('ledger.movement', 'original_amount', ...onMovement('amount')),
   field('ledger.movement', 'currency', ...onMovement('currency')),
@@ -150,6 +157,26 @@ export const BOUNDS = [
                                         'amount', amount::text, 'perOccurrence', per_occurrence)) as value
       from advance_share where commitment_id is not null group by commitment_id`,
   },
+  // The plan of a share is stated whole too: its lines, or their number and the first day.
+  {
+    ...field('advance_share_installment', 'amount', 'share.plan.lines'),
+    query: `
+      select share_id::text as id,
+             json_agg(json_build_object('dueOn', due_on::text, 'amount', amount::text)) as value
+      from advance_share_installment group by share_id`,
+  },
+  {
+    ...numeric('advance_share_installment', 'position', 'share.plan.count'),
+    query: `
+      select share_id::text as id, count(*)::text as value
+      from advance_share_installment group by share_id`,
+  },
+  {
+    ...field('advance_share_installment', 'due_on', 'share.plan.firstDueOn'),
+    query: `
+      select share_id::text as id, min(due_on)::text as value
+      from advance_share_installment group by share_id`,
+  },
   // The line a person has in front of them is told by its day, and paid what it says.
   field('commitments.financing_installment', 'due_on', 'occurrence.confirm.dueOn'),
   field('commitments.financing_installment', 'amount', 'occurrence.confirm.amount'),
@@ -179,6 +206,8 @@ export const NOT_STORED = {
   'financing.create.actor': 'names an actor, whose name is read where it is kept',
   'commitment.edit.actor': 'names an actor, whose name is read where it is kept',
   'investment-plan.create.asset': 'names an asset, which no entry corrects yet',
+  'share.plan.periodUnit': 'spaces the payments worked out from a count, which are kept by their days',
+  'share.plan.periodCount': 'spaces the payments worked out from a count, which are kept by their days',
 }
 
 function schemaOf({ entries }, path) {

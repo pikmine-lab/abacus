@@ -54,12 +54,6 @@
     "recoveries.advance_share_installment has the CHECK advance_share_installment_amount_check"
   ],
   "entries": [
-    "refund.unlink",
-    "share.remove",
-    "share.plan",
-    "share.drop-plan",
-    "share.refund",
-    "share.close",
     "invoice.declare",
     "invoice.correct",
     "invoice.remind",

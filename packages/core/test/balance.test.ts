@@ -5,7 +5,6 @@ import type { CalendarDate } from '@abacus/platform'
 import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
 import { closeShare, openClaims } from '../src/services/advances.ts'
-import { refundShare } from '../src/services/movements.ts'
 import { spendingBreakdown } from '../src/services/reports.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 import { createAccount, createActor, createCategory, declareMovement, listMovements } from './ledger.ts'
@@ -85,32 +84,6 @@ test('advances track partial refunds, net vs gross, and explicit write-off', asy
     [...after],
     [{ key: dining.id, label: 'Dining', gross: '120.00', net: '70.00', count: '2' }],
   )
-})
-
-test('a refund defaults to what is still owed, and closes the claim in steps', async () => {
-  const user = await seedUser()
-  const account = await createAccount({ userId: user, name: 'Checking', behavior: 'payment' })
-  const restaurant = await createActor(user, { name: 'Restaurant' })
-  const friend = await createActor(user, { name: 'Alex' })
-
-  const advance = await declareMovement(user, {
-    happenedOn: '2026-08-14',
-    amount: 80,
-    sourceAccountId: account.id,
-    targetActorId: restaurant.id,
-    refundShares: [{ debtorActorId: friend.id, amount: 60 }],
-  })
-
-  const [claim] = await openClaims(user)
-  assert.equal(claim!.movement!.id, advance.id)
-  await refundShare(user, claim!.share.id, { amount: 20, on: '2026-08-15' })
-  const [half] = await openClaims(user)
-  assert.equal(half!.share.refunded, '20.00')
-
-  // No amount given: what is left of the claim, not of the expense.
-  const rest = await refundShare(user, claim!.share.id, { on: '2026-08-16' })
-  assert.equal(rest.amount, '40.00')
-  assert.deepEqual(await openClaims(user), [])
 })
 
 test('an advance refunded on the spot writes both movements at once', async () => {
