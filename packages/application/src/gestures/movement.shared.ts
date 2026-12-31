@@ -1,14 +1,26 @@
-import { linksOf, type MovementLinks } from '@abacus/core/services/movementLinks'
+import * as commitments from '@abacus/commitments'
+import {
+  catchUpLinks,
+  linkOthers,
+  type MovementLinks,
+  mirrorRecovery,
+  type OtherLinks,
+  otherLinksOf,
+  releaseOthers,
+  relinkOthers,
+} from '@abacus/core/services/movementLinks'
 import * as ledger from '@abacus/ledger'
 import { type Executor, monthOf, Refusal } from '@abacus/platform'
+import * as recoveries from '@abacus/recoveries'
 import * as z from 'zod'
 import { refusedWith } from '../entry.ts'
 import { amount, day, id, name, note, shareAmount, signedAmount } from '../fields.ts'
+import { stated } from '../stated.ts'
 import { MOVEMENT_KINDS } from '../vocabulary.ts'
 
 /*
  * What the gestures on a movement share: how they read what a person says of
- * one, and how they give it back.
+ * one, how they tie it to the rest and release it, and how they give it back.
  */
 
 /** The VAT inside the amount: what is no amount is not inside it either. */
@@ -99,7 +111,7 @@ export const movementOutput = z.object({
   balanceCheckId: z.string().nullable(),
 })
 
-/** A movement as the ledger keeps it, and what the old code ties to it. */
+/** A movement as the ledger keeps it, and what it is tied to. */
 export function shown(
   { amount, currency, originalAmount, originalCurrency, accrualMonth, ...movement }: ledger.LedgerMovement,
   links: MovementLinks,
@@ -117,12 +129,107 @@ export function shown(
   }
 }
 
-/** A movement with its links, before a gesture changes it. Refuses with `movement_not_found`. */
-export async function movementBefore(sql: Executor, userId: string, id: string) {
+/** A movement before a gesture changes it, which holds it first. Refuses with `movement_not_found`. */
+export async function movementBefore(
+  sql: Executor,
+  userId: string,
+  id: string,
+): Promise<ledger.LedgerMovement> {
   const [movement] = await ledger.getMovements(sql, userId, [id])
-  const links = (await linksOf(sql, userId, [id])).get(id)
-  if (!movement || !links) throw new Refusal('movement_not_found', `No movement ${id} for this user`)
-  return { ...movement, ...links }
+  if (!movement) throw new Refusal('movement_not_found', `No movement ${id} for this user`)
+  return movement
+}
+
+/** What a movement is tied to that pays nothing back and was received for no commitment. */
+export const NO_RECOVERY: recoveries.IncomeLinks = { refundsShareId: null, reservesCommitmentId: null }
+
+/** What is said of the links of a movement. On a correction, one left out is kept, and null takes it away. */
+interface SaidLinks extends OtherLinks {
+  reservesCommitmentId?: string | null | undefined
+  /** The share an income pays back, or the expense whose share it is: the share wins over the expense. */
+  refundsShareId?: string | null | undefined
+  refundsMovementId?: string | null | undefined
+}
+
+function incomeSaid({
+  refundsShareId,
+  refundsMovementId,
+  reservesCommitmentId,
+}: SaidLinks): recoveries.IncomeSaid {
+  if (refundsShareId) return stated({ refund: { shareId: refundsShareId }, reservesCommitmentId })
+  if (refundsMovementId) return stated({ refund: { movementId: refundsMovementId }, reservesCommitmentId })
+  const said = refundsShareId !== undefined || refundsMovementId !== undefined
+  return stated({ refund: said ? null : undefined, reservesCommitmentId })
+}
+
+/**
+ * Ties a movement the ledger has just written to what is said of it, and gives
+ * its links as they now are. `before` is what it was, on a correction: what is
+ * kept is then checked against what the movement became.
+ *
+ * What it pays back or was received for is checked first, then its invoice, its
+ * activity and its VAT: of two faults, a person is always told the same one. The
+ * shares it carries come after, by the gesture.
+ *
+ * The gesture holds the movement, and with it the expense it pays back, before
+ * it reads anything: links read earlier would be written over those that another
+ * gesture recorded meanwhile.
+ */
+export async function tie(
+  sql: Executor,
+  userId: string,
+  movement: ledger.LedgerMovement,
+  said: SaidLinks,
+  before?: ledger.LedgerMovement,
+): Promise<MovementLinks> {
+  await catchUpLinks(sql, userId, {
+    movementIds: [movement.id, said.refundsMovementId],
+    shareIds: [said.refundsShareId],
+  })
+  const invoiceId =
+    said.invoiceId === undefined
+      ? (await otherLinksOf(sql, userId, [movement.id])).get(movement.id)?.invoiceId
+      : said.invoiceId
+  const { links, changed } = await recoveries.tieIncome(sql, userId, movement, incomeSaid(said), {
+    paysInvoice: Boolean(invoiceId),
+    ...(before && { before }),
+  })
+  const others = await (before ? relinkOthers : linkOthers)(sql, userId, movement, said)
+  if (changed) await mirrorRecovery(sql, movement.id, links)
+  return { ...others, ...links }
+}
+
+/**
+ * Makes each of these incomes, declared before and held by the gesture, the
+ * refund of its sender's share of an expense. Nothing else of them changes, and
+ * all their rules are checked again: one that breaks any is refused.
+ */
+export async function takeRefunds(
+  sql: Executor,
+  userId: string,
+  expenseId: string,
+  incomes: readonly string[] = [],
+  rates: ledger.RateLookup,
+): Promise<void> {
+  for (const id of incomes) {
+    const before = await movementBefore(sql, userId, id)
+    const after = await ledger.correctMovement(sql, userId, id, {}, rates)
+    await tie(sql, userId, after, { refundsMovementId: expenseId }, before)
+  }
+}
+
+/**
+ * Frees what is tied to a movement about to be deleted: its shares go with it,
+ * the investment operation it paid for stands without it, and the commitment it
+ * paid no longer counts it. The gesture holds that commitment, then the
+ * movement. Refuses with `movement_not_found`, and with `refunded_movement`
+ * while another movement pays one of its shares back.
+ */
+export async function releaseMovement(sql: Executor, userId: string, id: string): Promise<void> {
+  await catchUpLinks(sql, userId, { movementIds: [id] })
+  await recoveries.releaseMovement(sql, userId, id)
+  await releaseOthers(sql, userId, id)
+  await commitments.releaseMovement(sql, userId, id)
 }
 
 /** An actor that a gesture had to create. */
@@ -136,11 +243,9 @@ export function actorsNamed(sql: Executor, userId: string) {
     if (isNew) created.push({ id: actor.id, name: actor.name })
     return actor.id
   }
-  /** The shares as packages/core takes them. */
   const sharesOf = async (said: z.output<typeof shares>) => {
-    const owed: { debtorActorId: string; amount: number }[] = []
-    for (const { debtor, amount } of said)
-      owed.push({ debtorActorId: await idOf(debtor), amount: Number(amount) })
+    const owed: recoveries.SharesSaid[] = []
+    for (const { debtor, amount } of said) owed.push({ debtorActorId: await idOf(debtor), amount })
     return owed
   }
   return { created, idOf, sharesOf }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, afterEach, beforeEach, mock, test } from 'node:test'
 import { closeActivity, createActivity, setActivityAccounts } from '@abacus/core/services/catalog'
+import { declareInvoice } from '@abacus/core/services/invoices'
 import { flowTotals } from '@abacus/core/services/reports'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
@@ -9,9 +10,12 @@ import {
   type Context,
   cardStatements,
   contextFor,
+  correctMovement,
   createAccount,
   createActor,
   createCard,
+  createCategory,
+  createSubscription,
   dailyBalance,
   declareMovement,
   listActors,
@@ -251,6 +255,177 @@ test('nothing of someone else can be named', async () => {
   })
   assert.equal(createdActors.length, 1)
   assert.notEqual(createdActors[0]?.id, theirs.id)
+})
+
+/** What a person has that a movement can name. */
+async function belongings(owner: Context) {
+  const activity = await createActivity(owner.userId, { name: 'Consulting', kind: 'business' })
+  const account = await createAccount(owner, { name: 'Checking', behavior: 'payment' })
+  const [shop, client] = [
+    await createActor(owner, { name: 'Shop' }),
+    await createActor(owner, { name: 'Client' }),
+  ]
+  const card = await createCard(owner, {
+    name: 'Blue',
+    accountId: account.id,
+    expiryMonth: '2029-09',
+    debitMode: 'immediate',
+  })
+  const category = await createCategory(owner, { name: 'Food' })
+  const invoice = await declareInvoice(owner.userId, {
+    activityId: activity.id,
+    actorId: client.id,
+    issuedOn: '2026-01-15',
+    baseAmount: 1000,
+  })
+  const { commitment } = await createSubscription(owner, {
+    label: 'Gym',
+    actor: { id: shop.id },
+    accountId: account.id,
+    amount: '30',
+    periodUnit: 'month',
+    firstDueOn: '2026-03-01',
+  })
+  const bought = { happenedOn: '2026-02-01', amount: '30', sourceAccountId: account.id }
+  const received = { happenedOn: '2026-02-02', amount: '10', targetAccountId: account.id }
+  const expense = { ...bought, targetActor: { id: shop.id } }
+  const income = { ...received, sourceActor: { id: client.id } }
+  const { movement: advance } = await declareMovement(owner, {
+    ...expense,
+    refundShares: [{ debtor: { id: client.id }, amount: '10' }],
+  })
+  const { movement: refund } = await declareMovement(owner, income)
+  const [share] = await db()<[{ id: string }]>`
+    select id from advance_share where movement_id = ${advance.id}
+  `
+  return {
+    activity,
+    account,
+    shop,
+    client,
+    card,
+    category,
+    invoice,
+    commitment,
+    expense,
+    income,
+    advance,
+    refund,
+    share,
+  }
+}
+
+/** Everything the two of them recorded that a movement may change. */
+async function written() {
+  const tables = await Promise.all([
+    db()`select * from ledger.movement order by id`,
+    db()`select * from ledger.actor order by id`,
+    db()`select * from advance_share order by id`,
+  ])
+  return tables.map((rows) => [...rows])
+}
+
+test('whatever a movement names of someone else is refused as what does not exist, and nothing is written', async () => {
+  const [mine, theirs] = [await belongings(person), await belongings(stranger)]
+  type Named = [from: 'expense' | 'income', naming: object, code: RefusalCode]
+  const named: Named[] = [
+    ['expense', { sourceAccountId: theirs.account.id }, 'account_not_found'],
+    ['expense', { targetActor: { id: theirs.shop.id } }, 'actor_not_found'],
+    ['expense', { categoryId: theirs.category.id }, 'category_not_found'],
+    ['expense', { cardId: theirs.card.id }, 'card_not_found'],
+    ['expense', { activityId: theirs.activity.id }, 'activity_not_found'],
+    ['expense', { refundedBy: [theirs.refund.id] }, 'movement_not_found'],
+    ['expense', { refundShares: [{ debtor: { id: theirs.client.id }, amount: '5' }] }, 'actor_not_found'],
+    ['income', { targetAccountId: theirs.account.id }, 'account_not_found'],
+    ['income', { sourceActor: { id: theirs.client.id } }, 'actor_not_found'],
+    ['income', { invoiceId: theirs.invoice.id }, 'invoice_not_found'],
+    ['income', { reservesCommitmentId: theirs.commitment.id }, 'commitment_not_found'],
+    ['income', { refundsShareId: theirs.share.id }, 'claim_not_found'],
+    ['income', { refundsMovementId: theirs.advance.id }, 'movement_not_found'],
+  ]
+  const stored = await written()
+  for (const [from, naming, code] of named) {
+    const id = from === 'expense' ? mine.advance.id : mine.refund.id
+    const said = JSON.stringify(naming)
+    await assert.rejects(declareMovement(person, { ...mine[from], ...naming }), refusal(code), said)
+    await assert.rejects(correctMovement(person, { id, ...naming }), refusal(code), said)
+  }
+  assert.deepEqual(await written(), stored)
+})
+
+test('an expense takes the incomes that already paid it back, creating the shares they pay', async () => {
+  const checking = await accountOf('Checking')
+  const [lea, marc] = [
+    await createActor(person, { name: 'Lea' }),
+    await createActor(person, { name: 'Marc' }),
+  ]
+  const from = (id: string, amount: string) =>
+    declared({ happenedOn: '2026-10-02', amount, sourceActor: { id }, targetAccountId: checking.id })
+  const incomes = [await from(lea.id, '30'), await from(marc.id, '20')]
+  const dinner = await declared({
+    happenedOn: '2026-10-05',
+    amount: '90',
+    sourceAccountId: checking.id,
+    targetActor: { name: 'Restaurant', create: true },
+    refundShares: [{ debtor: { id: lea.id }, amount: '30' }],
+    refundedBy: incomes.map(({ id }) => id),
+  })
+  const [row, ...others] = (await movements(person, { advances: 'settled' })).movements
+  assert.deepEqual([row?.id, others], [dinner.id, []])
+  assert.deepEqual(
+    row?.shares.map(({ debtorActorId, amount, refunded }) => [debtorActorId, amount.amount, refunded.amount]),
+    [
+      [lea.id, '30.00', '30.00'],
+      [marc.id, '20.00', '20.00'],
+    ],
+  )
+  const refunds = (await movements(person, { advances: 'refunds' })).movements
+  assert.deepEqual(
+    refunds.map(({ refundsMovementId }) => refundsMovementId),
+    [dinner.id, dinner.id],
+  )
+})
+
+test('an advance refunded on the spot writes what each person paid back too, on the day and the account that paid', async () => {
+  const { checking, card } = await deferredCard()
+  const [lea, marc] = [
+    await createActor(person, { name: 'Lea' }),
+    await createActor(person, { name: 'Marc' }),
+  ]
+  const dinner = {
+    happenedOn: '2026-02-10',
+    amount: '50',
+    sourceAccountId: checking.id,
+    targetActor: { name: 'Restaurant', create: true },
+    cardId: card.id,
+    refundedNow: true,
+  }
+  await assert.rejects(declareMovement(person, dinner), refusal('not_an_advance'))
+  await assert.rejects(declareMovement(person, { ...dinner, refundShares: [] }), refusal('not_an_advance'))
+  assert.deepEqual((await movements(person, {})).movements, [])
+
+  const advance = await declared({
+    ...dinner,
+    refundShares: [
+      { debtor: { id: lea.id }, amount: '25' },
+      { debtor: { id: marc.id }, amount: '10' },
+    ],
+  })
+  const [row] = (await movements(person, { ids: [advance.id] })).movements
+  assert.deepEqual([row?.claimState, row?.refunded?.amount], ['settled', '35.00'])
+  const refunds = (await movements(person, { advances: 'refunds' })).movements
+  assert.deepEqual(
+    refunds
+      .map(({ happenedOn, amount, sourceActorId, targetAccountId, cardId, refundsMovementId }) => [
+        ...[happenedOn, amount.amount, sourceActorId, targetAccountId, cardId, refundsMovementId],
+      ])
+      .toSorted(([, a], [, b]) => (String(a) < String(b) ? -1 : 1)),
+    [
+      // The day of the purchase, and not that of its debit at the end of the month.
+      ['2026-02-10', '10.00', marc.id, checking.id, null, advance.id],
+      ['2026-02-10', '25.00', lea.id, checking.id, null, advance.id],
+    ],
+  )
 })
 
 test('a movement said to be about no month counts in the month of its day', async () => {

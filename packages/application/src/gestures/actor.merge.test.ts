@@ -123,6 +123,20 @@ test('a refused merge moves nothing', async () => {
   assert.deepEqual(await left(), before)
 })
 
+test('someone else is neither kept nor absorbed', async () => {
+  const mine = await createActor(person, { name: 'Alex' })
+  const theirs = await createActor(await contextFor('second'), { name: 'Alexandre' })
+  for (const input of [
+    { keepId: mine.id, absorbedId: theirs.id },
+    { keepId: theirs.id, absorbedId: mine.id },
+  ])
+    await assert.rejects(mergeActors(person, input), refusal('actor_not_found'))
+  assert.deepEqual(
+    (await db()`select id from ledger.actor order by name`).map(({ id }) => id),
+    [mine.id, theirs.id],
+  )
+})
+
 test('a merge refused by the ledger leaves shares, commitments and invoices where they were', async () => {
   const { userId } = person
   const activity = await createActivity(userId, { name: 'Freelance', kind: 'business' })

@@ -657,3 +657,30 @@ test('a confirmation that waited for a cancellation finds the commitment over', 
   assert.deepEqual(await confirmation, ['cancelled'])
   assert.equal((await written()).movements.length, 0)
 })
+
+test('an occurrence draws from what was received for its commitment, and a refund of the total names it', async () => {
+  const friend = await createActor(person, { name: 'Friend' })
+  const received = async (links: Partial<Parameters<typeof declareMovement>[1]>) =>
+    (
+      await declareMovement(person, {
+        happenedOn: '2026-01-02',
+        amount: '60',
+        sourceActor: { id: friend.id },
+        targetAccountId: checking,
+        ...links,
+      })
+    ).movement.id
+  const id = await subscription({ amount: '79' })
+  await received({ reservesCommitmentId: id })
+  const { movement } = await confirmOccurrence(person, { id })
+  const sofa = await financing(UNEVEN, {
+    refundShares: [{ debtor: { id: friend.id }, amount: '300', perOccurrence: false }],
+  })
+  const [claim] = await db()<[{ id: string }]>`select id from advance_share where commitment_id = ${sofa}`
+  const refund = await received({ refundsShareId: claim.id })
+
+  const listed = new Map((await movements(person, {})).movements.map((row) => [row.id, row]))
+  assert.deepEqual(listed.get(movement.id)?.drawn, eur('60.00'))
+  assert.equal(listed.get(refund)?.refundsCommitmentId, sofa)
+  assert.equal(listed.get(refund)?.refundsMovementId, null)
+})

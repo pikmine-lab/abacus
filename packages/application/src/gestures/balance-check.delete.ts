@@ -1,9 +1,9 @@
-import { releaseMovement } from '@abacus/core/services/movementLinks'
 import * as ledger from '@abacus/ledger'
 import * as z from 'zod'
 import { defineEntry } from '../entry.ts'
 import { id } from '../fields.ts'
 import { throughLegacy } from '../legacy.ts'
+import { releaseMovement } from './movement.shared.ts'
 
 /**
  * Deletes a check, and the adjustment that settled its gap, once what is tied

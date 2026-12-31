@@ -1,4 +1,4 @@
-import { linkMovement } from '@abacus/core/services/movementLinks'
+import { linkOthers } from '@abacus/core/services/movementLinks'
 import * as ledger from '@abacus/ledger'
 import * as z from 'zod'
 import { defineEntry } from '../entry.ts'
@@ -11,6 +11,7 @@ import {
   createdActor,
   movementFields,
   movementOutput,
+  NO_RECOVERY,
   shown,
 } from './movement.shared.ts'
 
@@ -37,7 +38,7 @@ export const settleCheckGap = defineEntry({
     const actors = actorsNamed(sql, userId)
     const actorId = await actors.idOf(actor)
     const movement = await ledger.settleCheckGap(sql, userId, checkId, stated({ ...said, actorId }))
-    const linked = await throughLegacy(() => linkMovement(sql, userId, movement, {}))
-    return { movement: shown(movement, linked), createdActors: actors.created }
+    const links = await throughLegacy(() => linkOthers(sql, userId, movement, {}))
+    return { movement: shown(movement, { ...links, ...NO_RECOVERY }), createdActors: actors.created }
   },
 })

@@ -1,6 +1,6 @@
 import * as commitments from '@abacus/commitments'
-import { setCommitmentSharesIn } from '@abacus/core/services/advances'
 import { linkCommitment } from '@abacus/core/services/commitmentLinks'
+import { setCommitmentShares } from '@abacus/recoveries'
 import * as z from 'zod'
 import { defineGestureAtRates, refusedWith } from '../entry.ts'
 import { amount, day, id } from '../fields.ts'
@@ -67,7 +67,7 @@ export const createFinancing = defineGestureAtRates({
     const financing = await commitments.createFinancing(sql, userId, said, today, rates)
     await linkCommitment(sql, userId, financing.id, { activityId })
     if (refundShares)
-      await setCommitmentSharesIn(sql, userId, financing, await sharesOf(actors, refundShares))
+      await setCommitmentShares(sql, userId, financing, await sharesOf(actors, refundShares), today)
     return { commitment: shownCommitment(financing), createdActors: actors.created }
   },
 })

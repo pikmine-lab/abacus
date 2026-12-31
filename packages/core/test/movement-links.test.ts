@@ -5,20 +5,14 @@ import type { DomainError } from '../src/domain/errors.ts'
 import { closeShare } from '../src/services/advances.ts'
 import { createActivity } from '../src/services/catalog.ts'
 import { declareInvoice } from '../src/services/invoices.ts'
-import {
-  type LinkFilters,
-  linkedIds,
-  linksOf,
-  listedLinksOf,
-  releaseMovement,
-} from '../src/services/movementLinks.ts'
+import { type LinkFilters, linkedIds, linksOf, releaseMovement } from '../src/services/movementLinks.ts'
 import {
   type CorrectMovementInput,
   correctMovement,
   type DeclareMovementInput,
   refundShare,
 } from '../src/services/movements.ts'
-import { confirmOccurrence, createFinancing, createSubscription } from './commitments.ts'
+import { confirmOccurrence, createSubscription } from './commitments.ts'
 import { seedUser, setupDb, shareOf, teardownDb, truncateAll } from './helpers.ts'
 import { createAccount, createActor, createCard, declareMovement, deleteMovement } from './ledger.ts'
 
@@ -327,24 +321,6 @@ for (const [code, what, link, unlink] of LINKS)
     )
   })
 
-test('an expense takes the incomes that already paid it back, and is refunded on the spot', async () => {
-  const f = await fixture()
-  const before = await declareMovement(f.user, f.income({ amount: 30 }))
-  const expense = await declareMovement(f.user, f.expense({ refundedBy: [before.id] }))
-  const taken = (await linksOf(db(), f.user, [before.id])).get(before.id)
-  assert.equal(taken?.refundsShareId, await shareOf(expense.id))
-
-  await assert.rejects(declareMovement(f.user, f.expense({ refundedNow: true })), refused('not_an_advance'))
-  const advance = await declareMovement(
-    f.user,
-    f.expense({ refundShares: [{ debtorActorId: f.shop.id, amount: 45 }], refundedNow: true }),
-  )
-  const [refund] = await db()`
-    select amount, target_account_id from movement where refunds_share_id = ${await shareOf(advance.id)}
-  `
-  assert.deepEqual({ ...refund }, { amount: '45.00', targetAccountId: f.account.id })
-})
-
 test('a deleted movement frees its operation', async () => {
   const f = await fixture()
   const movement = await declareMovement(
@@ -450,25 +426,4 @@ test('a filter on a link gives the movements it keeps, or those it leaves out', 
   }
   for (const none of [{}, { uncategorised: false, unlinked: false }])
     assert.equal(await linkedIds(db(), l.user, none), null)
-})
-
-test('an occurrence draws from what was received for its commitment, a refund of the total names it', async () => {
-  const f = await fixture()
-  await declareMovement(f.user, f.income({ happenedOn: '2026-01-02', reservesCommitmentId: f.gym.id }))
-  const occurrence = await confirmOccurrence(f.user, f.gym.id)
-  const sofa = await createFinancing(f.user, {
-    label: 'Sofa',
-    actorId: f.shop.id,
-    accountId: f.account.id,
-    totalAmount: 900,
-    installmentsTotal: 3,
-    firstDueOn: '2026-01-26',
-    refundShares: [{ debtorActorId: f.client.id, amount: 300, perOccurrence: false }],
-  })
-  const [claim] = await db()<[{ id: string }]>`select id from advance_share where commitment_id = ${sofa.id}`
-  const refund = await declareMovement(f.user, f.income({ refundsShareId: claim.id }))
-  const listed = await listedLinksOf(db(), f.user, [occurrence.id, refund.id])
-  assert.equal(listed.get(occurrence.id)?.drawn, '60.00')
-  assert.equal(listed.get(refund.id)?.refundsCommitmentId, sofa.id)
-  assert.equal(listed.get(refund.id)?.refundsMovementId, null)
 })

@@ -1,12 +1,12 @@
-import { releaseMovement, relinkMovement } from '@abacus/core/services/movementLinks'
 import * as ledger from '@abacus/ledger'
+import { setMovementShares } from '@abacus/recoveries'
 import * as z from 'zod'
 import { checkFrom, checkOutput } from '../check-output.ts'
 import { defineEntry } from '../entry.ts'
 import { checkNote, day, id, signedAmount } from '../fields.ts'
 import { throughLegacy } from '../legacy.ts'
 import { stated } from '../stated.ts'
-import { movementBefore } from './movement.shared.ts'
+import { movementBefore, releaseMovement, tie } from './movement.shared.ts'
 
 /**
  * Corrects a check, which is checking again: its gap is measured against the
@@ -42,7 +42,10 @@ export const correctBalanceCheck = defineEntry({
       // The balance is read again to correct: what was declared in between may have changed the plan.
       if (before && (adjustment === null) !== (becomes === 'removed'))
         throw new Error(`The account moved while its check ${id} was corrected`)
-      if (before && adjustment) await relinkMovement(sql, userId, before, adjustment, {})
+      if (before && adjustment) {
+        await tie(sql, userId, adjustment, {}, before)
+        await setMovementShares(sql, userId, adjustment, undefined)
+      }
       return { check: checkFrom(check), adjustment: becomes }
     }),
 })

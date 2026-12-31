@@ -74,7 +74,7 @@ export const corrected = {
 /** Who owes what of a commitment, one line per person: of each occurrence, or of the total of a financing. */
 export const commitmentShares = z.array(shares.element.extend({ perOccurrence: z.boolean() })).max(100)
 
-/** The shares as packages/core takes them, their debtors created on the way when they may be. */
+/** The shares as the module of the recoveries takes them, their debtors created on the way when they may be. */
 export async function sharesOf(
   actors: ReturnType<typeof actorsNamed>,
   said: z.output<typeof commitmentShares>,

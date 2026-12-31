@@ -1,6 +1,6 @@
-import { holdPaidBy } from '@abacus/commitments'
-import { relinkMovement } from '@abacus/core/services/movementLinks'
+import { holdPaidBy, realignInstallment } from '@abacus/commitments'
 import * as ledger from '@abacus/ledger'
+import * as recoveries from '@abacus/recoveries'
 import * as z from 'zod'
 import { defineGestureAtRates } from '../entry.ts'
 import { id, month } from '../fields.ts'
@@ -14,6 +14,8 @@ import {
   movementOutput,
   shares,
   shown,
+  takeRefunds,
+  tie,
   vat,
 } from './movement.shared.ts'
 
@@ -88,10 +90,10 @@ export const correctMovement = defineGestureAtRates({
       }),
       rates,
     )
-    const linked = await relinkMovement(
+    const owed = input.refundShares && (await actors.sharesOf(input.refundShares))
+    const links = await tie(
       sql,
       userId,
-      before,
       after,
       {
         activityId: input.activityId,
@@ -100,11 +102,12 @@ export const correctMovement = defineGestureAtRates({
         reservesCommitmentId: input.reservesCommitmentId,
         refundsShareId: input.refundsShareId,
         refundsMovementId: input.refundsMovementId,
-        refundShares: input.refundShares && (await actors.sharesOf(input.refundShares)),
-        refundedBy: input.refundedBy,
       },
-      rates,
+      before,
     )
-    return { movement: shown(after, linked), createdActors: actors.created }
+    await recoveries.setMovementShares(sql, userId, after, owed === null ? [] : owed, before)
+    await takeRefunds(sql, userId, after.id, input.refundedBy, rates)
+    await realignInstallment(sql, userId, after)
+    return { movement: shown(after, links), createdActors: actors.created }
   },
 })
