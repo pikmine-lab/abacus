@@ -36,7 +36,7 @@ const CODE = /^[A-Za-z]{3}$/
 const PLAIN_DECIMAL = /^-?\d+(\.\d+)?$/
 
 /** Decimal as this package uses it: by default a product is cut to 20 digits. */
-const Exact = Decimal.clone({ defaults: true, precision: 1e9 })
+export const Exact = Decimal.clone({ defaults: true, precision: 1e9 })
 
 /** What a Money is inside. */
 class Amount {
@@ -54,16 +54,16 @@ class Amount {
   }
 }
 
-function open(m: Money): Amount {
+export function open(m: Money): Amount {
   return m as unknown as Amount
 }
 
-function seal(value: Decimal, currency: Currency): Money {
+export function seal(value: Decimal, currency: Currency): Money {
   return new Amount(value, currency) as unknown as Money
 }
 
 /** Decimal alone also takes exponents, hexadecimal, NaN and Infinity. */
-function parseDecimal(raw: string): Decimal {
+export function parseDecimal(raw: string): Decimal {
   if (!PLAIN_DECIMAL.test(raw)) throw new RangeError('Not a plain decimal number')
   return new Exact(raw)
 }
