@@ -157,3 +157,34 @@ export async function readRecoveries(sql) {
     overRule: await readOverRule(sql, { share, refunds: refunds.query }),
   }
 }
+
+/**
+ * What the lists of investments do not say: when each operation was recorded, to
+ * the microsecond, and what is recorded over a rule the gestures hold. Of a line,
+ * the sales that leave less than nothing are named when a purchase makes up for
+ * them later, and the line itself when none ever does.
+ */
+export async function readInvestments(sql) {
+  const operation = await placeOf(sql, 'investments.investment_operation', 'public.investment_operation')
+  const recorded = await sql.unsafe(`select id::text, created_at::text as moment from ${operation}`)
+  const overRule = await sql.unsafe(`
+    with walked as (
+      select id, type, account_id, asset_id, row_number() over line as place,
+             sum(case when type = 'buy' then quantity else -quantity end) over line as held
+      from ${operation} where type in ('buy', 'sell')
+      window line as (partition by account_id, asset_id order by operated_on, created_at, id)),
+    judged as (
+      select *, last_value(held) over (rest rows between unbounded preceding and unbounded following) as left_over,
+             max(held) over (rest rows between 1 following and unbounded following) as best_after
+      from walked window rest as (partition by account_id, asset_id order by place))
+    select 'soldFirst' as rule, 'opération ' || id as row from judged
+    where type = 'sell' and held < 0 and best_after >= 0
+    union
+    select 'belowZero', 'compte ' || account_id || ', actif ' || asset_id from judged where left_over < 0
+    order by 1, 2`)
+  const named = (rule) => overRule.filter((found) => found.rule === rule).map(({ row }) => row)
+  return {
+    recordedAt: Object.fromEntries(recorded.map(({ id, moment }) => [id, moment])),
+    overRule: { soldFirst: named('soldFirst'), belowZero: named('belowZero') },
+  }
+}

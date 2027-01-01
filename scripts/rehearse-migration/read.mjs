@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { refusedValues } from './bounds.mjs'
 import { readCommitments } from './commitments.mjs'
+import { investmentsReader } from './investments.mjs'
 import { describe } from './processes.mjs'
 import { claimsReader, readMovements, readNets } from './recoveries.mjs'
 
@@ -51,7 +52,7 @@ async function monthsOf({ monthlyFlows }, userId, { from, to }) {
 }
 
 /** The figures of one person, by the code of the version loaded. */
-async function figuresOf({ application, reports, claimsOf }, context) {
+async function figuresOf({ application, reports, claimsOf, heldOf }, context) {
   const { userId, today } = context
   const accounts = await application.accounts(context, {})
   const [newest] = (await application.movements(context, { limit: 1 })).movements
@@ -73,6 +74,7 @@ async function figuresOf({ application, reports, claimsOf }, context) {
     ...(await readMovements(application, context)),
     nets: await readNets(reports, userId, window),
     claims: await claimsOf(context),
+    held: await heldOf(context, (first, newest) => windowOf(today, first, newest > last ? newest : last)),
   }
 }
 
@@ -89,7 +91,8 @@ async function loadVersion() {
   const { db } = await load('packages/core/src/db/client.ts')
   const reports = await load('packages/core/src/services/reports.ts')
   const claimsOf = await claimsReader(application, load)
-  return { application, reports, claimsOf, sql: db() }
+  const heldOf = await investmentsReader(load)
+  return { application, reports, claimsOf, heldOf, sql: db() }
 }
 
 async function before() {

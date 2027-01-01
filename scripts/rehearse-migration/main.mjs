@@ -17,7 +17,7 @@ import { compare, isClean, report } from './compare.mjs'
 import * as postgres from './local-postgres.mjs'
 import { checkOut, testPrevious } from './previous-version.mjs'
 import { attempt, describe, endAll, launch, run, Stop } from './processes.mjs'
-import { readPayments, readRecoveries, readTables } from './tables.mjs'
+import { readInvestments, readPayments, readRecoveries, readTables } from './tables.mjs'
 
 const HELP = `Usage : scripts/rehearse-migration.sh <fichier de sauvegarde>
 
@@ -34,7 +34,8 @@ après un échec ou un Ctrl+C. Si la machine s'arrête en plein travail, le lanc
 suivant fait le ménage. Le fichier de sauvegarde, lui, reste : à supprimer ensuite.
 
 Rien de ce qui s'affiche ne contient un montant, un nom ou un libellé : des
-identifiants, des mois et des nombres d'écarts. La sortie peut aller dans la PR.
+identifiants, des jours, des mois et des nombres d'écarts. La sortie peut aller dans
+la PR.
 
 Options :
   --before <commit>   la version en service ; origin/main relu sur GitHub par défaut
@@ -129,7 +130,11 @@ async function rehearseOnCopy({ container, file, compressed, previous, copy }) {
     if (!movements || !people.some(({ accounts }) => accounts.length))
       throw new Stop("Cette sauvegarde ne contient aucun mouvement : il n'y a rien à comparer.")
     const tables = await readTables(sql)
-    const linksOf = async () => ({ payments: await readPayments(sql), recoveries: await readRecoveries(sql) })
+    const linksOf = async () => ({
+      payments: await readPayments(sql),
+      recoveries: await readRecoveries(sql),
+      investments: await readInvestments(sql),
+    })
     const links = await linksOf()
 
     const migration = await mustDo('La migration échoue', ask(ROOT, 'migrate', copy), true)

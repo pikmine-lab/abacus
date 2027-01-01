@@ -9,6 +9,8 @@ const [FIRST, SECOND] = ['b0000000-0000-4000-8000-000000000003', 'b0000000-0000-
 const [REFUND, FUNDING] = ['b0000000-0000-4000-8000-000000000005', 'b0000000-0000-4000-8000-000000000006']
 const [SHARE, ON_TOTAL] = ['50000000-0000-4000-8000-000000000001', '50000000-0000-4000-8000-000000000002']
 const [RENT, SOFA] = ['c0000000-0000-4000-8000-000000000001', 'c0000000-0000-4000-8000-000000000002']
+const [FUND, HOUSE] = ['e0000000-0000-4000-8000-000000000001', 'e0000000-0000-4000-8000-000000000002']
+const [BUY, SALE, FEE] = [1, 2, 3].map((n) => `10000000-0000-4000-8000-00000000000${n}`)
 
 /** A subscription and a financing under way, as each version reads them. */
 function commitments() {
@@ -137,6 +139,84 @@ const recoveries = () => ({
   overRule: { aboveExpense: [], aboveShare: [], offPlan: [] },
 })
 
+/** A fund and an unlisted asset on one account: bought, partly sold, and a fee recorded with the sale. */
+const held = () => ({
+  accounts: [
+    {
+      id: SHARES,
+      cash: '-30.00',
+      value: '30.00',
+      costBasis: '250.00',
+      contributions: '20.00',
+      performance: null,
+      unpriced: 1,
+    },
+  ],
+  lines: [
+    {
+      accountId: SHARES,
+      assetId: FUND,
+      quantity: '5.00000000',
+      averageCost: '10.00000000',
+      costBasis: '50.00',
+      price: '12.00000000',
+      value: '60.00',
+      gain: '10.00',
+      mass: 'fund',
+    },
+    {
+      accountId: SHARES,
+      assetId: HOUSE,
+      quantity: '1.00000000',
+      averageCost: '200.00000000',
+      costBasis: '200.00',
+      price: null,
+      value: null,
+      gain: null,
+      mass: 'real_estate',
+    },
+  ],
+  operations: [
+    { ...operation(FEE, 'fee', '2026-03-02'), assetId: null, quantity: null, note: 'Frais de Nora' },
+    operation(SALE, 'sell', '2026-03-02'),
+    operation(BUY, 'buy', '2026-03-01'),
+  ],
+  days: {
+    value: { '2026-03-01': '20.00', '2026-03-02': '30.00' },
+    cash: { '2026-03-01': '-40.00', '2026-03-02': '-30.00' },
+    contributions: { '2026-03-01': '20.00', '2026-03-02': '20.00' },
+    start: { '2026-03-01': 'day 20.00 20.00 0.00' },
+    end: { '2026-03-02': 'day 30.00 20.00 10.00' },
+    high: { '2026-03-02': 'day 30.00 20.00 10.00' },
+    low: { '2026-03-01': 'day 20.00 20.00 0.00' },
+    milestones: { '2026-03-01': 'day 20.00 20.00 0.00', '2026-03-02': 'day 30.00 20.00 10.00' },
+  },
+  prices: { [FUND]: { '2026-03-01': '11.00000000', '2026-03-02': '12.00000000' }, [HOUSE]: {} },
+})
+
+const operation = (id, type, operatedOn) => ({
+  id,
+  accountId: SHARES,
+  assetId: FUND,
+  type,
+  quantity: '5.00000000',
+  amount: '60.00',
+  currency: 'EUR',
+  operatedOn,
+  note: null,
+  movementId: null,
+})
+
+/** The sale and the fee were recorded together: which comes first means nothing. */
+const investments = () => ({
+  recordedAt: {
+    [BUY]: '2026-03-01 10:00:00+00',
+    [SALE]: '2026-03-02 10:00:00+00',
+    [FEE]: '2026-03-02 10:00:00+00',
+  },
+  overRule: { soldFirst: [], belowZero: [] },
+})
+
 /** One person with two accounts and two commitments. */
 function before() {
   return {
@@ -163,6 +243,7 @@ function before() {
         linked: {},
         nets: { [MOVEMENT]: '70.00', [FIRST]: '0.00', [SECOND]: '16.66' },
         claims: claims(),
+        held: held(),
       },
     ],
     tables: {
@@ -170,6 +251,7 @@ function before() {
     },
     payments: { commitments: { [PAYMENT]: SOFA }, astray: [] },
     recoveries: recoveries(),
+    investments: investments(),
   }
 }
 
@@ -377,6 +459,233 @@ test('a refund or a funding lost, added, moved to another or to another user nam
       assert.deepEqual(gapsOf(compare(before(), changed)), { [title]: [gap] })
     }
   }
+})
+
+const FIGURES = {
+  Positions: [
+    ['lines', `compte ${SHARES}, actif ${FUND}`],
+    {
+      quantity: ['quantité', '5.00000001'],
+      averageCost: ['coût moyen', '10.00000001'],
+      costBasis: ['coût', '50.01'],
+      price: ['cours', '12.00000001'],
+      value: ['valeur', '60.01'],
+      gain: ['gain', null],
+      mass: ['masse', 'other'],
+    },
+  ],
+  'Comptes de placement': [
+    ['accounts', `compte ${SHARES}`],
+    {
+      cash: ['espèces', '-30.01'],
+      value: ['valeur', '30.01'],
+      costBasis: ['coût', '250.01'],
+      contributions: ['apports', '20.01'],
+      performance: ['performance', '10.00'],
+      unpriced: ['lignes sans cours', 0],
+    },
+  ],
+  Opérations: [
+    ['operations', `opération ${FEE}`],
+    {
+      accountId: ['compte', CURRENT],
+      assetId: ['actif', FUND],
+      type: ['type', 'dividend'],
+      quantity: ['quantité', '5.00000000'],
+      amount: ['montant', '60.01'],
+      currency: ['devise', 'USD'],
+      note: ['note', 'Frais de Jules'],
+      movementId: ['mouvement', MOVEMENT],
+    },
+  ],
+}
+const SAYS_SOMETHING = /\d[.,]\d{2}|nora|jules|frais|equity|fund|real_estate|USD/i
+
+test('a figure of a line, of an account or of an operation that moves is a gap, named without saying it', () => {
+  for (const [title, [[rows, name], figures]] of Object.entries(FIGURES)) {
+    const [row] = held()[rows]
+    const told = ['id', 'operatedOn', ...(rows === 'lines' ? ['accountId', 'assetId'] : [])]
+    assert.deepEqual(
+      Object.keys(figures).sort(),
+      Object.keys(row)
+        .filter((figure) => !told.includes(figure))
+        .sort(),
+      `${title}: every figure is changed once`,
+    )
+    for (const [figure, [label, value]] of Object.entries(figures)) {
+      const changed = after()
+      changed.people[0].held[rows][0][figure] = value
+      const checks = compare(before(), changed)
+      assert.deepEqual(gapsOf(checks), { [title]: [`${name} (${label}), utilisateur user-1`] })
+      assert.equal(isClean(checks), false)
+      assert.doesNotMatch(report(checks), SAYS_SOMETHING)
+    }
+    const both = after()
+    const [[first, [one, is]], [second, [two, too]]] = Object.entries(figures)
+    Object.assign(both.people[0].held[rows][0], { [first]: is, [second]: too })
+    assert.deepEqual(gapsOf(compare(before(), both)), {
+      [title]: [`${name} (${one}, ${two}), utilisateur user-1`],
+    })
+  }
+})
+
+test('a line, an account or an operation that is gone, or that appears, is a gap', () => {
+  for (const [title, [[rows, name]]] of Object.entries(FIGURES)) {
+    const without = after()
+    without.people[0].held[rows].shift()
+    assert.deepEqual(gapsOf(compare(before(), without)), {
+      [title]: [`${name}, ligne disparue, utilisateur user-1`],
+    })
+    assert.deepEqual(gapsOf(compare(without, after())), {
+      [title]: [`${name}, ligne ajoutée, utilisateur user-1`],
+    })
+    // A page that starts where the one before ended says a row twice.
+    const twice = after()
+    twice.people[0].held[rows].push(held()[rows][0])
+    assert.deepEqual(gapsOf(compare(before(), twice)), {
+      [title]: [`${name}, en double, ligne ajoutée, utilisateur user-1`],
+    })
+  }
+})
+
+test('the same asset on two accounts makes two lines, each compared with its own', () => {
+  const both = [before(), after()]
+  for (const { people } of both) {
+    const [line] = people[0].held.lines
+    people[0].held.lines.push({ ...line, accountId: CURRENT, costBasis: '70.00' })
+  }
+  assert.deepEqual(gapsOf(compare(...both)), {})
+  both[1].people[0].held.lines.at(-1).costBasis = '50.00'
+  assert.deepEqual(gapsOf(compare(...both)), {
+    Positions: [`compte ${CURRENT}, actif ${FUND} (coût), utilisateur user-1`],
+  })
+})
+
+test('operations listed in another order are a gap from the first one that moves, those recorded together are not', () => {
+  const ordered = (...ids) => {
+    const changed = after()
+    const { operations } = changed.people[0].held
+    changed.people[0].held.operations = ids.map((id) => operations.find((operation) => operation.id === id))
+    return gapsOf(compare(before(), changed))
+  }
+  assert.deepEqual(ordered(SALE, FEE, BUY), {})
+  const gap = (day) => ({ Opérations: [`l'ordre des opérations à partir du ${day}, utilisateur user-1`] })
+  assert.deepEqual(ordered(BUY, FEE, SALE), gap('2026-03-02'))
+  assert.deepEqual(ordered(FEE, BUY, SALE), gap('2026-03-02'))
+
+  // Recorded at two moments of one day, an operation has its place.
+  const apart = [before(), after()]
+  for (const { investments } of apart) investments.recordedAt[FEE] = '2026-03-02 10:00:00.000001+00'
+  apart[1].people[0].held.operations = [SALE, FEE, BUY].map((id) =>
+    held().operations.find((operation) => operation.id === id),
+  )
+  assert.deepEqual(gapsOf(compare(...apart)), gap('2026-03-02'))
+})
+
+test('an operation that changes day says so, and takes another place', () => {
+  const changed = after()
+  const { operations } = changed.people[0].held
+  operations[2].operatedOn = '2026-03-03'
+  operations.unshift(operations.pop())
+  assert.deepEqual(gapsOf(compare(before(), changed)), {
+    Opérations: [
+      `opération ${BUY} (jour), utilisateur user-1`,
+      "l'ordre des opérations à partir du 2026-03-02, utilisateur user-1",
+    ],
+  })
+})
+
+test('a day that moves is a gap, with how many of them and the first', () => {
+  const names = {
+    value: 'valeur du portefeuille',
+    cash: 'espèces du portefeuille',
+    contributions: 'apports du portefeuille',
+    start: "début de l'historique",
+    end: "fin de l'historique",
+    high: 'plus haut',
+    low: 'plus bas',
+    milestones: 'jalons',
+  }
+  assert.deepEqual(Object.keys(names), Object.keys(held().days))
+  for (const [series, name] of Object.entries(names)) {
+    const changed = after()
+    const days = changed.people[0].held.days[series]
+    const last = Object.keys(days).at(-1)
+    days[last] = days[last].replace(/\d$/, '1')
+    const checks = compare(before(), changed)
+    assert.deepEqual(gapsOf(checks), {
+      'Valeur par jour': [`${name}, 1 jour à partir du ${last}, utilisateur user-1`],
+    })
+    assert.doesNotMatch(report(checks), SAYS_SOMETHING)
+  }
+
+  // The best day is another one: both are said to have moved.
+  const moved = after()
+  moved.people[0].held.days.high = { '2026-03-01': 'day 30.00 20.00 10.00' }
+  assert.deepEqual(gapsOf(compare(before(), moved)), {
+    'Valeur par jour': ['plus haut, 2 jours à partir du 2026-03-01, utilisateur user-1'],
+  })
+
+  // A history that starts a day earlier, or that the new version no longer gives.
+  const earlier = after()
+  earlier.people[0].held.days.value = { '2026-02-28': '0.00', ...held().days.value }
+  assert.deepEqual(gapsOf(compare(before(), earlier)), {
+    'Valeur par jour': ['valeur du portefeuille, 1 jour à partir du 2026-02-28, utilisateur user-1'],
+  })
+  const without = after()
+  without.people[0].held.days = {}
+  assert.equal(gapsOf(compare(before(), without))['Valeur par jour'].length, Object.keys(names).length)
+  assert.deepEqual(gapsOf(compare(without, without)), {})
+})
+
+test('a price that changes, goes or appears is a gap, named by its asset and its day', () => {
+  const gap = {
+    'Valeur par jour': [`actif ${FUND}, cours, 1 jour à partir du 2026-03-02, utilisateur user-1`],
+  }
+  const changed = after()
+  changed.people[0].held.prices[FUND]['2026-03-02'] = '12.00000001'
+  const checks = compare(before(), changed)
+  assert.deepEqual(gapsOf(checks), gap)
+  assert.doesNotMatch(report(checks), SAYS_SOMETHING)
+  delete changed.people[0].held.prices[FUND]['2026-03-02']
+  assert.deepEqual(gapsOf(compare(before(), changed)), gap)
+  assert.deepEqual(gapsOf(compare(changed, after())), gap)
+
+  const without = after()
+  delete without.people[0].held.prices[FUND]
+  assert.deepEqual(gapsOf(compare(before(), without)), {
+    'Valeur par jour': [`actif ${FUND}, cours, 2 jours à partir du 2026-03-01, utilisateur user-1`],
+  })
+})
+
+test('a sale before its purchase and a quantity below zero, there from before, are named and stop nothing', () => {
+  const both = [before(), after()]
+  for (const { investments } of both)
+    investments.overRule = {
+      soldFirst: [`opération ${SALE}`],
+      belowZero: [`compte ${SHARES}, actif ${FUND}`, `compte ${CURRENT}, actif ${FUND}`],
+    }
+  const checks = compare(...both)
+  assert.equal(isClean(checks), true)
+  const text = report(checks)
+  assert.match(
+    text,
+    new RegExp(
+      `^Positions : identique\n${[
+        ' {2}à part, quantités négatives : 2 lignes',
+        ` {4}compte ${SHARES}, actif ${FUND}`,
+        ` {4}compte ${CURRENT}, actif ${FUND}`,
+      ].join('\n')}$`,
+      'm',
+    ),
+  )
+  assert.match(
+    text,
+    new RegExp(
+      `^Opérations : identique\n {2}à part, ventes avant leur achat : 1 vente\n {4}opération ${SALE}$`,
+      'm',
+    ),
+  )
 })
 
 /**
@@ -844,6 +1153,10 @@ test('an account, a curve or a person that is gone, or that appears, is a gap', 
     'Ce que disent les listes',
     'Net par mouvement',
     'Créances',
+    'Positions',
+    'Comptes de placement',
+    'Opérations',
+    'Valeur par jour',
   ])
 })
 
