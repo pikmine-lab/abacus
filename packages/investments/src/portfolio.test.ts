@@ -940,3 +940,34 @@ test('each read sends the same few queries, whatever is held', async () => {
     assert.deepEqual([few[n]!.queries, many.queries], [most, most])
   }
 })
+
+test('five years of daily closes and thousands of operations are valued in under three seconds', async () => {
+  await db()
+    .unsafe(`
+      insert into ledger.account (user_id, name, behavior)
+      select '${OWNER}', 'Broker ' || n, 'investment' from generate_series(0, 2) n;
+      insert into market.instrument (kind, price_source, price_source_ref, name)
+      select 'fund', 'yahoo', 'N' || n, 'N' || n from generate_series(0, 29) n;
+      insert into market.instrument_price (instrument_id, quoted_on, price)
+      select i.id, day::date, 100 + extract(day from day)
+      from market.instrument i, generate_series('2021-08-22'::date, '2026-08-21', '1 day') day;
+      insert into investments.asset (user_id, name, instrument_id)
+      select '${OWNER}', i.name, i.id from market.instrument i;
+      -- Each purchase goes to the next asset and the next account: an asset is on one of them
+      -- alone, except for the last two thousand, spread over all of them.
+      insert into investments.investment_operation
+        (user_id, account_id, asset_id, type, quantity, amount, operated_on, created_at)
+      select '${OWNER}', b.id, a.id, 'buy', 0.25, 25, '2021-08-22'::date + n % 1826, now() + n * interval '1 ms'
+      from generate_series(1, 5500) n
+      join investments.asset a on a.name = 'N' || n % 30
+      join ledger.account b on b.name = 'Broker ' || (case when n > 3500 then n / 30 else n end) % 3;
+    `)
+    .simple()
+
+  const start = performance.now()
+  const read = await valuationHistory(db(), OWNER, { from: on('2021-08-22'), to: TODAY })
+  const took = performance.now() - start
+  // 5 500 quarters of a unit at 121 on the last day, for nothing put in: their cash is not recorded here.
+  assert.deepEqual([read?.days.length, read?.history.end.value], [1826, '166375.00'])
+  assert.ok(took < 3_000, `It took ${Math.round(took)} ms`)
+})
