@@ -13,8 +13,8 @@ export type AssetNature = 'equity' | 'fund' | 'bond' | 'real_estate' | 'other'
 
 export type OperationType = 'buy' | 'sell' | 'dividend' | 'fee'
 
-/** Why an asset or an operation is refused: some of these codes are not in the register of refusals. */
-export type InvestmentRefusal = RefusalCode | 'oversold' | 'asset_has_operations' | 'asset_has_plans'
+/** The name drivers still give the codes of the register. */
+export type InvestmentRefusal = RefusalCode
 
 /**
  * Something that happened inside an investment account. A quantity is a
@@ -145,19 +145,19 @@ export interface InvestmentsSteps {
   renameAsset(input: { asset: string; to: string }): Promise<void>
   stopFollowing(asset: string): Promise<void>
   /** Asks to forget an asset: the code of the refusal, or null once forgotten. */
-  proposeStopFollowing(asset: string): Promise<InvestmentRefusal | null>
+  proposeStopFollowing(asset: string): Promise<RefusalCode | null>
   /** Brings the prices of what the person holds or follows up to date, as far as the market allows. */
   refreshPrices(): Promise<void>
   readFollowedAssets(): Promise<FollowedAsset[]>
   recordOperation(operation: DeclaredOperation): Promise<void>
   /** Declares an operation: the code of the refusal, or null once declared. */
-  proposeOperation(operation: DeclaredOperation): Promise<InvestmentRefusal | null>
+  proposeOperation(operation: DeclaredOperation): Promise<RefusalCode | null>
   correctOperation(operation: OperationRef, changes: OperationChanges): Promise<void>
   /** Corrects an operation: the code of the refusal, or null once corrected. */
-  proposeCorrection(operation: OperationRef, changes: OperationChanges): Promise<InvestmentRefusal | null>
+  proposeCorrection(operation: OperationRef, changes: OperationChanges): Promise<RefusalCode | null>
   deleteOperation(operation: OperationRef): Promise<void>
   /** Deletes an operation: the code of the refusal, or null once deleted. */
-  proposeDeletion(operation: OperationRef): Promise<InvestmentRefusal | null>
+  proposeDeletion(operation: OperationRef): Promise<RefusalCode | null>
   /**
    * The operations, without the account each was on. An interface that always
    * cuts the list at its own length refuses to read another.
@@ -175,7 +175,10 @@ export interface InvestmentsSteps {
    * included; null while a holding has no price. Same limit as the masses.
    */
   readPerformance(): Promise<Money | null>
-  /** A holding, on the page or in the readings of its own. Refused when several accounts hold it. */
+  /**
+   * A holding, on the page or in the readings of its own. Refused by an interface
+   * that only gives it account by account when several hold it.
+   */
   readAsset(asset: string): Promise<AssetView>
   readInvestmentAccounts(): Promise<InvestmentAccountValue[]>
   /** The valuation history over everything since the first operation: its first and its last day. */

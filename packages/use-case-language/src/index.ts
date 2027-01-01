@@ -93,6 +93,7 @@ export async function recordExercised(entry: Exercised): Promise<void> {
   await appendFile(`${folder}/${process.pid}.jsonl`, `${JSON.stringify(entry)}\n`)
 }
 
+export type { AccountNature } from './steps/accounts.ts'
 export type * from './steps/catalog.ts'
 export type * from './steps/commitments.ts'
 export type * from './steps/investments.ts'

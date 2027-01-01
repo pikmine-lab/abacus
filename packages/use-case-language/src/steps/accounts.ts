@@ -1,4 +1,8 @@
+import type { RefusalCode } from '@abacus/platform'
 import type { Money } from '../index.ts'
+
+/** What an account is for: daily spending, savings, or placements. */
+export type AccountNature = 'payment' | 'savings' | 'investment'
 
 /** An account as the person reads it in the list of their accounts. */
 export interface AccountView {
@@ -50,6 +54,8 @@ export interface AccountsSteps {
     opening?: Money
     openedOn?: string
   }): Promise<void>
+  /** Asks that an account be of another nature: the code of the refusal, or null once it is. */
+  proposeAccountNature(input: { account: string; nature: AccountNature }): Promise<RefusalCode | null>
   /** Closes an account, today unless said otherwise: it keeps its history. */
   closeAccount(account: string, on?: string): Promise<void>
   reopenAccount(account: string): Promise<void>

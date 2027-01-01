@@ -1,6 +1,12 @@
-import type { Steps } from '@abacus/use-case-language'
+import type { AccountNature, Steps } from '@abacus/use-case-language'
 import type { Locator, Page } from 'playwright'
-import { moneyOf, typed, type WebContext } from './context.ts'
+import { moneyOf, refusalOf, typed, type WebContext } from './context.ts'
+
+const NATURES: Record<AccountNature, string> = {
+  payment: 'Courant',
+  savings: 'Épargne (livret)',
+  investment: 'Investissement',
+}
 
 /** "2026-05-25" as the screens write a day: "25/05/26". */
 export const shownDay = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(2, 4)}`
@@ -70,6 +76,14 @@ export function accountsSteps({ page, visit, pickDate, settle }: WebContext): Pa
       .locator('xpath=ancestor::*[contains(normalize-space(.), "€")][1]')
   }
 
+  /** The balance is the last amount of the row, after the day it was closed when it is. */
+  async function balanceOn(row: Locator, account: string) {
+    const text = await row.innerText()
+    const balance = amountsIn(text).at(-1)
+    if (!balance) throw new Error(`no balance on the row of "${account}": ${text}`)
+    return balance
+  }
+
   async function openAccountMenu(account: string, item: string) {
     await page.getByRole('button', { name: `Actions sur ${account}`, exact: true }).click()
     await page.getByRole('menuitem', { name: item, exact: true }).click()
@@ -125,13 +139,7 @@ export function accountsSteps({ page, visit, pickDate, settle }: WebContext): Pa
     },
     async readAccountBalance(account) {
       await visit('/accounts')
-      const row = page
-        .getByRole('button', { name: `Actions sur ${account}`, exact: true })
-        .locator('xpath=ancestor::*[contains(normalize-space(.), "€")][1]')
-      const text = await row.innerText()
-      const amounts = text.match(/−?-?[\d\s  ]+,\d{2}\s?€/g)
-      if (!amounts) throw new Error(`no balance on the row of "${account}": ${text}`)
-      return moneyOf(amounts[amounts.length - 1] as string)
+      return balanceOn(accountRow(account), account)
     },
     async editAccount({ account, name, institution, opening, openedOn }) {
       await visit('/accounts')
@@ -144,6 +152,15 @@ export function accountsSteps({ page, visit, pickDate, settle }: WebContext): Pa
       if (openedOn) await pickDate(panel, 'Ouvert le', openedOn)
       await panel.getByRole('button', { name: 'Enregistrer' }).click()
       await settle(panel)
+    },
+    async proposeAccountNature({ account, nature }) {
+      await visit('/accounts')
+      await openAccountMenu(account, 'Modifier')
+      const panel = page.getByRole('dialog', { name: account })
+      await panel.getByRole('combobox', { name: 'Type' }).click()
+      await page.getByRole('option', { name: NATURES[nature], exact: true }).click()
+      await panel.getByRole('button', { name: 'Enregistrer' }).click()
+      return await refusalOf(settle(panel))
     },
     async closeAccount(account, on) {
       await visit('/accounts')
@@ -163,9 +180,7 @@ export function accountsSteps({ page, visit, pickDate, settle }: WebContext): Pa
     async readAccount(account) {
       await visit('/accounts')
       const row = accountRow(account)
-      const amounts = amountsIn(await row.innerText())
-      const balance = amounts[amounts.length - 1]
-      if (!balance) throw new Error(`no balance on the row of "${account}"`)
+      const balance = await balanceOn(row, account)
       // The institution is written right after the name, in a fainter type.
       const institution = row
         .getByText(account, { exact: true })
