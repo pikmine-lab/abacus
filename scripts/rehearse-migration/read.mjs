@@ -109,11 +109,14 @@ async function after(readBefore) {
   return { people, values: await refusedValues(version.sql, version.application) }
 }
 
+/** Leaving before it is gone would cut a long answer: what one version reads holds years of prices. */
+const answer = (message) => new Promise((sent) => process.send(message, sent))
+
 process.once('message', async (input) => {
   try {
-    process.send({ result: await { migrate, before, after }[task](input) })
+    await answer({ result: await { migrate, before, after }[task](input) })
   } catch (error) {
-    process.send({ failed: describe(error) })
+    await answer({ failed: describe(error) })
   } finally {
     const { closeDb } = await load('packages/platform/src/database.ts')
     await closeDb()

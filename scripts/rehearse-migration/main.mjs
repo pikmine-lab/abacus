@@ -121,6 +121,9 @@ async function rehearseOnCopy({ container, file, compressed, previous, copy }) {
     if (caughtUp.applied.length)
       say(`Plus ancienne que la version en service : ${caughtUp.applied.join(', ')} d'abord.`)
 
+    // A restored database has no statistics, and Postgres then reads years of prices in minutes.
+    await sql`analyze`
+
     const people = await mustDo('La version en service ne lit pas la copie', ask(previous, 'before', copy))
     const [{ movements }] = await sql`select count(*)::int as movements from ledger.movement`
     if (!movements || !people.some(({ accounts }) => accounts.length))
