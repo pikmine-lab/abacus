@@ -15,24 +15,49 @@ const WORLD: NewInstrument = {
   kind: 'fund',
   priceSource: 'yahoo',
   priceSourceRef: 'WRLD.PA',
-  name: 'Amundi MSCI World',
 }
 
-test('an instrument is stored once, and the first declaration keeps its name and its kind', async () => {
+test('an instrument is stored once, and a second declaration changes nothing', async () => {
   const first = await upsertInstrument(db(), WORLD)
-  const second = await upsertInstrument(db(), { ...WORLD, kind: 'security', name: 'My tracker', symbol: 'W' })
+  const second = await upsertInstrument(db(), { ...WORLD, kind: 'security', symbol: 'W' })
 
   assert.deepEqual(first, {
     id: first.id,
     kind: 'fund',
     priceSource: 'yahoo',
     priceSourceRef: 'WRLD.PA',
-    name: 'Amundi MSCI World',
+    name: 'WRLD.PA',
     symbol: null,
     isin: null,
     currency: 'EUR',
   })
   assert.deepEqual(second, first)
+})
+
+test('an instrument is called by its reference until its source names it, whatever it is declared as', async () => {
+  const named = await upsertInstrument(db(), { ...WORLD, name: 'My tracker' })
+  const coin = await upsertInstrument(db(), {
+    kind: 'crypto',
+    priceSource: 'coingecko',
+    priceSourceRef: 'bitcoin',
+    name: 'Bitcoin',
+  })
+  assert.deepEqual([named.name, coin.name], ['WRLD.PA', 'bitcoin'])
+})
+
+test('a pair of currencies is called by its two codes', async () => {
+  const pair = await upsertInstrument(db(), { ...WORLD, kind: 'currency', priceSourceRef: 'USDEUR=X' })
+  assert.equal(pair.name, 'USD/EUR')
+  // Only the whole reference makes a pair.
+  const other = await upsertInstrument(db(), { ...WORLD, priceSourceRef: 'XUSDEUR=X' })
+  assert.equal(other.name, 'XUSDEUR=X')
+})
+
+test('what an instrument is declared with is stored, the rest left out', async () => {
+  const given = { ...WORLD, symbol: 'WRLD', isin: 'LU1681043599', currency: 'USD', id: 'mine', note: 'x' }
+  const stored = await upsertInstrument(db(), given)
+  assert.deepEqual([stored.symbol, stored.isin, stored.currency], ['WRLD', 'LU1681043599', 'USD'])
+  assert.notEqual(stored.id, 'mine')
 })
 
 test('the same reference at two sources is two instruments', async () => {
@@ -57,7 +82,7 @@ test('a kind or a source that does not exist is refused, and nothing is stored',
 
 test('instruments are read by their ids, unknown ones left out', async () => {
   const world = await upsertInstrument(db(), WORLD)
-  await upsertInstrument(db(), { ...WORLD, priceSourceRef: 'ACME', name: 'Acme' })
+  await upsertInstrument(db(), { ...WORLD, priceSourceRef: 'ACME' })
 
   assert.deepEqual(
     [...(await instruments(db(), [world.id, '00000000-0000-0000-0000-000000000000']))],

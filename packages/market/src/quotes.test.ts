@@ -17,7 +17,6 @@ const ACME: NewInstrument = {
   kind: 'security',
   priceSource: 'yahoo',
   priceSourceRef: 'ACME',
-  name: 'Acme Corporation',
 }
 
 /** A source answering one quote and the histories it is given, and what it was asked. */
@@ -40,6 +39,11 @@ function source(given: Partial<Quote> = {}, histories: Record<string, Historical
   return { asked, quote, history }
 }
 
+/** What a source that answers nothing looks like from here. */
+const down: Fetcher & HistoryFetcher = async () => {
+  throw new Error('Yahoo answered 429')
+}
+
 const quoteOf = async ({ id }: Instrument) => {
   const [row] = await db()`
     select price, currency, quoted_at, market_open from market.instrument_quote where instrument_id = ${id}
@@ -52,6 +56,7 @@ const closesOf = async ({ id }: Instrument) => {
   `
   return rows.map(({ quotedOn, price }) => [quotedOn, Number(price)])
 }
+const nameOf = async ({ id }: Instrument) => (await instruments(db(), [id]))[0]?.name
 const askedAgo = ({ id }: Instrument, minutes: number) => db()`
   update market.instrument_quote set fetched_at = now() - make_interval(mins => ${minutes}) where instrument_id = ${id}
 `
@@ -127,9 +132,6 @@ test('a source that is down leaves the stored price, and stops nothing', async (
   const stored = await quoteOf(acme)
   await askedAgo(acme, 60)
 
-  const down = async () => {
-    throw new Error('Yahoo answered 429')
-  }
   await refreshQuotes(db(), [acme.id], { quote: down, history: down })
   assert.deepEqual(await quoteOf(acme), stored)
 })
@@ -212,9 +214,6 @@ test('no history is filled until a quote has said the unit it comes in', async (
     'USDEUR=X': [{ quotedOn: '2026-08-18', price: '0.8' }],
   }
   const priced = source({ currency: 'USD', quotedAt: new Date('2026-08-19T15:35:00Z') }, histories)
-  const down: Fetcher = async () => {
-    throw new Error('Yahoo answered 429')
-  }
   const acme = await upsertInstrument(db(), ACME)
   await refreshQuotes(db(), [acme.id], { quote: down, history: priced.history })
   assert.deepEqual(await closesOf(acme), [])
@@ -233,6 +232,58 @@ test('an instrument takes the kind its source gives, and keeps it when the sourc
   await askedAgo(acme, 60)
   await refreshQuotes(db(), [acme.id], source())
   assert.equal((await instruments(db(), [acme.id]))[0]?.kind, 'equity')
+})
+
+test('an instrument takes the name its source gives with the price, in the same call', async () => {
+  const acme = await upsertInstrument(db(), ACME)
+  const named = source({ name: 'Acme Corporation' })
+  await refreshQuotes(db(), [acme.id], named)
+  assert.equal(await nameOf(acme), 'Acme Corporation')
+  assert.deepEqual(named.asked, { quotes: ['ACME'], histories: ['ACME'] })
+
+  // Declared again, it keeps the name its source gave.
+  assert.equal((await upsertInstrument(db(), ACME)).name, 'Acme Corporation')
+
+  // The source is followed when it renames what it prices, once a price is due.
+  const renamed = source({ name: 'Acme Holdings' })
+  await refreshQuotes(db(), [acme.id], renamed)
+  assert.equal(await nameOf(acme), 'Acme Corporation')
+  await askedAgo(acme, 60)
+  await refreshQuotes(db(), [acme.id], renamed)
+  assert.equal(await nameOf(acme), 'Acme Holdings')
+  assert.deepEqual(renamed.asked.quotes, ['ACME'])
+})
+
+test('a name already stored gives way to the one of the source, or to the reference when it gives none', async () => {
+  const acme = await upsertInstrument(db(), ACME)
+  const coin = await upsertInstrument(db(), { ...ACME, priceSource: 'coingecko', priceSourceRef: 'bitcoin' })
+  const pair = await upsertInstrument(db(), { ...ACME, kind: 'currency', priceSourceRef: 'USDEUR=X' })
+  await db()`update market.instrument set name = 'Already there' where id in ${db()([acme.id, coin.id])}`
+
+  await refreshQuotes(db(), [acme.id], source({ name: 'Acme Corporation' }))
+  await refreshQuotes(db(), [coin.id, pair.id], source())
+  assert.deepEqual(
+    [await nameOf(acme), await nameOf(coin), await nameOf(pair)],
+    ['Acme Corporation', 'bitcoin', 'USD/EUR'],
+  )
+})
+
+test('a source that is down leaves the name as it is', async () => {
+  const acme = await upsertInstrument(db(), ACME)
+  await refreshQuotes(db(), [acme.id], { quote: down, history: down })
+  assert.equal(await nameOf(acme), 'ACME')
+
+  await db()`update market.instrument set name = 'Already there' where id = ${acme.id}`
+  await refreshQuotes(db(), [acme.id], { quote: down, history: down })
+  assert.equal(await nameOf(acme), 'Already there')
+})
+
+test('a name is taken even when the price that came with it cannot be stored', async () => {
+  const acme = await upsertInstrument(db(), ACME)
+  // No rate for these dollars.
+  await refreshQuotes(db(), [acme.id], source({ name: 'Acme Corporation', currency: 'USD' }))
+  assert.equal(await quoteOf(acme), undefined)
+  assert.equal(await nameOf(acme), 'Acme Corporation')
 })
 
 test('a negative price is ignored, and a history holding one is not stored at all', async () => {
@@ -256,11 +307,14 @@ test('a negative price is ignored, and a history holding one is not stored at al
   assert.deepEqual(await closesOf(acme), [['2026-08-21', 700]])
 })
 
-test('with no source given, prices come from the market itself', async () => {
+test('with no source given, prices come from the market itself, in one call for the price and one for the year', async (t) => {
   const world = await upsertInstrument(db(), { ...ACME, priceSourceRef: 'WRLD.PA' })
+  const { mock } = t.mock.method(globalThis, 'fetch')
   await refreshQuotes(db(), [world.id])
+  assert.equal(mock.callCount(), 2)
   assert.equal((await quoteOf(world))?.price, '520.00000000')
   assert.ok((await closesOf(world)).length >= 360)
+  assert.equal(await nameOf(world), 'Amundi MSCI World UCITS ETF Acc')
 })
 
 test('a new title quoted in pence is priced, and its year too, in pounds then in euros', async () => {

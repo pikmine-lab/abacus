@@ -205,10 +205,9 @@ test('two users holding the same ETF share one instrument, under their own names
   assert.equal(mine!.instrumentId, theirs!.instrumentId)
   assert.equal(mine!.name, 'Monde')
   assert.equal(theirs!.name, 'World ETF')
-  // The shared row keeps what the first declaration said: a second holder
-  // cannot rename what everyone else reads.
-  assert.equal(mine!.instrument!.name, 'Amundi MSCI World')
-  assert.equal(theirs!.instrument!.name, 'Amundi MSCI World')
+  // The shared row is named by its source, and by its reference until then.
+  assert.equal(mine!.instrument!.name, 'CW8.PA')
+  assert.equal(theirs!.instrument!.name, 'CW8.PA')
 })
 
 test('declaring the same instrument again returns the holding already there', async () => {

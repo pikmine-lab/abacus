@@ -145,8 +145,8 @@ test('two people who hold the same fund share one instrument, under their own na
   assert.equal(held?.name, 'Monde')
   assert.equal(heldByThem?.name, 'World ETF')
   assert.equal(held.instrumentId, heldByThem.instrumentId)
-  // The first declaration names the shared row: a second holder renames nothing of what others read.
-  assert.equal(held.instrument?.name, 'Amundi MSCI World')
+  // The shared row is named by its source, and by its reference until then.
+  assert.equal(held.instrument?.name, 'CW8.PA')
   assert.deepEqual(heldByThem.instrument, held.instrument)
 })
 
@@ -441,7 +441,7 @@ test('the assets come by name, each with its instrument and its last price', asy
       kind: 'crypto',
       priceSource: 'coingecko',
       priceSourceRef: 'coin',
-      name: 'Coin',
+      name: 'coin',
     },
     mass: 'crypto',
     price: null,
@@ -456,7 +456,7 @@ test('the assets come by name, each with its instrument and its last price', asy
   })
   assert.deepEqual(third, {
     ...world,
-    instrument: { ...quoted, ...WORLD, id: world.instrumentId },
+    instrument: { ...quoted, ...WORLD, name: 'CW8.PA', id: world.instrumentId },
     mass: 'other',
     price: '512.50000000',
     held: false,

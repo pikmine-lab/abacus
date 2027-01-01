@@ -84,7 +84,7 @@ test('an instrument is declared on the way, once for each person, with all that 
   )
   const instrumentId = asset?.instrumentId ?? assert.fail('it is not quoted')
   const [instrument] = await instruments(db(), [instrumentId])
-  assert.deepEqual(instrument, { ...WORLD, id: instrumentId, symbol: null, currency: 'EUR' })
+  assert.deepEqual(instrument, { ...WORLD, id: instrumentId, name: 'WRLD.PA', symbol: null, currency: 'EUR' })
 })
 
 test('a name already given is refused, and the gesture leaves no asset behind', async () => {

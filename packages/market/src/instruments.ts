@@ -20,10 +20,19 @@ export interface NewInstrument {
   kind: InstrumentKind
   priceSource: PriceSource
   priceSourceRef: string
-  name: string
+  /** Read by nobody: an instrument is named by its source. */
+  name?: string | undefined
   symbol?: string | null | undefined
   isin?: string | null | undefined
   currency?: string | undefined
+}
+
+/**
+ * What an instrument is called until its source names it: its reference over
+ * there, and the two codes of a pair of currencies, whose reference holds them.
+ */
+export function nameFromReference(reference: string): string {
+  return reference.replace(/^([A-Z]{3})([A-Z]{3})=X$/, '$1/$2')
 }
 
 /**
@@ -31,17 +40,23 @@ export interface NewInstrument {
  * the same ETF must land on the same row: that is the whole point of the table,
  * and what makes a price read once serve everyone.
  *
+ * Its name comes from its source, with its price (see `refreshQuotes`): until
+ * then, it is called by its reference.
+ *
  * Refuses with `invalid_input` a kind or a source that does not exist: both are
  * checked here because an interface may hand over what a form held.
  */
 export async function upsertInstrument(tx: Executor, row: NewInstrument): Promise<Instrument> {
   if (!INSTRUMENT_KINDS.includes(row.kind)) throw new Refusal('invalid_input', 'Unknown instrument kind')
   if (!PRICE_SOURCES.includes(row.priceSource)) throw new Refusal('invalid_input', 'Unknown price source')
+  const { kind, priceSource, priceSourceRef, symbol, isin, currency } = row
+  const name = nameFromReference(priceSourceRef)
+  const values = compact({ kind, priceSource, priceSourceRef, name, symbol, isin, currency })
   const [instrument] = await tx<[Instrument]>`
-    insert into market.instrument ${tx(compact(row))}
+    insert into market.instrument ${tx(values)}
     on conflict (price_source, price_source_ref) do update
       -- Touch nothing: the first declaration wins, so a second user holding it
-      -- cannot rename or reclassify what others already read.
+      -- cannot reclassify what others already read.
       set price_source_ref = instrument.price_source_ref
     returning id, kind, price_source, price_source_ref, name, symbol, isin, currency
   `

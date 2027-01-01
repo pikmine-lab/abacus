@@ -29,6 +29,7 @@ test('a Yahoo quote of a known share parses to its price and currency', async ()
   assert.equal(quote.price, '180')
   assert.equal(quote.currency, 'USD')
   assert.equal(quote.kind, 'equity')
+  assert.equal(quote.name, 'Acme Corporation')
 })
 
 test('a Yahoo quote of a known fund in euros parses as a fund', async () => {
@@ -151,6 +152,25 @@ test('a price call that says nothing about what it prices leaves the kind alone'
   const { instrumentType, ...meta } = YAHOO_PAYLOAD.chart.result[0]!.meta
   assert.equal(instrumentType, 'ETF')
   assert.equal(parseYahoo({ chart: { result: [{ meta }] } }).kind, undefined)
+})
+
+const namedBy = (names: Record<string, unknown>) =>
+  parseYahoo({ chart: { result: [{ meta: { ...YAHOO_PAYLOAD.chart.result[0]!.meta, ...names } }] } }).name
+
+test('a Yahoo answer names what it prices, by its long name rather than its short one', () => {
+  assert.equal(
+    namedBy({ longName: 'Amundi MSCI World UCITS ETF Acc', shortName: 'AMUNDI MSCI' }),
+    'Amundi MSCI World UCITS ETF Acc',
+  )
+  assert.equal(namedBy({ longName: '  Acme Corporation ' }), 'Acme Corporation')
+  assert.equal(namedBy({ shortName: 'AMUNDI MSCI' }), 'AMUNDI MSCI')
+  assert.equal(namedBy({ longName: ' ', shortName: 'AMUNDI MSCI' }), 'AMUNDI MSCI')
+})
+
+test('an answer that names nothing is a price without a name', () => {
+  for (const names of [{}, { longName: '', shortName: '' }, { longName: null, shortName: 12 }])
+    assert.equal(namedBy(names), undefined)
+  assert.equal(parseCoinGecko({ bitcoin: { eur: 66239 } }, 'bitcoin').name, undefined)
 })
 
 test('an unusable answer is an error, never a zero', () => {
