@@ -107,7 +107,7 @@ const pricesOf = async (
   ...[userId, assetId, window]: [string, string, Parameters<typeof assetPrices>[3]?]
 ) => [...(await assetPrices(db(), userId, assetId, window))]
 
-/** A purchase or a sale, with what it moved on the account. */
+/** An operation, as its table keeps it: what it moved on the account is not read here. */
 async function trade(
   sql: Executor,
   assetId: string,
