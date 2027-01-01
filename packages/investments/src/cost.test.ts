@@ -213,6 +213,20 @@ test('recorded together on a line already short, purchases that leave it short m
   assert.equal(costOf(trades), '1414.29')
 })
 
+test('recorded together, purchases that do not cover every sale leave the order as it was given', () => {
+  const trades = [
+    buy('5', '500.00', '2026-01-04', { id: 'z' }),
+    sell('8', '2026-01-05', together('a')),
+    buy('2', '200.00', '2026-01-05', together('b')),
+  ]
+  // 7 do not cover 8 in any order: 3 short, then what is bought next carries its own cost.
+  assert.equal(order(trades), 'z a b')
+  assert.equal(lowestOf(trades), '-3.00000000')
+  assert.equal(costOf([...trades, buy('3', '300.00', '2026-01-06')]), '500.00')
+  // One more, and they do.
+  assert.equal(order([...trades, buy('1', '100.00', '2026-01-05', together('c'))]), 'z b c a')
+})
+
 test('only what was recorded together changes places, line by line', () => {
   // A second later is an order someone gave, even an impossible one.
   const later = [
