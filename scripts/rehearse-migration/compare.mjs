@@ -394,12 +394,12 @@ function perPerson(title, before, after, comparePerson) {
   return check
 }
 
-/** The links of the movements that are gone, new, or lead elsewhere, by the id of the movement. */
-const changedLinks = (old, now, elsewhere) =>
+/** The links that are gone, new, or lead elsewhere, by the id of the row they start from: a movement, unless told. */
+const changedLinks = (old, now, elsewhere, from = 'movement') =>
   union(Object.keys(old), Object.keys(now)).flatMap((id) => {
     const [was, is] = [old[id], now[id]]
     if (was === is) return []
-    return [`movement ${id}, lien ${!is ? 'perdu' : was ? `vers ${elsewhere}` : 'ajouté'}`]
+    return [`${from} ${id}, lien ${!is ? 'perdu' : was ? `vers ${elsewhere}` : 'ajouté'}`]
   })
 
 /** Which commitment each movement pays, and whether each paid line is settled by a movement that pays its own. */
@@ -416,6 +416,15 @@ const compareIncomeLinks = (title, old, now, elsewhere) => ({
   gaps: [
     ...changedLinks(old.targets, now.targets, elsewhere),
     ...now.astray.map((id) => `movement ${id}, lié à un autre utilisateur`),
+  ],
+})
+
+/** What each scheduled placement buys, wherever each version of the schema keeps it. */
+const comparePlans = (old, now) => ({
+  title: 'Actif des versements',
+  gaps: [
+    ...changedLinks(old.targets, now.targets, 'un autre actif', 'engagement'),
+    ...now.astray.map((id) => `engagement ${id}, lié à un autre utilisateur`),
   ],
 })
 
@@ -480,6 +489,7 @@ export function compare(before, after, { amounts = false } = {}) {
     { ...perPerson('Créances', before, after, compareClaims), apart: now.overRule },
     compareIncomeLinks('Remboursements', old.refunds, now.refunds, 'une autre part'),
     compareIncomeLinks('Réserves', old.fundings, now.fundings, 'un autre engagement'),
+    comparePlans(before.investments.plans, after.investments.plans),
     held('Actifs', compareAssets),
     held('Positions', compareLines, { belowZero }),
     held('Actifs, tous comptes ensemble', compareWholes),

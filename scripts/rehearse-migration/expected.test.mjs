@@ -750,7 +750,7 @@ function sides(said) {
       ...{ refunds: { targets: {}, astray: [] }, fundings: { targets: {}, astray: [] }, disordered: [] },
       overRule: {},
     },
-    investments: { ...facts, overRule: { soldFirst: [], belowZero: [] } },
+    investments: { ...facts, plans: { targets: {}, astray: [] }, overRule: { soldFirst: [], belowZero: [] } },
   })
   const { held } = expectedOf(person, facts)
   return { before: side(person.held), after: side({ ...structuredClone(held), byEntries: true }) }

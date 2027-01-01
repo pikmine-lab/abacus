@@ -159,6 +159,21 @@ export async function readRecoveries(sql) {
 }
 
 /**
+ * The asset each commitment buys, by the id of the commitment: a table of the
+ * module once there is one, a column of the commitment before. `astray`: those
+ * that buy an asset of another user.
+ */
+async function readPlans(sql, asset) {
+  const place = await placeOf(sql, 'investments.plan')
+  const rows = await sql.unsafe(`
+    select c.id::text, a.id::text as target, a.user_id <> c.user_id as astray
+    from ${place ? `${place} p join commitments.commitment c on c.id = p.commitment_id` : 'commitments.commitment c'}
+    join ${asset} a on a.id = ${place ? 'p' : 'c'}.asset_id
+    order by 1`)
+  return { targets: targetsById(rows), astray: rows.filter(({ astray }) => astray).map(({ id }) => id) }
+}
+
+/**
  * What the lists of investments do not say: when each operation was recorded, to
  * the microsecond, when each price was made, what came in and out of the accounts,
  * `waiting` being a purchase on a card whose statement is not debited yet, and what
@@ -201,6 +216,7 @@ export async function readInvestments(sql) {
     recordedAt: Object.fromEntries(recorded.map(({ id, moment }) => [id, moment])),
     pricedAt: Object.fromEntries(priced.map(({ id, at }) => [id, at?.toISOString()])),
     movements: [...movements],
+    plans: await readPlans(sql, asset),
     overRule: { soldFirst: named('soldFirst'), belowZero: named('belowZero') },
   }
 }

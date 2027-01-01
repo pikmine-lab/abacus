@@ -279,6 +279,7 @@ const investments = () => ({
   },
   pricedAt: { [FUND]: '2026-03-02T16:30:00.000Z', [HOUSE]: null },
   movements: [],
+  plans: { targets: { [RENT]: FUND }, astray: [] },
   overRule: { soldFirst: [], belowZero: [] },
 })
 
@@ -503,6 +504,25 @@ test('a claim that changes, goes, appears or takes another place is a gap, named
   reversed.people[0].claims.reverse()
   assert.deepEqual(gapsOf(compare(before(), reversed)), {
     Créances: ["l'ordre des créances, utilisateur user-1"],
+  })
+})
+
+test('what a placement buys lost, moved, added or of another user names its commitment', () => {
+  const changed = after()
+  const { plans } = changed.investments
+  plans.targets = { [RENT]: HOUSE, [SOFA]: FUND }
+  plans.astray = [SOFA]
+  assert.deepEqual(gapsOf(compare(before(), changed)), {
+    'Actif des versements': [
+      `engagement ${RENT}, lien vers un autre actif`,
+      `engagement ${SOFA}, lien ajouté`,
+      `engagement ${SOFA}, lié à un autre utilisateur`,
+    ],
+  })
+  plans.targets = {}
+  plans.astray = []
+  assert.deepEqual(gapsOf(compare(before(), changed)), {
+    'Actif des versements': [`engagement ${RENT}, lien perdu`],
   })
 })
 

@@ -282,6 +282,7 @@ test('the demo goes through, a second run beside it: everything is identical, no
         'Créances : identique',
         'Remboursements : identique',
         'Réserves : identique',
+        'Actif des versements : identique',
         'Actifs : identique',
         'Positions : identique',
         'Actifs, tous comptes ensemble : identique',
@@ -307,7 +308,7 @@ test('the demo goes through over this very version too: nothing to migrate, and 
   assert.match(output, /^Migration : aucune, cette branche n'en ajoute pas\.$/m)
   for (const title of [
     ...['Totaux mensuels', 'Net par mouvement', 'Créances', 'Remboursements', 'Réserves'],
-    ...['Actifs', 'Positions', 'Comptes de placement', 'Valeur par jour'],
+    ...['Actif des versements', 'Actifs', 'Positions', 'Comptes de placement', 'Valeur par jour'],
   ])
     assert.match(output, new RegExp(`^${title} : identique\\n(?! )`, 'm'))
 })
@@ -879,6 +880,24 @@ test('a sale that no purchase covers, of an asset on another account, stops the 
   assertSaysNothing(output.replaceAll(/ : [+-]\d+\.\d{2} €/g, ''))
 })
 
+test('a placement that buys another asset, or none, stops the delivery', async () => {
+  // The column of the commitment keeps saying what it said: only the table of the module is wrong.
+  const from = branchWith(
+    'plans',
+    `update investments.plan p set asset_id = (select id from investments.asset a where a.id <> p.asset_id order by id limit 1)
+     where commitment_id = (select min(commitment_id::text)::uuid from investments.plan);
+     delete from investments.plan where commitment_id = (select max(commitment_id::text)::uuid from investments.plan);`,
+  )
+  const { code, output, last } = await rehearse(backup, { from })
+  assert.equal(code, 1, output)
+  assert.match(last, REFUSED)
+  assert.match(output, /^Liens : identique$/m)
+  assert.match(
+    output,
+    /^Actif des versements : 2 écarts\n {2}engagement [0-9a-f-]{36}, lien vers un autre actif\n {2}engagement [0-9a-f-]{36}, lien perdu$/m,
+  )
+})
+
 /** Gives the two first lines of these purchases, both paid, each other's place in the contract. */
 const swapped = (labels) => {
   const theirs = `commitment_id in (select id from commitments.commitment where label in (${labels}))`
@@ -1239,7 +1258,7 @@ for (const [signal, code] of [
 
 test('nothing is left, and no output said a name or an amount', async () => {
   assert.deepEqual(await leftovers(), [])
-  assert.ok(outputs.length >= 36)
+  assert.ok(outputs.length >= 37)
   for (const output of outputs) assertSaysNothing(output)
   assert.ok(existsSync(backup), 'the backup is the person’s: it stays')
 })
