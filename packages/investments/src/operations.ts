@@ -1,1 +1,346 @@
-export {}
+import { type CalendarDate, compareQuantities, quantity, quantityText } from '@abacus/kernel'
+import { type Account, type CashEntryInput, getMovements, holdAccounts } from '@abacus/ledger'
+import { type Executor, Refusal } from '@abacus/platform'
+import { NONE, read, toCents } from './cents.ts'
+import { lowestOf, moved, type Trade, totalOf } from './cost.ts'
+import { assetsOf, type Operation, tradesOf } from './rows.ts'
+import type { OperationType } from './vocabulary.ts'
+
+/**
+ * What happens inside the investment accounts of a person: what they bought and sold,
+ * the dividends they received, the fees they paid, and the money each one moves.
+ *
+ * - An amount is what really left or entered the account, order fees included, and is
+ *   always above zero: the type says which way it went.
+ * - Several operations said together are one declaration: a purchase and the fee that
+ *   came with it are all kept, or none is.
+ * - A correction never changes the type nor the asset: that would be another operation.
+ *   The wrong one is deleted, and the right one recorded.
+ *
+ * The module writes the operation and gives back its money, which the gesture records
+ * in the ledger and ties to it with `linkCashEntries`, in the same transaction.
+ */
+
+/** What is said of an operation. Its total is `amount`, or the unit price a broker shows times the quantity. */
+export interface OperationSaid {
+  accountId: string
+  /** Left out on a fee of the account alone. */
+  assetId?: string
+  type: OperationType
+  /** On a purchase or a sale only. */
+  quantity?: string
+  amount?: string
+  unitPrice?: string
+  operatedOn: CalendarDate
+  note?: string
+}
+
+/** What is left out stays as it is. A unit price applies to the corrected quantity when there is one. */
+export interface OperationEdit {
+  accountId?: string
+  quantity?: string
+  amount?: string
+  unitPrice?: string
+  operatedOn?: CalendarDate
+  note?: string | null
+}
+
+/** The money an operation moved, for the ledger. */
+export interface CashLeg {
+  operationId: string
+  /** The entry to correct; null when the operation has none yet. */
+  entryId: string | null
+  entry: CashEntryInput
+}
+
+/** An operation and its entry in the ledger, which is nobody else's business. */
+interface Kept extends Operation {
+  cashEntryId: string | null
+}
+
+type Row = Omit<Operation, 'id' | 'currency' | 'movementId'>
+
+const columns = (sql: Executor) => sql`
+  id, account_id, asset_id, type, quantity, amount, currency, operated_on, note, movement_id, cash_entry_id
+`
+
+const shown = ({ cashEntryId: _, ...operation }: Kept): Operation => operation
+
+const isTrade = (type: OperationType) => type === 'buy' || type === 'sell'
+
+/** A decimal written plainly, without a sign, with something else than zeros. */
+const ABOVE_ZERO = /^(?=.*[1-9])\d+(\.\d+)?$/
+const isAboveZero = (text: string | undefined): text is string => text !== undefined && ABOVE_ZERO.test(text)
+
+/** Read off the row, so that the ledger holds the same amount to the cent. */
+function legOf({ id, type, accountId, operatedOn, amount, cashEntryId }: Kept): CashLeg {
+  const received = type === 'sell' || type === 'dividend'
+  return {
+    operationId: id,
+    entryId: cashEntryId,
+    entry: { accountId, happenedOn: operatedOn, amount: received ? amount : `-${amount}` },
+  }
+}
+
+function requireInvestment({ name, behavior }: Account): void {
+  if (behavior !== 'investment')
+    throw new Refusal(
+      'not_an_investment_account',
+      `"${name}" is not an investment account: only those carry operations`,
+    )
+}
+
+function requireOpen({ name, closedOn }: Account): void {
+  if (closedOn) throw new Refusal('account_closed', `"${name}" is closed: reopen it before writing to it`)
+}
+
+/** The total of an operation, however it was said. */
+function totalSaid({ quantity, amount, unitPrice }: OperationSaid): string {
+  if (amount !== undefined && unitPrice !== undefined) throw contradictory()
+  if (unitPrice !== undefined && !isAboveZero(quantity))
+    throw new Refusal('needs_quantity', 'A unit price needs the quantity it applies to')
+  const total =
+    unitPrice === undefined ? amount : isAboveZero(unitPrice) ? totalOf(quantity!, unitPrice) : '0'
+  if (!isAboveZero(total))
+    throw new Refusal('bad_amount', 'An operation needs its amount, or a unit price, always above zero')
+  return total
+}
+
+const contradictory = () =>
+  new Refusal(
+    'amount_or_unit_price',
+    'Give either the total amount or the unit price, not both: they would contradict each other',
+  )
+const noQuantity = () => new Refusal('unexpected_quantity', 'Only a buy or a sell moves a quantity')
+
+/** An operation as it is recorded. Judged in this order: of two faults, a person is always told the same one. */
+function rowOf(
+  said: OperationSaid,
+  accounts: ReadonlyMap<string, Account>,
+  assets: ReadonlySet<string>,
+): Row {
+  const { accountId, assetId = null, type, operatedOn, note = null } = said
+  const account = accounts.get(accountId.toLowerCase())
+  if (!account) throw new Refusal('account_not_found', `No account ${accountId} for this user`)
+  requireInvestment(account)
+  requireOpen(account)
+  const amount = totalSaid(said)
+  const trade = isTrade(type)
+  if (trade && !isAboveZero(said.quantity))
+    throw new Refusal('needs_quantity', 'A buy or a sell needs the quantity it moved')
+  if (!trade && said.quantity !== undefined) throw noQuantity()
+  if (type !== 'fee' && !assetId) throw new Refusal('needs_asset', `A ${type} needs the asset it is about`)
+  if (assetId && !assets.has(assetId.toLowerCase()))
+    throw new Refusal('asset_not_found', `No asset ${assetId} for this user`)
+  return {
+    accountId: account.id,
+    assetId,
+    type,
+    quantity: trade ? quantityText(quantity(said.quantity!)) : null,
+    amount: toCents(read(amount)),
+    operatedOn,
+    note,
+  }
+}
+
+/**
+ * These accounts, held by ascending id. One that is missing or someone else's is left
+ * out: its line is refused in its turn, after what is wrong on those before it.
+ */
+async function holdNamed(
+  tx: Executor,
+  userId: string,
+  ids: readonly string[],
+): Promise<Map<string, Account>> {
+  const held = new Map<string, Account>()
+  for (const id of [...new Set(ids.map((id) => id.toLowerCase()))].sort())
+    try {
+      for (const account of await holdAccounts(tx, userId, [id])) held.set(id, account)
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error
+    }
+  return held
+}
+
+const byLine = (trades: readonly Trade[]) =>
+  Map.groupBy(trades, ({ accountId, assetId }) => `${accountId} ${assetId}`)
+
+const oversold = () => new Refusal('oversold', 'That would sell more than was held at the time')
+
+async function record(
+  tx: Executor,
+  userId: string,
+  said: readonly OperationSaid[],
+  movementId: string | null = null,
+): Promise<Kept[]> {
+  const accounts = await holdNamed(
+    tx,
+    userId,
+    said.map(({ accountId }) => accountId),
+  )
+  const assetIds = said.flatMap(({ assetId }) => assetId ?? [])
+  const assets = new Set((await assetsOf(tx, userId, assetIds)).map(({ id }) => id))
+  const rows = said.map((line) => rowOf(line, accounts, assets))
+  const recorded = await tx<Kept[]>`
+    insert into investments.investment_operation
+           (user_id, account_id, asset_id, type, quantity, amount, operated_on, note, movement_id)
+    select ${userId}, line.*, ${movementId}::uuid
+    from unnest(${rows.map((row) => row.accountId)}::uuid[], ${rows.map((row) => row.assetId)}::uuid[],
+                ${rows.map((row) => row.type)}::text[], ${rows.map((row) => row.quantity)}::numeric[],
+                ${rows.map((row) => row.amount)}::numeric[], ${rows.map((row) => row.operatedOn)}::date[],
+                ${rows.map((row) => row.note)}::text[]) as line
+    returning ${columns(tx)}
+  `
+  for (const trades of byLine(await tradesOf(tx, userId, { assetIds })).values())
+    if (compareQuantities(trades.reduce(moved, NONE), NONE) < 0) throw oversold()
+  return recorded
+}
+
+/**
+ * Records what happened inside investment accounts, all of it or nothing, and gives the
+ * operations in the order they were said, with the money of each one.
+ *
+ * The first line at fault is the one refused, and its faults come in this order:
+ * `account_not_found`, `not_an_investment_account`, `account_closed`,
+ * `amount_or_unit_price`, `needs_quantity` without one for a unit price, `bad_amount`,
+ * `needs_quantity`, `unexpected_quantity`, `needs_asset`, `asset_not_found`. Then, once
+ * every line is right, `oversold`. Nothing said is `no_operations`.
+ */
+export async function recordOperations(
+  tx: Executor,
+  userId: string,
+  said: readonly OperationSaid[],
+): Promise<{ operations: Operation[]; cash: CashLeg[] }> {
+  if (said.length === 0)
+    throw new Refusal('no_operations', 'There is nothing to record: pass at least one operation')
+  const recorded = await record(tx, userId, said)
+  return { operations: recorded.map(shown), cash: recorded.map(legOf) }
+}
+
+/**
+ * Records what an occurrence of a scheduled placement bought, with the transfer that
+ * paid for it. Refuses with `movement_not_found`, then as `recordOperations` does.
+ */
+export async function recordPlanOperation(
+  tx: Executor,
+  userId: string,
+  { movementId, ...said }: OperationSaid & { movementId: string },
+): Promise<{ operation: Operation; cash: CashLeg }> {
+  const [movement] = await getMovements(tx, userId, [movementId])
+  if (!movement) throw new Refusal('movement_not_found', `No movement ${movementId} for this user`)
+  const [recorded] = await record(tx, userId, [said], movement.id)
+  return { operation: shown(recorded!), cash: legOf(recorded!) }
+}
+
+const missing = (id: string) => new Refusal('operation_not_found', `No operation ${id} for this user`)
+
+async function operationOf(tx: Executor, userId: string, id: string): Promise<Kept> {
+  const [operation] = await tx<Kept[]>`
+    select ${columns(tx)} from investments.investment_operation where user_id = ${userId} and id = ${id}
+  `
+  if (!operation) throw missing(id)
+  // No person can do anything about it: every operation is recorded with its entry.
+  if (operation.cashEntryId === null) throw new Error(`Operation ${id} has no cash entry`)
+  return operation
+}
+
+/** Refuses what leaves one of these lines below zero at any point: every average cost after it would be nonsense. */
+async function requireCovered(tx: Executor, userId: string, touched: readonly Operation[]): Promise<void> {
+  const assetIds = touched.flatMap(({ assetId }) => assetId ?? [])
+  const lines = byLine(await tradesOf(tx, userId, { assetIds }))
+  for (const { accountId, assetId } of touched)
+    if (compareQuantities(quantity(lowestOf(lines.get(`${accountId} ${assetId}`) ?? [])), NONE) < 0)
+      throw oversold()
+}
+
+/**
+ * Corrects an operation, and gives the money to correct with it: null when nothing is
+ * said, and nothing is then written.
+ *
+ * Refuses, in this order, with `operation_not_found`, `unexpected_quantity`,
+ * `needs_quantity`, `bad_amount`, `amount_or_unit_price`, `account_not_found`,
+ * `not_an_investment_account`, then `oversold`.
+ */
+export async function correctOperation(
+  tx: Executor,
+  userId: string,
+  id: string,
+  edit: OperationEdit,
+): Promise<{ operation: Operation; cash: CashLeg | null }> {
+  const before = await operationOf(tx, userId, id)
+  if (edit.quantity !== undefined) {
+    if (!isTrade(before.type)) throw noQuantity()
+    if (!isAboveZero(edit.quantity)) throw new Refusal('needs_quantity', 'A quantity is always above zero')
+  }
+  if (edit.amount !== undefined) {
+    if (!isAboveZero(edit.amount)) throw new Refusal('bad_amount', 'An amount is always above zero')
+    if (edit.unitPrice !== undefined) throw contradictory()
+  }
+  const [arrival] = edit.accountId === undefined ? [] : await holdAccounts(tx, userId, [edit.accountId])
+  if (arrival && arrival.id !== before.accountId) requireInvestment(arrival)
+  if (Object.keys(edit).length === 0) return { operation: shown(before), cash: null }
+
+  const total =
+    edit.unitPrice === undefined ? edit.amount : totalOf(edit.quantity ?? before.quantity!, edit.unitPrice)
+  const row = {
+    accountId: arrival?.id ?? before.accountId,
+    quantity: edit.quantity === undefined ? before.quantity : quantityText(quantity(edit.quantity)),
+    amount: total === undefined ? before.amount : toCents(read(total)),
+    operatedOn: edit.operatedOn ?? before.operatedOn,
+    note: edit.note === undefined ? before.note : edit.note,
+  }
+  const [after] = await tx<[Kept]>`
+    update investments.investment_operation set ${tx(row)}, updated_at = now()
+    where user_id = ${userId} and id = ${id}
+    returning ${columns(tx)}
+  `
+  await requireCovered(tx, userId, [before, after])
+  return { operation: shown(after), cash: legOf(after) }
+}
+
+/**
+ * Removes an operation that never happened, and gives the entry of the ledger to remove
+ * after it: the operation pointed at it. Refuses with `operation_not_found`, and with
+ * `oversold` when a sale needed what it bought.
+ */
+export async function deleteOperation(tx: Executor, userId: string, id: string): Promise<string> {
+  const operation = await operationOf(tx, userId, id)
+  await tx`delete from investments.investment_operation where user_id = ${userId} and id = ${id}`
+  await requireCovered(tx, userId, [operation])
+  return operation.cashEntryId!
+}
+
+/**
+ * Ties each of these operations to the entry the ledger has just given it. No person names
+ * either: an operation that is missing, someone else's or already has an entry is a defect
+ * of the caller, not a refusal.
+ */
+export async function linkCashEntries(
+  tx: Executor,
+  userId: string,
+  links: readonly { operationId: string; entryId: string }[],
+): Promise<void> {
+  const { count } = await tx`
+    update investments.investment_operation o set cash_entry_id = link.entry_id
+    from unnest(${links.map(({ operationId }) => operationId)}::uuid[],
+                ${links.map(({ entryId }) => entryId)}::uuid[]) as link (operation_id, entry_id)
+    where o.id = link.operation_id and o.user_id = ${userId} and o.cash_entry_id is null
+  `
+  if (count !== links.length) throw new Error('A cash entry was recorded for an operation that takes none')
+}
+
+/** What a movement about to be deleted paid for stands without it. The gesture holds the movement. */
+export async function releaseMovement(tx: Executor, userId: string, movementId: string): Promise<void> {
+  await tx`
+    update investments.investment_operation set movement_id = null, updated_at = now()
+    where user_id = ${userId} and movement_id = ${movementId}
+  `
+}
+
+/** The day of the first operation, those to come included; null without any. */
+export async function firstOperationOn(sql: Executor, userId: string): Promise<CalendarDate | null> {
+  const [{ first }] = await sql<[{ first: CalendarDate | null }]>`
+    select min(operated_on) as first from investments.investment_operation where user_id = ${userId}
+  `
+  return first
+}

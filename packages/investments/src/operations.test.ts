@@ -1,0 +1,561 @@
+import assert from 'node:assert/strict'
+import { after, beforeEach, test } from 'node:test'
+import type { CalendarDate } from '@abacus/kernel'
+import * as ledger from '@abacus/ledger'
+import { closeDb, db, type Executor, inTransaction, Refusal, type RefusalCode } from '@abacus/platform'
+import { assertTestDatabase } from '@abacus/test-harness/database'
+import { holdingsOf } from './cost.ts'
+import {
+  type CashLeg,
+  correctOperation,
+  deleteOperation,
+  firstOperationOn,
+  linkCashEntries,
+  type OperationEdit,
+  type OperationSaid,
+  recordOperations,
+  recordPlanOperation,
+  releaseMovement,
+} from './operations.ts'
+import { tradesOf } from './rows.ts'
+
+assertTestDatabase(process.env.DATABASE_URL ?? 'postgresql://unset/')
+
+const OWNER = 'operations-owner'
+const STRANGER = 'operations-stranger'
+
+const id = (last: number) => `00000000-0000-4000-8000-${String(last).padStart(12, 'a')}`
+const MISSING = id(0)
+const CHECKING = id(1)
+const BROKER = id(2)
+const SECOND_BROKER = id(3)
+const CLOSED_BROKER = id(4)
+const THEIR_BROKER = id(5)
+const WORLD = id(11)
+const HOUSE = id(12)
+const THEIR_WORLD = id(13)
+const TRANSFER = id(21)
+const THEIR_TRANSFER = id(22)
+
+const day = (text: string) => text as CalendarDate
+
+async function empty(): Promise<void> {
+  await inTransaction(async (tx) => {
+    // Emptying auth_user names every table it empties.
+    await tx`set local client_min_messages = warning`
+    await tx`truncate auth_user cascade`
+  })
+}
+
+beforeEach(async () => {
+  await empty()
+  await db()
+    .unsafe(`
+      insert into auth_user (id, name, email, "emailVerified")
+      values ('${OWNER}', 'owner', 'owner@test.local', true), ('${STRANGER}', 'stranger', 'stranger@test.local', true);
+      insert into ledger.account (id, user_id, name, behavior, closed_on) values
+        ('${CHECKING}', '${OWNER}', 'Everyday', 'payment', null), ('${BROKER}', '${OWNER}', 'Broker', 'investment', null),
+        ('${SECOND_BROKER}', '${OWNER}', 'Second broker', 'investment', null),
+        ('${CLOSED_BROKER}', '${OWNER}', 'Former broker', 'investment', '2026-01-31'),
+        ('${THEIR_BROKER}', '${STRANGER}', 'Broker', 'investment', null);
+      insert into investments.asset (id, user_id, name, nature) values
+        ('${WORLD}', '${OWNER}', 'World', 'fund'), ('${HOUSE}', '${OWNER}', 'House share', 'real_estate'),
+        ('${THEIR_WORLD}', '${STRANGER}', 'World', 'fund');
+      insert into ledger.movement (id, user_id, happened_on, amount, source_account_id, target_account_id) values
+        ('${TRANSFER}', '${OWNER}', '2026-02-01', 50, '${CHECKING}', '${BROKER}');
+      insert into ledger.movement (id, user_id, happened_on, amount, target_account_id) values
+        ('${THEIR_TRANSFER}', '${STRANGER}', '2026-02-01', 50, '${THEIR_BROKER}');
+    `)
+    .simple()
+})
+after(async () => {
+  await empty()
+  await closeDb()
+})
+
+const refused = (code: RefusalCode) => (error: unknown) => error instanceof Refusal && error.code === code
+
+/** The code a gesture is refused with, or null when it goes through. */
+const refusalOf = async (gesture: Promise<unknown>): Promise<string | null> => {
+  try {
+    await gesture
+    return null
+  } catch (error) {
+    if (error instanceof Refusal) return error.code
+    throw error
+  }
+}
+
+/** What a gesture does with the money the module gives back. */
+async function settle(tx: Executor, userId: string, legs: readonly CashLeg[]): Promise<void> {
+  const links: { operationId: string; entryId: string }[] = []
+  for (const { operationId, entryId, entry } of legs)
+    if (entryId) await ledger.correctCashEntry(tx, userId, entryId, entry)
+    else links.push({ operationId, entryId: await ledger.recordCashEntry(tx, userId, entry) })
+  await linkCashEntries(tx, userId, links)
+}
+
+const recordIn = async (tx: Executor, said: readonly OperationSaid[], userId = OWNER) => {
+  const { operations, cash } = await recordOperations(tx, userId, said)
+  await settle(tx, userId, cash)
+  return operations
+}
+const record = (...said: OperationSaid[]) => inTransaction((tx) => recordIn(tx, said))
+
+const correctIn = async (tx: Executor, operationId: string, edit: OperationEdit, userId = OWNER) => {
+  const { operation, cash } = await correctOperation(tx, userId, operationId, edit)
+  if (cash) await settle(tx, userId, [cash])
+  return operation
+}
+const correct = (operationId: string, edit: OperationEdit, userId = OWNER) =>
+  inTransaction((tx) => correctIn(tx, operationId, edit, userId))
+
+const removeIn = async (tx: Executor, operationId: string, userId = OWNER) => {
+  const entryId = await deleteOperation(tx, userId, operationId)
+  await ledger.deleteCashEntry(tx, userId, entryId)
+}
+const remove = (operationId: string, userId = OWNER) =>
+  inTransaction((tx) => removeIn(tx, operationId, userId))
+
+type Said = Partial<OperationSaid>
+const on = (operatedOn: string, type: OperationSaid['type'], said: Said): OperationSaid => ({
+  accountId: BROKER,
+  type,
+  operatedOn: day(operatedOn),
+  ...said,
+})
+const buy = (operatedOn: string, quantity: string, amount: string, said: Said = {}) =>
+  on(operatedOn, 'buy', { assetId: WORLD, quantity, amount, ...said })
+const sell = (operatedOn: string, quantity: string, amount: string, said: Said = {}) =>
+  on(operatedOn, 'sell', { assetId: WORLD, quantity, amount, ...said })
+
+const held = async (userId = OWNER) =>
+  holdingsOf(await tradesOf(db(), userId), new Map(), day('9999-12-31')).map(
+    ({ accountId, assetId, quantity, averageCost, costBasis }) => ({
+      accountId,
+      assetId,
+      quantity,
+      averageCost,
+      costBasis,
+    }),
+  )
+/** The cost of the one line held. */
+const costOf = async () => {
+  const [line, ...others] = await held()
+  assert.equal(others.length, 0)
+  return line?.costBasis
+}
+
+/** Every operation with the entry it has in the ledger, as the tables keep them. */
+const rows = async () =>
+  (
+    await db()`
+      select o.user_id, o.account_id, o.asset_id, o.type, o.quantity, o.amount, o.currency, o.operated_on,
+             o.note, o.movement_id, e.account_id as paid_on, e.happened_on, e.amount as moved
+      from investments.investment_operation o
+      left join ledger.cash_entry e on e.id = o.cash_entry_id
+      order by o.operated_on, o.created_at, o.id
+    `
+  ).map((row) => ({ ...row }))
+const entries = async () => (await db()`select count(*)::int as n from ledger.cash_entry`)[0]!.n as number
+
+test('what happens in an account is recorded as said, with the money each operation moves', async () => {
+  const recorded = await record(
+    buy('2026-01-05', '2.123456789', '300.005', { note: 'First order' }),
+    on('2026-01-06', 'fee', { amount: '9' }),
+    on('2026-01-07', 'dividend', { assetId: WORLD, amount: '12.3' }),
+    sell('2026-01-08', '1', '160', { accountId: BROKER.toUpperCase(), assetId: WORLD.toUpperCase() }),
+  )
+  assert.deepEqual(
+    recorded.map(({ id: _, ...operation }) => operation),
+    [
+      {
+        accountId: BROKER,
+        assetId: WORLD,
+        type: 'buy',
+        quantity: '2.12345679',
+        amount: '300.01',
+        currency: 'EUR',
+        operatedOn: '2026-01-05',
+        note: 'First order',
+        movementId: null,
+      },
+      {
+        accountId: BROKER,
+        assetId: null,
+        type: 'fee',
+        quantity: null,
+        amount: '9.00',
+        currency: 'EUR',
+        operatedOn: '2026-01-06',
+        note: null,
+        movementId: null,
+      },
+      {
+        accountId: BROKER,
+        assetId: WORLD,
+        type: 'dividend',
+        quantity: null,
+        amount: '12.30',
+        currency: 'EUR',
+        operatedOn: '2026-01-07',
+        note: null,
+        movementId: null,
+      },
+      {
+        accountId: BROKER,
+        assetId: WORLD,
+        type: 'sell',
+        quantity: '1.00000000',
+        amount: '160.00',
+        currency: 'EUR',
+        operatedOn: '2026-01-08',
+        note: null,
+        movementId: null,
+      },
+    ],
+  )
+  assert.deepEqual(
+    await rows(),
+    recorded.map(({ id: _, ...operation }, i) => ({
+      userId: OWNER,
+      ...operation,
+      paidOn: BROKER,
+      happenedOn: operation.operatedOn,
+      moved: ['-300.01', '-9.00', '12.30', '160.00'][i],
+    })),
+  )
+})
+
+test('a fee may name the asset it is about', async () => {
+  const [fee] = await record(on('2026-01-05', 'fee', { amount: '3', assetId: HOUSE }))
+  assert.equal(fee!.assetId, HOUSE)
+})
+
+test('selling more than the account holds is refused', async () => {
+  await record(buy('2026-01-05', '2', '200'), buy('2026-01-05', '5', '500', { accountId: SECOND_BROKER }))
+  await assert.rejects(record(sell('2026-02-05', '3', '300')), refused('oversold'))
+  await assert.rejects(record(sell('2026-02-05', '1', '300', { assetId: HOUSE })), refused('oversold'))
+  // All of it, to the last decimal.
+  await record(sell('2026-02-05', '2', '200'))
+  await assert.rejects(record(sell('2026-02-06', '0.00000001', '1')), refused('oversold'))
+  assert.deepEqual(
+    (await held()).map(({ accountId, quantity }) => [accountId, quantity]),
+    [[SECOND_BROKER, '5.00000000']],
+  )
+})
+
+test('only an open investment account carries operations', async () => {
+  const fee = (accountId: string) => record(on('2026-01-05', 'fee', { accountId, amount: '5' }))
+  await assert.rejects(fee(CHECKING), refused('not_an_investment_account'))
+  await assert.rejects(fee(CLOSED_BROKER), refused('account_closed'))
+})
+
+test('a batch is one declaration: a bad line leaves nothing behind', async () => {
+  await assert.rejects(
+    record(buy('2026-01-05', '1', '100'), sell('2026-01-06', '9', '900')),
+    refused('oversold'),
+  )
+  assert.deepEqual([await rows(), await entries()], [[], 0])
+  await assert.rejects(record(), refused('no_operations'))
+})
+
+/** A line whose every part is wrong, mended one part at a time. */
+const WRONG: OperationSaid = {
+  accountId: MISSING,
+  assetId: MISSING,
+  type: 'sell',
+  quantity: '0',
+  amount: '0',
+  unitPrice: '1',
+  operatedOn: day('2026-01-05'),
+}
+
+test('of several faults on a line, the same one is always said', async () => {
+  const { amount: _amount, unitPrice: _price, quantity: _quantity, assetId: _asset, ...bare } = WRONG
+  const steps: [RefusalCode, OperationSaid][] = [
+    ['account_not_found', WRONG],
+    ['not_an_investment_account', { ...WRONG, accountId: CHECKING }],
+    ['account_closed', { ...WRONG, accountId: CLOSED_BROKER }],
+    ['amount_or_unit_price', { ...WRONG, accountId: BROKER }],
+    ['needs_quantity', { ...bare, accountId: BROKER, quantity: '0', unitPrice: '-1', assetId: MISSING }],
+    ['needs_quantity', { ...bare, accountId: BROKER, type: 'dividend', unitPrice: '3' }],
+    ['bad_amount', { ...bare, accountId: BROKER, quantity: '1', unitPrice: '0.004', assetId: MISSING }],
+    ['bad_amount', { ...bare, accountId: BROKER, quantity: '1', unitPrice: '-2', assetId: MISSING }],
+    ['bad_amount', { ...bare, accountId: BROKER }],
+    ['bad_amount', { ...bare, accountId: BROKER, amount: '-1' }],
+    ['bad_amount', { ...bare, accountId: BROKER, type: 'fee', amount: '0.00', quantity: '1' }],
+    ['needs_quantity', { ...bare, accountId: BROKER, amount: '1' }],
+    ['needs_quantity', { ...bare, accountId: BROKER, amount: '1', quantity: '-1', assetId: MISSING }],
+    ['unexpected_quantity', { ...bare, accountId: BROKER, type: 'dividend', amount: '1', quantity: '0' }],
+    ['unexpected_quantity', { ...bare, accountId: BROKER, type: 'fee', quantity: '2', unitPrice: '3' }],
+    ['needs_asset', { ...bare, accountId: BROKER, amount: '1', quantity: '1' }],
+    ['needs_asset', { ...bare, accountId: BROKER, type: 'dividend', amount: '1' }],
+    ['asset_not_found', { ...bare, accountId: BROKER, amount: '1', quantity: '1', assetId: MISSING }],
+    ['asset_not_found', { ...bare, accountId: BROKER, type: 'fee', amount: '1', assetId: MISSING }],
+    ['oversold', { ...bare, accountId: BROKER, amount: '1', quantity: '1', assetId: WORLD }],
+  ]
+  for (const [code, line] of steps) assert.equal(await refusalOf(record(line)), code, JSON.stringify(line))
+  assert.deepEqual(await rows(), [])
+})
+
+test('of several faulty lines, the first one is said', async () => {
+  const fee = (said: Said) => on('2026-01-05', 'fee', { amount: '1', ...said })
+  const faults: [RefusalCode, OperationSaid][] = [
+    ['account_not_found', fee({ accountId: MISSING })],
+    ['not_an_investment_account', fee({ accountId: CHECKING })],
+    ['bad_amount', fee({ amount: '0' })],
+    ['asset_not_found', fee({ assetId: MISSING })],
+  ]
+  for (const [code, first] of faults)
+    for (const [, second] of faults)
+      assert.equal(await refusalOf(record(fee({}), first, second)), code, JSON.stringify([first, second]))
+})
+
+test('nobody records on the account or the asset of someone else', async () => {
+  const theirs: [RefusalCode, OperationSaid][] = [
+    ['account_not_found', buy('2026-01-05', '1', '100', { accountId: THEIR_BROKER })],
+    ['asset_not_found', buy('2026-01-05', '1', '100', { assetId: THEIR_WORLD })],
+    ['asset_not_found', on('2026-01-05', 'dividend', { assetId: THEIR_WORLD, amount: '1' })],
+  ]
+  for (const [code, line] of theirs) await assert.rejects(record(line), refused(code))
+  assert.deepEqual(await rows(), [])
+})
+
+test('a mistyped amount is corrected, and the average cost follows', async () => {
+  // 130 a unit typed as 1300: exactly the slip that would misstate the holding for
+  // as long as it is held.
+  const [bought] = await record(buy('2026-01-05', '10', '13000'))
+  assert.equal((await held())[0]!.averageCost, '1300.00000000')
+
+  const corrected = await correct(bought!.id, { amount: '1300' })
+  assert.deepEqual(corrected, { ...bought, amount: '1300.00' })
+  assert.deepEqual(
+    (await held()).map(({ averageCost, costBasis }) => [averageCost, costBasis]),
+    [['130.00000000', '1300.00']],
+  )
+  assert.equal((await rows())[0]!.moved, '-1300.00')
+})
+
+test('a correction changes what it names, and the entry of the ledger with it', async () => {
+  const [bought] = await record(buy('2026-01-05', '10', '1000', { note: 'Order 12' }))
+  const corrected = await correct(bought!.id, {
+    accountId: SECOND_BROKER,
+    quantity: '4.000000005',
+    amount: '500.005',
+    operatedOn: day('2026-01-09'),
+    note: null,
+  })
+  const expected = {
+    ...bought,
+    accountId: SECOND_BROKER,
+    quantity: '4.00000001',
+    amount: '500.01',
+    operatedOn: '2026-01-09',
+    note: null,
+  }
+  assert.deepEqual(corrected, expected)
+  const { id: _, ...operation } = expected
+  assert.deepEqual(await rows(), [
+    { userId: OWNER, ...operation, paidOn: SECOND_BROKER, happenedOn: '2026-01-09', moved: '-500.01' },
+  ])
+  assert.equal(await entries(), 1)
+
+  await correct(bought!.id, { note: 'Order 13' })
+  assert.deepEqual((await rows())[0]!.note, 'Order 13')
+})
+
+test('a correction that says nothing changes nothing, not even the day it was last touched', async () => {
+  const [bought] = await record(buy('2026-01-05', '10', '1000'))
+  const touched = async () =>
+    (await db()`select updated_at::text from investments.investment_operation`)[0]!.updatedAt
+  const before = await touched()
+  assert.deepEqual(await inTransaction((tx) => correctOperation(tx, OWNER, bought!.id, {})), {
+    operation: bought,
+    cash: null,
+  })
+  assert.equal(await touched(), before)
+  await correct(bought!.id, { note: null })
+  assert.notEqual(await touched(), before)
+})
+
+test('an operation that never happened is deleted, and its money comes back', async () => {
+  const [, fee] = await record(buy('2026-01-05', '2', '300'), on('2026-01-05', 'fee', { amount: '9' }))
+  await remove(fee!.id)
+  assert.deepEqual(
+    (await rows()).map(({ type, moved }) => [type, moved]),
+    [['buy', '-300.00']],
+  )
+  assert.equal(await entries(), 1)
+  assert.equal(await costOf(), '300.00')
+  await assert.rejects(remove(fee!.id), refused('operation_not_found'))
+})
+
+test('a correction cannot leave a sale selling what was never held', async () => {
+  const [bought, sold] = await record(buy('2026-01-05', '10', '1000'), sell('2026-02-05', '8', '900'))
+  // Cutting the purchase down to 5 would leave the later sale of 8 impossible, and every
+  // average cost after it meaningless. The final quantity would not tell: a purchase
+  // made since covers it.
+  await record(buy('2026-03-05', '20', '2000'))
+  for (const edit of [
+    { quantity: '5' },
+    { operatedOn: day('2026-02-06') },
+    { accountId: SECOND_BROKER },
+  ] satisfies OperationEdit[])
+    await assert.rejects(correct(bought!.id, edit), refused('oversold'))
+  await assert.rejects(correct(sold!.id, { quantity: '10.00000001' }), refused('oversold'))
+  await assert.rejects(correct(sold!.id, { accountId: SECOND_BROKER }), refused('oversold'))
+  await assert.rejects(remove(bought!.id), refused('oversold'))
+  // Refused as a whole: the operation and its money are untouched.
+  assert.deepEqual(
+    (await rows()).map(({ quantity, moved }) => [quantity, moved]),
+    [
+      ['10.00000000', '-1000.00'],
+      ['8.00000000', '900.00'],
+      ['20.00000000', '-2000.00'],
+    ],
+  )
+  await correct(sold!.id, { quantity: '10' })
+  await remove(sold!.id)
+  await remove(bought!.id)
+})
+
+test('what a correction may not touch is what would make it another operation', async () => {
+  const [fee] = await record(on('2026-01-05', 'fee', { amount: '12' }))
+  await assert.rejects(correct(fee!.id, { quantity: '3' }), refused('unexpected_quantity'))
+  await assert.rejects(correct(MISSING, { amount: '5' }), refused('operation_not_found'))
+})
+
+test('of several faults in a correction, the same one is always said', async () => {
+  const [bought, fee] = await record(
+    buy('2026-01-05', '10', '1000'),
+    on('2026-01-05', 'fee', { amount: '1' }),
+  )
+  const wrong: OperationEdit = { quantity: '0', amount: '0', unitPrice: '1', accountId: MISSING }
+  const { quantity: _quantity, ...noQuantity } = wrong
+  const steps: [RefusalCode, string, OperationEdit][] = [
+    ['operation_not_found', MISSING, wrong],
+    ['unexpected_quantity', fee!.id, wrong],
+    ['needs_quantity', bought!.id, wrong],
+    ['bad_amount', bought!.id, { ...wrong, quantity: '1' }],
+    ['bad_amount', bought!.id, { ...noQuantity, amount: '-1' }],
+    ['amount_or_unit_price', bought!.id, { ...wrong, quantity: '1', amount: '1' }],
+    ['account_not_found', bought!.id, { quantity: '1', amount: '1', accountId: MISSING }],
+    ['not_an_investment_account', bought!.id, { amount: '1', accountId: CHECKING }],
+  ]
+  for (const [code, operationId, edit] of steps)
+    assert.equal(await refusalOf(correct(operationId, edit)), code, JSON.stringify(edit))
+})
+
+test('nobody corrects or deletes the operation of someone else, nor moves theirs to another person', async () => {
+  const [bought] = await record(buy('2026-01-05', '10', '1000'))
+  await assert.rejects(correct(bought!.id, { amount: '1' }, STRANGER), refused('operation_not_found'))
+  await assert.rejects(remove(bought!.id, STRANGER), refused('operation_not_found'))
+  await assert.rejects(correct(bought!.id, { accountId: THEIR_BROKER }), refused('account_not_found'))
+  assert.equal((await rows())[0]!.amount, '1000.00')
+})
+
+test('a trade declared by its unit price stores the exact cost basis', async () => {
+  // How an existing position gets typed in: the quantity and the average acquisition
+  // price the broker shows, never a total rebuilt from a valuation.
+  const { amount: _, ...priced } = buy('2026-08-23', '12.5', '0', { unitPrice: '22.57' })
+  await record(priced)
+  // 12.5 x 22.57 = 282.125, and the total is what leaves the account, so it is the one
+  // rounded to the cent. The average cost is derived from it and carries the remainder.
+  const [line] = await held()
+  assert.deepEqual([line!.costBasis, line!.averageCost], ['282.13', '22.57040000'])
+
+  await assert.rejects(record({ ...priced, amount: '20' }), refused('amount_or_unit_price'))
+  await assert.rejects(
+    record(on('2026-08-23', 'fee', { unitPrice: '3' })),
+    // A unit price with nothing to apply it to is not a total.
+    refused('needs_quantity'),
+  )
+})
+
+test('a total is the exact product of the unit price, rounded once to the cent', async () => {
+  const { amount: _, ...priced } = buy('2026-08-23', '1.5', '0', { unitPrice: '0.67' })
+  // 1.005, which a floating-point number holds as 1.00499999999999989.
+  assert.equal((await record(priced))[0]!.amount, '1.01')
+  const [bought] = await record(buy('2026-08-23', '1.5', '7'))
+  assert.equal((await correct(bought!.id, { unitPrice: '0.67' })).amount, '1.01')
+})
+
+test('a correction by unit price recomputes the total from the quantity', async () => {
+  const [bought] = await record(buy('2026-01-05', '10', '1000'))
+  await correct(bought!.id, { unitPrice: '130' })
+  assert.equal(await costOf(), '1300.00')
+  // Quantity and unit price together: the total follows the corrected quantity.
+  await correct(bought!.id, { quantity: '4', unitPrice: '130' })
+  const [line] = await held()
+  assert.deepEqual([line!.quantity, line!.costBasis], ['4.00000000', '520.00'])
+})
+
+test('the purchase of a placement is recorded with the transfer that paid for it', async () => {
+  const said = { ...buy('2026-02-01', '0.5', '49.9'), movementId: TRANSFER }
+  const { operation, cash } = await inTransaction(async (tx) => {
+    const recorded = await recordPlanOperation(tx, OWNER, said)
+    await settle(tx, OWNER, [recorded.cash])
+    return recorded
+  })
+  assert.equal(operation.movementId, TRANSFER)
+  assert.deepEqual(cash, {
+    operationId: operation.id,
+    entryId: null,
+    entry: { accountId: BROKER, happenedOn: '2026-02-01', amount: '-49.90' },
+  })
+  const [row] = await rows()
+  assert.deepEqual([row!.movementId, row!.quantity, row!.moved], [TRANSFER, '0.50000000', '-49.90'])
+
+  const plan = (more: Partial<typeof said>) =>
+    inTransaction((tx) => recordPlanOperation(tx, OWNER, { ...said, ...more }))
+  for (const movementId of [MISSING, THEIR_TRANSFER])
+    await assert.rejects(plan({ movementId }), refused('movement_not_found'))
+  await assert.rejects(plan({ accountId: THEIR_BROKER }), refused('account_not_found'))
+  await assert.rejects(plan({ assetId: THEIR_WORLD }), refused('asset_not_found'))
+  await assert.rejects(plan({ quantity: '0' }), refused('needs_quantity'))
+})
+
+test('an operation stands without the movement that paid for it, for its owner only', async () => {
+  const [fee] = await record(on('2026-02-01', 'fee', { amount: '2' }))
+  await db()`update investments.investment_operation set movement_id = ${TRANSFER} where id = ${fee!.id}`
+  const paidBy = async () => (await rows())[0]!.movementId
+  await releaseMovement(db(), STRANGER, TRANSFER)
+  await releaseMovement(db(), OWNER, MISSING)
+  assert.equal(await paidBy(), TRANSFER)
+  await releaseMovement(db(), OWNER, TRANSFER)
+  assert.equal(await paidBy(), null)
+})
+
+const isDefect = (error: unknown) => error instanceof Error && !(error instanceof Refusal)
+
+test('each operation is given its entry once, by its owner: anything else is a defect', async () => {
+  const [fee] = await record(on('2026-02-01', 'fee', { amount: '2' }))
+  const entry = { accountId: BROKER, happenedOn: day('2026-02-01'), amount: '-2' }
+  const link = (operationId: string, userId = OWNER) =>
+    inTransaction(async (tx) =>
+      linkCashEntries(tx, userId, [{ operationId, entryId: await ledger.recordCashEntry(tx, OWNER, entry) }]),
+    )
+  await assert.rejects(link(fee!.id), isDefect)
+  await assert.rejects(link(MISSING), isDefect)
+  await db()`update investments.investment_operation set cash_entry_id = null`
+  await assert.rejects(link(fee!.id, STRANGER), isDefect)
+  await link(fee!.id)
+  assert.equal((await rows())[0]!.moved, '-2.00')
+  await linkCashEntries(db(), OWNER, [])
+})
+
+test('an operation without its entry is a defect, neither corrected nor deleted', async () => {
+  const [fee] = await record(on('2026-02-01', 'fee', { amount: '2' }))
+  await db()`update investments.investment_operation set cash_entry_id = null`
+  await assert.rejects(correct(fee!.id, { amount: '3' }), isDefect)
+  await assert.rejects(remove(fee!.id), isDefect)
+  assert.equal((await rows())[0]!.amount, '2.00')
+})
+
+test('a history starts the day of the first operation, and never without one', async () => {
+  assert.equal(await firstOperationOn(db(), OWNER), null)
+  await record(on('2026-02-01', 'fee', { amount: '2' }), buy('2025-12-30', '1', '100'))
+  assert.equal(await firstOperationOn(db(), OWNER), '2025-12-30')
+  assert.equal(await firstOperationOn(db(), STRANGER), null)
+})
