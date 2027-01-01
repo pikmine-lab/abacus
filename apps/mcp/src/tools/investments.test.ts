@@ -295,7 +295,7 @@ test('list_instrument_venues keeps a venue without a price, and a price of the s
     '/v8/finance/chart/RVG.L': {
       chart: {
         result: [
-          { meta: { currency: 'GBp', regularMarketPrice: 0.0000001, regularMarketTime: 1_700_000_000 } },
+          { meta: { currency: 'GBP', regularMarketPrice: 0.0000001, regularMarketTime: 1_700_000_000 } },
         ],
       },
     },

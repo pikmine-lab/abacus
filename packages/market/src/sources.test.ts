@@ -107,6 +107,46 @@ test('a Yahoo answer parses to a price, its hour, and whether its venue was trad
   assert.equal(quote.kind, 'fund')
 })
 
+const quoted = (price: number, currency: string) => {
+  const meta = { ...YAHOO_PAYLOAD.chart.result[0]!.meta, regularMarketPrice: price, currency }
+  const quote = parseYahoo({ chart: { result: [{ meta }] } })
+  return [quote.price, quote.currency]
+}
+
+test('a price in a fraction of a currency is read in that currency', () => {
+  assert.deepEqual(quoted(11058, 'GBp'), ['110.58', 'GBP'])
+  assert.deepEqual(quoted(11058, 'GBX'), ['110.58', 'GBP'])
+  assert.deepEqual(quoted(12345, 'ILA'), ['123.45', 'ILS'])
+  assert.deepEqual(quoted(12345, 'ZAc'), ['123.45', 'ZAR'])
+  // A thousandth of a dinar, not a hundredth.
+  assert.deepEqual(quoted(12345, 'KWF'), ['12.345', 'KWD'])
+  // Divided as a decimal: in floating point, 1.1 / 100 is 0.011000000000000001.
+  assert.deepEqual(quoted(1.1, 'GBp'), ['0.011', 'GBP'])
+})
+
+test('a code is matched exactly: pounds stay pounds, and an unknown code is only put in upper case', () => {
+  assert.deepEqual(quoted(9.6025, 'GBP'), ['9.6025', 'GBP'])
+  assert.deepEqual(quoted(100, 'gbp'), ['100', 'GBP'])
+  assert.deepEqual(quoted(100, 'usd'), ['100', 'USD'])
+})
+
+test('a year of closes is read in the currency its own answer says', () => {
+  const history = (currency: string) =>
+    parseYahooHistory({
+      chart: {
+        result: [
+          {
+            meta: { currency },
+            timestamp: [1787001600, 1787088000],
+            indicators: { adjclose: [{ adjclose: [11058, 10993] }] },
+          },
+        ],
+      },
+    }).map((close) => close.price)
+  assert.deepEqual(history('GBp'), ['110.58', '109.93'])
+  assert.deepEqual(history('GBP'), ['11058', '10993'])
+})
+
 test('a price call that says nothing about what it prices leaves the kind alone', () => {
   const { instrumentType, ...meta } = YAHOO_PAYLOAD.chart.result[0]!.meta
   assert.equal(instrumentType, 'ETF')

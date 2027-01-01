@@ -206,6 +206,24 @@ test('a foreign price without a rate is not stored', async () => {
   assert.deepEqual(await closesOf(acme), [])
 })
 
+test('no history is filled until a quote has said the unit it comes in', async () => {
+  const histories = {
+    ACME: [{ quotedOn: '2026-08-19', price: '200' }],
+    'USDEUR=X': [{ quotedOn: '2026-08-18', price: '0.8' }],
+  }
+  const priced = source({ currency: 'USD', quotedAt: new Date('2026-08-19T15:35:00Z') }, histories)
+  const down: Fetcher = async () => {
+    throw new Error('Yahoo answered 429')
+  }
+  const acme = await upsertInstrument(db(), ACME)
+  await refreshQuotes(db(), [acme.id], { quote: down, history: priced.history })
+  assert.deepEqual(await closesOf(acme), [])
+  assert.deepEqual(priced.asked.histories, [])
+
+  await refreshQuotes(db(), [acme.id], priced)
+  assert.deepEqual(await closesOf(acme), [['2026-08-19', 560]])
+})
+
 test('an instrument takes the kind its source gives, and keeps it when the source says nothing', async () => {
   const acme = await upsertInstrument(db(), ACME)
   const typed = source({ kind: 'equity' })
@@ -243,4 +261,15 @@ test('with no source given, prices come from the market itself', async () => {
   await refreshQuotes(db(), [world.id])
   assert.equal((await quoteOf(world))?.price, '520.00000000')
   assert.ok((await closesOf(world)).length >= 360)
+})
+
+test('a new title quoted in pence is priced, and its year too, in pounds then in euros', async () => {
+  const pence = await upsertInstrument(db(), { ...ACME, priceSourceRef: 'PNCE.L' })
+  await refreshQuotes(db(), [pence.id])
+  // 1200 pence are 12 pounds, at 1.15 euros each.
+  assert.equal((await quoteOf(pence))?.price, '13.80000000')
+  const closes = await closesOf(pence)
+  assert.ok(closes.length >= 360)
+  assert.deepEqual([...new Set(closes.map(([, price]) => price))], [13.8])
+  assert.equal((await instruments(db(), [pence.id]))[0]?.currency, 'GBP')
 })

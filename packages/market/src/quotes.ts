@@ -75,8 +75,11 @@ async function refresh(
   // (Today's close cannot fake a backfill: hasPriceHistory looks a month
   // back.) A foreign history converts close by close, each day at its own
   // rate: the whole year at today's rate would draw the currency's curve.
+  // It waits for a first quote: until one was read, the instrument's currency
+  // is only the default, and dollars would be stored as euros.
+  const unitKnown = quote !== null || candidate.fetchedAt !== null
   try {
-    if (!(await hasPriceHistory(sql, candidate.id))) {
+    if (unitKnown && !(await hasPriceHistory(sql, candidate.id))) {
       const past = await history(candidate.priceSource, candidate.priceSourceRef)
       const from = currency(quotedIn)
       const stored = from === PIVOT ? past : toEurSeries(past, await eurRatesFor(sql, from, history), from)

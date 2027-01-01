@@ -1,4 +1,4 @@
-import { epochMsOf } from '@abacus/kernel'
+import { amountOf, convert, currency, decimalText, epochMsOf, money, parseCalendarDate } from '@abacus/kernel'
 import { clock } from '@abacus/platform'
 import { coinGeckoUrl, yahooUrl } from './endpoints.ts'
 import type { InstrumentKind, PriceSource } from './vocabulary.ts'
@@ -33,6 +33,27 @@ export function kindOfYahooType(type: string | undefined): InstrumentKind | unde
   if (type === 'CRYPTOCURRENCY') return 'crypto'
   if (type === 'CURRENCY') return 'currency'
   return undefined
+}
+
+/**
+ * The codes Yahoo quotes in a fraction of a currency, matched exactly: `GBp` is
+ * pence, `GBP` pounds. Exchange rates exist only for the currency itself.
+ */
+const FRACTIONS = new Map([
+  ['GBp', { of: currency('GBP'), worth: '0.01' }],
+  ['GBX', { of: currency('GBP'), worth: '0.01' }],
+  ['ILA', { of: currency('ILS'), worth: '0.01' }],
+  ['ZAc', { of: currency('ZAR'), worth: '0.01' }],
+  ['KWF', { of: currency('KWD'), worth: '0.001' }],
+])
+
+/** A price of one day, quoted under a code, said in a currency: exact, never through a float. */
+function inCurrency(price: number, code: string, day: string): { price: string; currency: string } {
+  const fraction = FRACTIONS.get(code)
+  if (!fraction) return { price: String(price), currency: code.toUpperCase() }
+  const { of, worth } = fraction
+  const rate = { from: of, to: of, value: worth, on: parseCalendarDate(day)! }
+  return { price: amountOf(convert(money(decimalText(price), of), rate)), currency: of }
 }
 
 /** How stale a price may get before it is worth asking again. */
@@ -78,8 +99,8 @@ export function parseYahoo(payload: unknown): Quote {
     ?.meta
   const price = meta?.regularMarketPrice
   const time = meta?.regularMarketTime
-  const currency = meta?.currency
-  if (typeof price !== 'number' || typeof time !== 'number' || typeof currency !== 'string')
+  const code = meta?.currency
+  if (typeof price !== 'number' || typeof time !== 'number' || typeof code !== 'string')
     throw new Error('Yahoo answered without a usable quote')
   // The session window comes with the quote, per instrument, so no exchange
   // hours are hardcoded anywhere: the data says when its own market is open.
@@ -89,10 +110,10 @@ export function parseYahoo(payload: unknown): Quote {
     typeof session?.start === 'number' && typeof session?.end === 'number'
       ? now >= session.start && now <= session.end
       : true
+  const quotedAt = new Date(time * 1000)
   return {
-    price: String(price),
-    currency: currency.toUpperCase(),
-    quotedAt: new Date(time * 1000),
+    ...inCurrency(price, code, quotedAt.toISOString().slice(0, 10)),
+    quotedAt,
     marketOpen,
     // The price call states what it is pricing, so the nature travels with the
     // price and nobody has to classify a holding by hand.
@@ -145,6 +166,7 @@ export function parseYahooHistory(payload: unknown): HistoricalPrice[] {
     payload as {
       chart?: {
         result?: {
+          meta?: { currency?: string }
           timestamp?: number[]
           indicators?: { adjclose?: { adjclose?: (number | null)[] }[] }
         }[]
@@ -152,6 +174,8 @@ export function parseYahooHistory(payload: unknown): HistoricalPrice[] {
     }
   )?.chart?.result?.[0]
   const stamps = result?.timestamp ?? []
+  // The unit of these closes, as this answer says it.
+  const code = result?.meta?.currency ?? ''
   const closes = result?.indicators?.adjclose?.[0]?.adjclose ?? []
   const history: HistoricalPrice[] = []
   for (const [i, stamp] of stamps.entries()) {
@@ -159,7 +183,8 @@ export function parseYahooHistory(payload: unknown): HistoricalPrice[] {
     // The running day comes back with a null adjusted close: a day still being
     // traded has no close yet, and writing zero would draw a cliff.
     if (typeof close !== 'number' || !Number.isFinite(close)) continue
-    history.push({ quotedOn: new Date(stamp * 1000).toISOString().slice(0, 10), price: String(close) })
+    const quotedOn = new Date(stamp * 1000).toISOString().slice(0, 10)
+    history.push({ quotedOn, price: inCurrency(close, code, quotedOn).price })
   }
   return history
 }
