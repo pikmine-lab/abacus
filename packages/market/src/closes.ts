@@ -15,17 +15,19 @@ export function refuseNegative(price: string): void {
 
 /**
  * Whether the shared history behind that instrument goes back far enough to be
- * one. Existence is the wrong question: every refresh writes the close of the
- * day it read, so a single row would pass for a year of history and the
- * backfill would never run.
+ * one, as a condition of a query. Existence is the wrong question: every refresh
+ * writes the close of the day it read, so a single row would pass for a year of
+ * history and the backfill would never run.
  */
+export const historyOf = (sql: Executor, instrumentId: ReturnType<Executor> | string) => sql`
+  exists (
+    select 1 from market.instrument_price
+    where instrument_id = ${instrumentId} and quoted_on < current_date - 30
+  )
+`
+
 export async function hasPriceHistory(sql: Executor, instrumentId: string): Promise<boolean> {
-  const [row] = await sql<[{ deep: boolean }]>`
-    select exists (
-      select 1 from market.instrument_price
-      where instrument_id = ${instrumentId} and quoted_on < current_date - 30
-    ) as deep
-  `
+  const [row] = await sql<[{ deep: boolean }]>`select ${historyOf(sql, instrumentId)} as deep`
   return row.deep
 }
 

@@ -327,3 +327,37 @@ test('a new title quoted in pence is priced, and its year too, in pounds then in
   assert.deepEqual([...new Set(closes.map(([, price]) => price))], [13.8])
   assert.equal((await instruments(db(), [pence.id]))[0]?.currency, 'GBP')
 })
+
+/** How many queries this sends, those the driver asks once for itself left out. */
+async function queriesOf(run: () => Promise<void>): Promise<number> {
+  const { options } = db()
+  const { debug } = options
+  let sent = 0
+  options.debug = (_connection, query) => {
+    if (!query.includes('pg_catalog.pg_type')) sent++
+  }
+  try {
+    await run()
+  } finally {
+    options.debug = debug
+  }
+  return sent
+}
+
+test('prices that are up to date, with their history, are seen to be so in one query', async () => {
+  const closes = [{ quotedOn: '2020-01-01', price: '10' }]
+  const references = ['A', 'B', 'C', 'D', 'E', 'F']
+  const { asked, quote, history } = source(
+    {},
+    Object.fromEntries(references.map((reference) => [reference, closes])),
+  )
+  const ids: string[] = []
+  for (const priceSourceRef of references)
+    ids.push((await upsertInstrument(db(), { ...ACME, priceSourceRef })).id)
+  await refreshQuotes(db(), ids, { quote, history })
+  assert.deepEqual([asked.quotes.length, asked.histories.length], [6, 6])
+
+  const again = (some: string[]) => queriesOf(() => refreshQuotes(db(), some, { quote, history }))
+  assert.deepEqual([await again(ids.slice(0, 1)), await again(ids)], [1, 1])
+  assert.deepEqual([asked.quotes.length, asked.histories.length], [6, 6])
+})
