@@ -1,13 +1,29 @@
 'use server'
 
-import { setLanguage, setRankingView, setReading, setTimeZone } from '@abacus/application'
-import type { Language, RankingView, Reading } from '@abacus/application/vocabulary'
+import {
+  correctOperation,
+  declareAsset,
+  deleteOperation,
+  recordOperations,
+  renameAsset,
+  setAssetPrice,
+  setLanguage,
+  setRankingView,
+  setReading,
+  setTimeZone,
+  stopFollowing,
+} from '@abacus/application'
+import type {
+  AssetNature,
+  Language,
+  OperationType,
+  RankingView,
+  Reading,
+} from '@abacus/application/vocabulary'
 import { revokeAuthorization } from '@abacus/auth/authorizations'
 import type {
   ActivityKind,
-  AssetNature,
   DeductibleExpenses,
-  InstrumentKind,
   LevyStatus,
   ModifierEffect,
   PeriodRef,
@@ -28,15 +44,6 @@ import {
   reopenActivity,
   setActivityCategoryExceptions,
 } from '@abacus/core/services/catalog'
-import {
-  correctOperation,
-  declareAsset,
-  deleteOperation,
-  editAsset,
-  recordOperations,
-  setManualPrice,
-  stopFollowing,
-} from '@abacus/core/services/investments'
 import {
   cancelInvoice,
   correctInvoice,
@@ -70,7 +77,7 @@ import { revalidatePath } from 'next/cache'
 import { cookies, headers } from 'next/headers'
 import { getTranslations } from 'next-intl/server'
 import { BROWSER_LANGUAGE } from '@/i18n/config'
-import { assetIdFrom } from '@/lib/actions/assets'
+import { assetOf, instrumentOf } from '@/lib/actions/assets'
 import {
   actorIdFromName,
   checkFields,
@@ -535,26 +542,18 @@ export async function revokeAuthorizationAction(formData: FormData): Promise<voi
  * can say, so it is asked for instead.
  */
 export async function declareAssetAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
-  const source = opt(formData, 'source')
+  const context = await requestContext()
+  const instrument = instrumentOf(formData)
   const invalid = await checkFields(
     formData,
-    source ? [{ name: 'name' }, { name: 'reference' }] : [{ name: 'name' }, { name: 'nature' }],
+    instrument ? [{ name: 'name' }] : [{ name: 'name' }, { name: 'nature' }],
   )
   if (invalid) return { fields: invalid }
   try {
-    await declareAsset(userId, {
+    await declareAsset(context, {
       name: str(formData, 'name'),
-      instrument: source
-        ? {
-            kind: str(formData, 'kind') as InstrumentKind,
-            priceSource: source as 'yahoo' | 'coingecko',
-            priceSourceRef: str(formData, 'reference'),
-            name: opt(formData, 'description') ?? str(formData, 'name'),
-            isin: opt(formData, 'isin') ?? null,
-          }
-        : undefined,
-      nature: source ? undefined : (str(formData, 'nature') as AssetNature),
+      instrument,
+      nature: instrument ? undefined : (str(formData, 'nature') as AssetNature),
     })
   } catch (e) {
     return { error: await refusal(e) }
@@ -564,11 +563,11 @@ export async function declareAssetAction(_prev: FormState, formData: FormData): 
 }
 
 export async function renameAssetAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const invalid = await checkFields(formData, [{ name: 'name' }])
   if (invalid) return { fields: invalid }
   try {
-    await editAsset(userId, str(formData, 'assetId'), str(formData, 'name'))
+    await renameAsset(context, { id: str(formData, 'assetId'), name: str(formData, 'name') })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -578,18 +577,17 @@ export async function renameAssetAction(_prev: FormState, formData: FormData): P
 
 /**
  * One operation per submit: the panel stays open and empties itself, because
- * declaring happens in bursts. The batch API exists for the MCP, which receives
- * a whole session at once.
+ * declaring happens in bursts. The batch exists for the MCP, which receives a
+ * whole session at once.
  *
  * The asset may not exist yet: looking for what one bought belongs to the moment
- * one declares the purchase, not to a separate errand beforehand. Declaring it
- * is idempotent, so a rejected line can be corrected and sent again without
- * tripping over the asset it already created.
+ * one declares the purchase, not to a separate errand beforehand. It goes with
+ * the operation, in one call: refused, the operation leaves no asset behind.
  */
 export async function recordOperationAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const n = await numbersOf(formData)
-  const type = str(formData, 'type') as 'buy' | 'sell' | 'dividend' | 'fee'
+  const type = str(formData, 'type') as OperationType
   const trade = type === 'buy' || type === 'sell'
   // A trade may be declared by its unit price instead of its total: that is what
   // a broker displays, and reconstructing a total from a valuation would fold
@@ -600,34 +598,27 @@ export async function recordOperationAction(_prev: FormState, formData: FormData
     { name: unitPriced ? 'unitPrice' : 'amount', kind: 'amount' },
   ]
   if (trade) rules.push({ name: 'quantity', kind: 'amount' })
-  // An asset looked up on the spot arrives as its instrument reference; a known
-  // one as its id. Either satisfies "this operation is about an asset".
-  if (type !== 'fee' && opt(formData, 'reference') === undefined) rules.push({ name: 'assetId' })
+  // An asset looked up on the spot arrives as its instrument; a known one as its
+  // id. Either satisfies "this operation is about an asset".
+  if (type !== 'fee' && !instrumentOf(formData)) rules.push({ name: 'assetId' })
   const invalid = await checkFields(formData, rules)
   if (invalid) return { fields: invalid }
-  const quantity = trade ? n.num('quantity') : undefined
-
-  let assetId: string | undefined
   try {
-    assetId = await assetIdFrom(userId, formData)
-  } catch (e) {
-    return { error: await refusal(e) }
-  }
-  try {
-    await recordOperations(userId, [
-      {
-        accountId: str(formData, 'accountId'),
-        assetId,
-        type,
-        quantity,
-        // One place turns a unit price into a total: the service, so both
-        // interfaces round it the same way.
-        amount: unitPriced ? undefined : n.num('amount'),
-        unitPrice: unitPriced ? n.num('unitPrice') : undefined,
-        operatedOn: str(formData, 'operatedOn'),
-        note: opt(formData, 'note'),
-      },
-    ])
+    await recordOperations(context, {
+      operations: [
+        {
+          accountId: str(formData, 'accountId'),
+          asset: assetOf(formData),
+          type,
+          quantity: trade ? n.amount('quantity') : undefined,
+          // One place turns a unit price into a total: the gesture, so both
+          // interfaces round it the same way.
+          ...(unitPriced ? { unitPrice: n.amount('unitPrice') } : { amount: n.amount('amount') }),
+          operatedOn: str(formData, 'operatedOn'),
+          note: opt(formData, 'note'),
+        },
+      ],
+    })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -641,7 +632,7 @@ export async function recordOperationAction(_prev: FormState, formData: FormData
  * declaration, said plainly.
  */
 export async function correctOperationAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const n = await numbersOf(formData)
   const trade = str(formData, 'trade') === 'true'
   const rules: FieldRule[] = [
@@ -652,10 +643,11 @@ export async function correctOperationAction(_prev: FormState, formData: FormDat
   const invalid = await checkFields(formData, rules)
   if (invalid) return { fields: invalid }
   try {
-    await correctOperation(userId, str(formData, 'operationId'), {
+    await correctOperation(context, {
+      id: str(formData, 'operationId'),
       accountId: opt(formData, 'accountId'),
-      quantity: trade ? n.num('quantity') : undefined,
-      amount: n.num('amount'),
+      quantity: trade ? n.amount('quantity') : undefined,
+      amount: n.amount('amount'),
       operatedOn: str(formData, 'operatedOn'),
       note: opt(formData, 'note') ?? null,
     })
@@ -667,9 +659,9 @@ export async function correctOperationAction(_prev: FormState, formData: FormDat
 }
 
 export async function deleteOperationAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   try {
-    await deleteOperation(userId, str(formData, 'operationId'))
+    await deleteOperation(context, { id: str(formData, 'operationId') })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -679,7 +671,7 @@ export async function deleteOperationAction(_prev: FormState, formData: FormData
 
 /** A price for what no source quotes: an SCPI revalued, a flat reappraised. */
 export async function setAssetPriceAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const n = await numbersOf(formData)
   const invalid = await checkFields(formData, [
     { name: 'price', kind: 'amount' },
@@ -687,7 +679,11 @@ export async function setAssetPriceAction(_prev: FormState, formData: FormData):
   ])
   if (invalid) return { fields: invalid }
   try {
-    await setManualPrice(userId, str(formData, 'assetId'), n.num('price'), str(formData, 'pricedOn'))
+    await setAssetPrice(context, {
+      id: str(formData, 'assetId'),
+      price: n.amount('price'),
+      on: str(formData, 'pricedOn'),
+    })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -697,9 +693,9 @@ export async function setAssetPriceAction(_prev: FormState, formData: FormData):
 
 /** Forgetting an asset nothing happened on: a watchlist entry, no more. */
 export async function stopFollowingAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   try {
-    await stopFollowing(userId, str(formData, 'assetId'))
+    await stopFollowing(context, { id: str(formData, 'assetId') })
   } catch (e) {
     return { error: await refusal(e) }
   }

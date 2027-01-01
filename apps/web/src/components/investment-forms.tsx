@@ -1,8 +1,7 @@
 'use client'
 
 import type { InstrumentHit, InstrumentVenue } from '@abacus/application'
-import type { AssetNature } from '@abacus/core/domain'
-import type { OperationSortField } from '@abacus/core/services/investments'
+import type { AssetNature, OperationSortField, OperationType } from '@abacus/application/vocabulary'
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, PencilIcon, Trash2Icon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useEffect, useState } from 'react'
@@ -68,14 +67,11 @@ export interface AssetEntry {
 }
 
 /** The operation types, in the order the panel's tabs offer them. */
-const TYPES = ['buy', 'sell', 'dividend', 'fee'] as const
-
-type OperationType = (typeof TYPES)[number]
+const TYPES: OperationType[] = ['buy', 'sell', 'dividend', 'fee']
 
 /**
  * A price or an amount in its unit. Euros take the language's own place for the
- * sign; any other unit keeps its code after the number, since a quote may be
- * in a sub-unit (GBp) that no currency format knows.
+ * sign; any other unit keeps its code after the number.
  */
 function amount(format: Format, value: string, currency: string | null): string {
   if (currency === '€') return format.money(value, 'EUR', 2)
@@ -376,14 +372,12 @@ function Picked({ hit, onChange }: { hit: InstrumentHit; onChange: () => void })
 }
 
 /** The hidden fields that carry a freshly picked instrument to the server. */
-function PickedFields({ hit, name }: { hit: InstrumentHit; name: string }) {
+function PickedFields({ hit }: { hit: InstrumentHit }) {
   return (
     <>
       <input type="hidden" name="source" value={hit.source} />
       <input type="hidden" name="reference" value={hit.reference} />
       <input type="hidden" name="kind" value={hit.kind} />
-      <input type="hidden" name="description" value={hit.name} />
-      <input type="hidden" name="assetName" value={name} />
       {hit.isin && <input type="hidden" name="isin" value={hit.isin} />}
     </>
   )
@@ -440,9 +434,9 @@ export function AssetPicker({
               onChosen?.(false)
             }}
           />
-          <PickedFields hit={picked} name={name} />
+          <PickedFields hit={picked} />
           <Field label={t('forms.trackAs')}>
-            <Input value={name} onChange={(e) => setName(e.target.value)} />
+            <Input name="assetName" value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
         </>
       ) : (
@@ -628,11 +622,7 @@ export function FollowForm() {
               setByHand(false)
             }}
           />
-          <input type="hidden" name="source" value={picked.source} />
-          <input type="hidden" name="reference" value={picked.reference} />
-          <input type="hidden" name="kind" value={picked.kind} />
-          <input type="hidden" name="description" value={picked.name} />
-          {picked.isin && <input type="hidden" name="isin" value={picked.isin} />}
+          <PickedFields hit={picked} />
         </>
       )}
       <TextField

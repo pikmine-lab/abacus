@@ -14,6 +14,7 @@ import { environment } from './environment/index.ts'
  */
 
 type Session = Awaited<ReturnType<typeof signedInPage>>
+type Locator = ReturnType<Session['page']['locator']>
 
 let preparation: Awaited<ReturnType<ReturnType<typeof preparationDriver>['open']>>
 let arrange: Steps
@@ -45,7 +46,38 @@ after(async () => {
   await preparationDriver().shutdown?.()
 })
 
+const followed = async () => (await assets(context, {})).assets.map(({ name }) => name).toSorted()
+
 const open = (path: string) => page.goto(`${environment().webUrl}${path}`)
+
+/** Looks a fund up in a panel, and picks the first line the market answers. */
+async function lookUp(panel: Locator, query: string): Promise<void> {
+  const change = panel.getByRole('button', { name: 'Changer', exact: true })
+  const search = panel.locator('[cmdk-input]')
+  await change.or(search).first().waitFor()
+  if (await change.count()) await change.click()
+  await search.fill(query)
+  await panel.locator('[cmdk-item][data-value^="new:"]').first().click()
+}
+
+async function declaringOperation(type: 'Achat' | 'Vente'): Promise<Locator> {
+  await open('/investments')
+  await page.getByRole('button', { name: 'Déclarer une opération' }).click()
+  const panel = page.getByRole('dialog', { name: 'Opération' })
+  await panel.getByRole('tab', { name: type, exact: true }).click()
+  return panel
+}
+
+test('a sale that is refused leaves nothing of the fund it looked up', async () => {
+  const panel = await declaringOperation('Vente')
+  await lookUp(panel, 'Amundi MSCI World')
+  await panel.getByRole('textbox', { name: 'Quantité' }).fill('2')
+  await panel.getByRole('textbox', { name: 'Montant crédité' }).fill('1000')
+  await panel.getByRole('button', { name: 'Déclarer', exact: true }).click()
+  await panel.locator('form .text-destructive').filter({ hasText: /\S/ }).waitFor()
+
+  assert.deepEqual(await followed(), ['Fonds Europe'])
+})
 
 test('a fund is followed with the ISIN its search found', async () => {
   // No source of the local market knows an ISIN: the search is answered with one,
