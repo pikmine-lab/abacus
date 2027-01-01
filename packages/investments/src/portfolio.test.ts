@@ -552,10 +552,18 @@ test('an asset on one account is its line, to the last decimal', async () => {
     accounts[0]!.positions.map(({ accountId: _, ...line }) => line),
   )
   assert.deepEqual(
-    assets.map(({ averageCost, costBasis, value, gain }) => [averageCost, costBasis, value, gain]),
+    assets.map(({ averageCost, costBasis, value, gain, manualPrice, pricedAt }) => [
+      averageCost,
+      costBasis,
+      value,
+      gain,
+      manualPrice,
+      pricedAt,
+    ]),
     [
-      ['33.33333333', '66.67', '80.00', '13.33'],
-      ['1.42857143', '10.00', null, null],
+      ['33.33333333', '66.67', '80.00', '13.33', true, new Date('2026-08-01T00:00:00Z')],
+      // No price yet: none was typed.
+      ['1.42857143', '10.00', null, null, false, null],
     ],
   )
 })
