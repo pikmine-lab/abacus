@@ -87,12 +87,7 @@
     "activity.statement",
     "levies",
     "figures",
-    "thresholds",
-    "assets",
-    "asset.price-history",
-    "portfolio",
-    "portfolio.history",
-    "operations"
+    "thresholds"
   ],
   "looseTsconfigs": ["tsconfig.json", "apps/web/tsconfig.json", "packages/use-cases/tsconfig.json"],
   "withoutTsconfig": ["apps/mcp", "packages/data-seed"],
