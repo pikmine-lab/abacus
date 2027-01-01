@@ -190,6 +190,33 @@ export const BOUNDS = [
   field('commitments.financing_installment', 'amount', 'occurrence.confirm.amount'),
   field('investment_operation', 'quantity', 'occurrence.confirm.quantity'),
   field('investment_operation', 'amount', 'occurrence.confirm.investedAmount'),
+
+  field('asset', 'name', 'asset.declare.name', 'asset.rename.name'),
+  field('asset', 'nature', 'asset.declare.nature'),
+  {
+    ...field('asset_price', 'price', 'asset.set-price.price'),
+    query: `select asset_id::text as id, price::text as value from asset_price`,
+  },
+  {
+    ...field('asset_price', 'quoted_on', 'asset.set-price.on'),
+    query: `select asset_id::text as id, quoted_on::text as value from asset_price`,
+  },
+  // Each operation is read as a declaration of its own.
+  {
+    ...field('investment_operation', 'id', 'operation.record.operations'),
+    query: `
+      select id::text,
+             json_build_array(json_strip_nulls(json_build_object(
+               'accountId', account_id, 'asset', case when asset_id is not null then json_build_object('id', asset_id) end,
+               'type', type, 'quantity', quantity::text, 'amount', amount::text,
+               'operatedOn', operated_on::text, 'note', note))) as value
+      from investment_operation`,
+  },
+  field('investment_operation', 'quantity', 'operation.correct.quantity'),
+  field('investment_operation', 'amount', 'operation.correct.amount'),
+  field('investment_operation', 'operated_on', 'operation.correct.operatedOn'),
+  field('investment_operation', 'note', 'operation.correct.note'),
+
   // A revision sends the whole schedule back, each line by its id.
   {
     ...field('commitments.financing_installment', 'amount', 'financing.revise-schedule.installments'),
@@ -213,8 +240,10 @@ export const NOT_STORED = {
   'subscription.create.actor': 'names an actor, whose name is read where it is kept',
   'financing.create.actor': 'names an actor, whose name is read where it is kept',
   'commitment.edit.actor': 'names an actor, whose name is read where it is kept',
-  'investment-plan.create.asset': 'names an asset, which no entry corrects yet',
-  'commitment.edit.asset': 'names an asset, which no entry corrects yet',
+  'investment-plan.create.asset': 'names an asset, whose name is read where it is kept',
+  'commitment.edit.asset': 'names an asset, whose name is read where it is kept',
+  'asset.declare.instrument': 'names what a source quotes, which no person corrects',
+  'operation.correct.unitPrice': 'gives the amount with the quantity, and only the amount is kept',
   'share.plan.periodUnit': 'spaces the payments worked out from a count, which are kept by their days',
   'share.plan.periodCount': 'spaces the payments worked out from a count, which are kept by their days',
 }

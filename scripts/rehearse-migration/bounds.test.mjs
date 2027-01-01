@@ -30,6 +30,7 @@ test('every field a gesture bounds is compared with the column that keeps it, or
 
 test('a name is refused when it is blank or over 200 characters, wherever one is kept', () => {
   const names = [
+    'asset.name',
     'ledger.account.name',
     'ledger.account.institution',
     'ledger.actor.name',
@@ -50,6 +51,7 @@ test('a note is refused over 10,000 characters, that of a balance check over 500
   for (const [column, most] of [
     ['ledger.movement.note', 10_000],
     ['ledger.actor.note', 10_000],
+    ['investment_operation.note', 10_000],
     ['ledger.balance_check.note', 500],
   ]) {
     assert.equal(isRefused(application, bound(column), 'x'.repeat(most)), false, column)
@@ -122,6 +124,30 @@ test('the plan of a share is read as the entry that states one takes it', () => 
   assert.equal(isLifted(application, count, '1601'), true)
   assert.equal(isLifted(application, lines, [...Array(1601).fill(line), { ...line, amount: '0.00' }]), false)
   assert.equal(isLifted(application, count, '0'), false)
+})
+
+test('an operation is read as the entry that records one takes it', () => {
+  const operation = bound('investment_operation.id')
+  const fee = {
+    accountId: 'a0000000-0000-4000-8000-000000000001',
+    type: 'fee',
+    amount: '9999999999.99',
+    operatedOn: '2026-02-28',
+  }
+  const asset = { id: 'a0000000-0000-4000-8000-000000000002' }
+  assert.equal(isRefused(application, operation, [fee]), false)
+  assert.equal(
+    isRefused(application, operation, [{ ...fee, type: 'buy', asset, quantity: '999999999999.99999999' }]),
+    false,
+  )
+  assert.equal(isRefused(application, operation, [{ ...fee, operatedOn: '20260-02-28' }]), true)
+  assert.equal(isRefused(application, operation, [{ ...fee, note: 'x'.repeat(10_001) }]), true)
+
+  // Worth nothing is a price, and the nature is one of those a person can say.
+  assert.equal(isRefused(application, bound('asset_price.price'), '0.00000000'), false)
+  assert.equal(isRefused(application, bound('asset_price.quoted_on'), '20260-02-28'), true)
+  assert.equal(isRefused(application, bound('asset.nature'), 'real_estate'), false)
+  assert.equal(isRefused(application, bound('asset.nature'), 'gold'), true)
 })
 
 test('what a commitment held before the bounds is told apart, as long as a correction takes it back', () => {
