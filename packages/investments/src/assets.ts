@@ -110,9 +110,10 @@ function keptPrice(text: string): string {
 }
 
 /**
- * Records what one unit was worth on a day, for what no source quotes. It is kept
- * among the past prices, where a second one for the same day replaces the first, and
- * it is the price shown from now on.
+ * Records what one unit was worth on a day, for what no source quotes, and gives the
+ * asset with the price it then shows. It is kept among the past prices, where a second
+ * one for the same day replaces the first. It is the one shown too, unless the one
+ * shown until then is of a later day.
  *
  * Refuses with `bad_amount`, `asset_not_found` and `asset_is_quoted`.
  */
@@ -134,6 +135,7 @@ export async function setManualPrice(
     values (${asset.id}, ${said.on}, ${price})
     on conflict (asset_id, quoted_on) do update set price = excluded.price
   `
+  if (asset.manualPricedOn && said.on < asset.manualPricedOn) return asset
   const [priced] = await tx<[Asset]>`
     update investments.asset
     set manual_price = ${price}, manual_priced_on = ${said.on}, updated_at = now()

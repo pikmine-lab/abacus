@@ -250,6 +250,20 @@ test('a price of the same day replaces it, and a worthless asset is priced zero'
   assert.deepEqual(await pricesOf(OWNER, house.id), [{ day: '2026-02-20', price: '0.00000000' }])
 })
 
+test('a price older than the one shown is kept among the past ones, and the one shown stays', async () => {
+  const house = await declare(OWNER, { name: 'House share' })
+  const shown = await price(OWNER, house.id, '110', '2026-03-01')
+  assert.deepEqual(await price(OWNER, house.id, '105', '2026-02-28'), shown)
+  assert.deepEqual(await price(OWNER, house.id, '104', '2026-02-28'), shown)
+  assert.deepEqual(await kept(OWNER), [shown])
+  assert.deepEqual(await pricesOf(OWNER, house.id), [
+    { day: '2026-02-28', price: '104.00000000' },
+    { day: '2026-03-01', price: '110.00000000' },
+  ])
+  assert.equal((await price(OWNER, house.id, '109', '2026-03-01')).manualPrice, '109.00000000')
+  assert.equal((await price(OWNER, house.id, '112', '2026-03-02')).manualPricedOn, '2026-03-02')
+})
+
 test('a quoted asset takes no price by hand', async () => {
   const world = await declare(OWNER, { name: 'World', instrument: WORLD })
   await assert.rejects(price(OWNER, world.id, '700', '2026-02-20'), refused('asset_is_quoted'))
@@ -708,5 +722,8 @@ test('two prices typed at once are written one after the other', TIMEOUT, async 
     setManualPrice(tx, OWNER, house.id, { price: amount, on: day(on) })
   const last = await meanwhile(typed('105', '2026-02-20'), typed('110', '2026-03-01'))
   assert.equal(last.manualPrice, '110.00000000')
-  assert.equal((await pricesOf(OWNER, house.id)).length, 2)
+  // The older one waited, and is compared with the one written meanwhile.
+  const older = await meanwhile(typed('120', '2026-03-05'), typed('115', '2026-03-04'))
+  assert.equal(older.manualPrice, '120.00000000')
+  assert.equal((await pricesOf(OWNER, house.id)).length, 4)
 })
