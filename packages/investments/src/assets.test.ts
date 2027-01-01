@@ -474,6 +474,19 @@ test('an asset is held while some account has some of it left', async () => {
   assert.equal(await heldOn(), true)
 })
 
+test('a purchase to come makes an asset held on its day, and a sale to come lets go of it on its own', async () => {
+  const world = await declare(OWNER, { name: 'World', instrument: WORLD })
+  await trade(db(), world.id, { on: '2026-03-11' })
+  await trade(db(), world.id, { type: 'sell', on: '2026-03-15' })
+  for (const [on, held] of [
+    ['2026-03-10', false],
+    ['2026-03-11', true],
+    ['2026-03-14', true],
+    ['2026-03-15', false],
+  ] as const)
+    assert.equal((await list(OWNER, day(on)))[0]?.held, held, on)
+})
+
 /** What `run` sends to the database, the driver's own type lookup aside. */
 async function queriesOf(run: () => Promise<unknown>): Promise<number> {
   const { options } = db()

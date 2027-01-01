@@ -169,7 +169,8 @@ export async function stopFollowing(tx: Executor, userId: string, id: string): P
   await tx`delete from investments.asset where id = ${asset.id}`
 }
 
-const LAST_DAY = '9999-12-31' as CalendarDate
+/** A commitment is a placement or is none, whatever the day it is read on. */
+const ANY_DAY = '9999-12-31' as CalendarDate
 
 /**
  * Says what a scheduled placement buys, in the place of what it bought until then:
@@ -184,8 +185,7 @@ export async function attachPlan(
   commitmentId: string,
   assetId: string,
 ): Promise<void> {
-  // It is a placement or is none, whatever the day it is read on.
-  const commitment = await commitmentOf(tx, userId, commitmentId, LAST_DAY)
+  const commitment = await commitmentOf(tx, userId, commitmentId, ANY_DAY)
   if (commitment.kind !== 'investment_plan')
     throw new Refusal('not_a_placement', 'Only a scheduled placement buys an asset')
   const [asset] = (await holdAssets(tx, userId, [assetId])) as [Asset]
@@ -202,19 +202,17 @@ export interface ListedAsset extends Asset {
   mass: AssetNature
   /** The last one its source gave, or the last one typed by hand. Null when there is none. */
   price: string | null
-  /** Whether some account has some of it left; false for one that is only followed. */
+  /** Whether some account has some of it left on that day; false for one that is only followed. */
   held: boolean
 }
 
 /** Everything a person holds or follows on a day, by name. */
-export async function listAssets(sql: Executor, userId: string, _on: CalendarDate): Promise<ListedAsset[]> {
+export async function listAssets(sql: Executor, userId: string, on: CalendarDate): Promise<ListedAsset[]> {
   const assets = await assetsOf(sql, userId)
   const quoted = assets.flatMap(({ instrumentId }) => instrumentId ?? [])
   const known = new Map((await instruments(sql, quoted)).map((instrument) => [instrument.id, instrument]))
   const quotes = await quotesOf(sql, quoted)
-  const held = new Set(
-    holdingsOf(await tradesOf(sql, userId), new Map(), LAST_DAY).map(({ assetId }) => assetId),
-  )
+  const held = new Set(holdingsOf(await tradesOf(sql, userId), new Map(), on).map(({ assetId }) => assetId))
   return assets.map((asset) => {
     const { id, instrumentId, nature, manualPrice } = asset
     const instrument = (instrumentId && known.get(instrumentId)) || null
