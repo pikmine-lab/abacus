@@ -212,6 +212,38 @@ test('fix_investment_operation takes the price of one unit, and the total follow
 const batch = (userId: string, operations: object[]) =>
   call(userId, 'record_investment_operations', { operations })
 
+async function costOf(userId: string, asset: string): Promise<number> {
+  const { accounts } = (await call(userId, 'get_portfolio', {})).json() as {
+    accounts: { positions: { asset: string; costBasis: number }[] }[]
+  }
+  return accounts.flatMap((a) => a.positions).find((p) => p.asset === asset)!.costBasis
+}
+
+test('the lines of a batch dated the same day count in the order they are given', async () => {
+  const userId = await holder()
+  const names = ['Nord', 'Sud', 'Est', 'Ouest', 'Centre', 'Large']
+  for (const name of names) await declareAsset(userId, { name })
+  const on = { account: 'PEA', date: '2026-06-01' }
+  const bought = await batch(
+    userId,
+    names.flatMap((asset) => [
+      { ...on, asset, type: 'buy', quantity: 10, amount: 1000 },
+      { ...on, asset, type: 'sell', quantity: 5, amount: 600 },
+    ]),
+  )
+  assert.equal(bought.isError, false, bought.text)
+  for (const asset of names) assert.equal(await costOf(userId, asset), 500, asset)
+
+  // Ten held at 100 each: selling five and buying five at 200 is not buying, then selling.
+  await batch(userId, [{ ...purchase, amount: 1000 }])
+  const swapped = await batch(userId, [
+    { ...trade, type: 'sell', date: '2026-06-02', quantity: 5, amount: 900 },
+    { ...trade, type: 'buy', date: '2026-06-02', quantity: 5, amount: 1000 },
+  ])
+  assert.equal(swapped.isError, false, swapped.text)
+  assert.equal(await costOf(userId, 'Fonds Monde'), 1500)
+})
+
 test('in a batch, a sale needs its purchase on an earlier date, and not on an earlier line', async () => {
   const userId = await holder()
   const sale = { ...trade, type: 'sell', quantity: 4, amount: 2080 }
