@@ -834,6 +834,20 @@ test('a day that changes between the two readings asks for another run, and judg
   assert.equal(last, "Verdict : la répétition n'a pas pu se faire, la livraison n'est pas vérifiée.")
 })
 
+test('a table the migration fills has its statistics when the branch reads it', async () => {
+  const from = branchWith('filled', 'create table filled as select n from generate_series(1, 1000) n;')
+  rewrite(from, 'packages/core/src/services/investments.ts', [
+    [
+      'const assets = await listAssetsDs(sql, userId)',
+      `const assets = await listAssetsDs(sql, userId)
+       const [filled] = await sql\`select reltuples from pg_class where oid = 'filled'::regclass\`
+       if (filled?.reltuples !== 1000) throw new Error('no statistics')`,
+    ],
+  ])
+  const { code, output } = await rehearse(backup, { from })
+  assert.equal(code, 0, output)
+})
+
 test('figures the branch can no longer read stop the delivery, without the row the error quotes', async () => {
   // The refunds, in the table of their module: the version in service only knows the column of the movement.
   const from = branchWith(

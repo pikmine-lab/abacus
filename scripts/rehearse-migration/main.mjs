@@ -143,6 +143,8 @@ async function rehearseOnCopy({ container, file, compressed, previous, copy }) {
         ? `Migration : ${migration.applied.join(', ')}, en ${migration.milliseconds} ms.`
         : "Migration : aucune, cette branche n'en ajoute pas.",
     )
+    // Nor has a table the migration just filled.
+    await sql`analyze`
 
     const after = await mustDo(
       'La nouvelle version ne lit pas la copie migrée',
