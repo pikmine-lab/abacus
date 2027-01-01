@@ -150,12 +150,17 @@ test('a window goes from the first operation to today, unless it says otherwise'
 
 test('a window ends ten years after today at the latest, whatever day it asks for', async () => {
   await house()
-  assert.deepEqual(await reach({ to: '2036-03-14' }), ['2026-03-10', '2036-03-14'])
+  // The bounds alone: a window of ten years has 3650 days, and the days are not what is asked here.
+  const ends = async (said: Parameters<typeof portfolioHistory>[1], person = me) => {
+    const { history } = await portfolioHistory(person, said)
+    return [history?.from, history?.to]
+  }
+  assert.deepEqual(await ends({ to: '2036-03-14' }), ['2026-03-10', '2036-03-14'])
   for (const to of ['2036-03-15', '2036-03-16', '2126-01-01', '9999-12-31'])
-    assert.deepEqual(await reach({ to }), ['2026-03-10', '2036-03-15'], to)
+    assert.deepEqual(await ends({ to }), ['2026-03-10', '2036-03-15'], to)
   // A leap day has no tenth anniversary.
   const leap = { ...me, today: day('2028-02-29') }
-  assert.deepEqual(await reach({ to: '9999-12-31' }, leap), ['2026-03-10', '2038-02-28'])
+  assert.deepEqual(await ends({ to: '9999-12-31' }, leap), ['2026-03-10', '2038-02-28'])
 })
 
 test('a window that leaves no day has no history, and neither has someone without an operation', async () => {
