@@ -641,6 +641,10 @@ export async function correctOperationAction(_prev: FormState, formData: FormDat
   if (trade) rules.push({ name: 'quantity', kind: 'amount' })
   const invalid = await checkFields(formData, rules)
   if (invalid) return { fields: invalid }
+  // Left alone, a note is not sent back: the panel shows it on one line, and an
+  // old one may be longer than a note can now be.
+  const note = opt(formData, 'note') ?? null
+  const untouched = note === (opt(formData, 'shown.note')?.replace(/[\r\n]/g, '') ?? null)
   try {
     await correctOperation(context, {
       id: str(formData, 'operationId'),
@@ -648,7 +652,7 @@ export async function correctOperationAction(_prev: FormState, formData: FormDat
       quantity: trade ? n.amount('quantity') : undefined,
       amount: n.amount('amount'),
       operatedOn: str(formData, 'operatedOn'),
-      note: opt(formData, 'note') ?? null,
+      note: untouched ? undefined : note,
     })
   } catch (e) {
     return { error: await refusal(e) }

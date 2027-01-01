@@ -938,6 +938,8 @@ function OperationRow({
               <Field label={t('words.amount')} name="amount">
                 <AmountInput name="amount" defaultValue={operation.amount} />
               </Field>
+              {/* What it held when the panel opened: a note left alone is not sent back. */}
+              <input type="hidden" name="shown.note" value={operation.note ?? ''} />
               <TextField name="note" label={t('words.note')} defaultValue={operation.note ?? ''} />
               <SubmitButton className="self-start">{t('words.save')}</SubmitButton>
             </ActionForm>

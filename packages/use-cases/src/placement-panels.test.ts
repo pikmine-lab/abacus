@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import { assets, commitments, contextFor } from '@abacus/application'
+import { accounts, assets, commitments, contextFor, operations, recordOperations } from '@abacus/application'
 import { eur, type Steps } from '@abacus/use-case-language'
 import { signedInPage } from '@abacus/web/driver'
 import { preparationDriver } from './drivers.ts'
@@ -170,6 +170,36 @@ test('a correction that is refused keeps the quantity typed in it', async () => 
   await save(panel)
   await panel.locator('form .text-destructive').filter({ hasText: /\S/ }).waitFor()
   assert.equal(await quantity.inputValue(), '3')
+})
+
+test('a correction writes the note when it changed, and only then', async () => {
+  const note = 'Droits de garde\npremier semestre'
+  const [account] = (await accounts(context, {})).filter(({ name }) => name === 'PEA')
+  const fee = {
+    accountId: account?.id as string,
+    type: 'fee',
+    amount: '12.00',
+    operatedOn: '2026-06-01',
+  } as const
+  await recordOperations(context, { operations: [{ ...fee, note }] })
+  const written = async () => {
+    const [found] = (await operations(context, {})).operations
+    return [found?.amount.amount, found?.note]
+  }
+  const correct = async (field: 'Montant' | 'Note', value: string) => {
+    const panel = await correctingOperation('Frais', 'frais de compte')
+    await panel.getByRole('textbox', { name: field }).fill(value)
+    await save(panel)
+    await panel.waitFor({ state: 'detached' })
+  }
+
+  // The field shows it on one line, which is not a change of it.
+  await correct('Montant', '15')
+  assert.deepEqual(await written(), ['15.00', note])
+  await correct('Note', 'Droits de garde')
+  assert.deepEqual(await written(), ['15.00', 'Droits de garde'])
+  await correct('Note', '')
+  assert.deepEqual(await written(), ['15.00', null])
 })
 
 test('a fund is followed with the ISIN its search found', async () => {
