@@ -54,7 +54,7 @@ const CHECKED = 24
 const RESCUED = 4
 
 /** Two letters, nine alphanumerics, one check digit. */
-const ISIN = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/
+export const ISIN = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/
 
 async function searchYahoo(encodedQuery: string): Promise<YahooQuote[]> {
   return await getJson(`${yahooUrl()}/v1/finance/search?q=${encodedQuery}&quotesCount=25&newsCount=0`)

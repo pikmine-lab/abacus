@@ -34,7 +34,7 @@ const WORLD = {
   priceSource: 'yahoo',
   priceSourceRef: 'WRLD.PA',
   name: 'Amundi MSCI World',
-  isin: 'FR0000000001',
+  isin: 'LU1681043599',
 } as const
 
 const assetsHeldBy = async (userId: string): Promise<Asset[]> => [...(await assetsOf(db(), userId))]

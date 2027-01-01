@@ -60,6 +60,65 @@ test('what an instrument is declared with is stored, the rest left out', async (
   assert.notEqual(stored.id, 'mine')
 })
 
+test('an ISIN is kept in capitals and without spaces around it', async () => {
+  // Digits only after the country, a check digit of zero, letters inside.
+  const good = ['US0378331005', 'LU1681043599', 'FR0010315770', 'IE00B4L5Y983', 'AU0000XVGZA3']
+  for (const [n, isin] of [...good, ' lu1681043599\n'].entries()) {
+    const stored = await upsertInstrument(db(), { ...WORLD, priceSourceRef: `GOOD${n}`, isin })
+    assert.equal(stored.isin, isin.trim().toUpperCase())
+    const [row] = await db()`select isin from market.instrument where id = ${stored.id}`
+    assert.equal(row?.isin, stored.isin)
+  }
+})
+
+const MALFORMED = [
+  'my own words',
+  '',
+  'LU168104359',
+  'LU16810435999',
+  '121681043596',
+  'LU16810-3599',
+  'LU 168104359',
+  'LU168104359A',
+  // The shape of one, with a wrong check digit, then two digits swapped.
+  'LU1681043598',
+  'LU6181043599',
+]
+
+test('a malformed ISIN is not kept, and the instrument is stored without it', async () => {
+  for (const [n, isin] of MALFORMED.entries()) {
+    const stored = await upsertInstrument(db(), { ...WORLD, priceSourceRef: `BAD${n}`, isin })
+    assert.equal(stored.isin, null, isin)
+    const [row] = await db()`select isin from market.instrument where id = ${stored.id}`
+    assert.equal(row?.isin, null, isin)
+  }
+})
+
+test('the first ISIN stays, whatever a second declaration says', async () => {
+  const first = await upsertInstrument(db(), { ...WORLD, isin: 'LU1681043599' })
+  for (const isin of ['my own words', 'US0378331005', null])
+    assert.deepEqual(await upsertInstrument(db(), { ...WORLD, isin }), first)
+})
+
+test('an ISIN already stored is read in its form, a malformed one left out', async () => {
+  const { id } = await upsertInstrument(db(), WORLD)
+  const cases = [
+    ['LU1681043599', 'LU1681043599'],
+    [' lu1681043599 ', 'LU1681043599'],
+    ...MALFORMED.map((isin) => [isin, null]),
+  ] as const
+  for (const [kept, expected] of cases) {
+    await db()`update market.instrument set isin = ${kept} where id = ${id}`
+    const [read] = await instruments(db(), [id])
+    assert.equal(read?.isin, expected, String(kept))
+    const declared = await upsertInstrument(db(), WORLD)
+    assert.equal(declared.isin, expected, String(kept))
+    // Reading and declaring again leave the row as it is.
+    const [row] = await db()`select isin from market.instrument where id = ${id}`
+    assert.equal(row?.isin, kept)
+  }
+})
+
 test('the same reference at two sources is two instruments', async () => {
   const quoted = await upsertInstrument(db(), WORLD)
   const coin = await upsertInstrument(db(), { ...WORLD, priceSource: 'coingecko' })
