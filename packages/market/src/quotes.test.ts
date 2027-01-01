@@ -149,6 +149,26 @@ test('a year of closes is asked for once, and not mistaken for the close of the 
   assert.deepEqual((await closesOf(acme))[0], ['2026-01-02', 600])
 })
 
+test('a history that reaches back less than a month is no history, and is asked for', async () => {
+  const { asked, quote, history } = source({}, { ACME: [{ quotedOn: '2026-01-02', price: '600' }] })
+  const acme = await upsertInstrument(db(), ACME)
+  await db()`
+    insert into market.instrument_price (instrument_id, quoted_on, price) values (${acme.id}, current_date - 5, 650)
+  `
+  await refreshQuotes(db(), [acme.id], { quote, history })
+  assert.deepEqual(asked.histories, ['ACME'])
+})
+
+test('a history that reaches back more than a month is one, and is not asked for again', async () => {
+  const { asked, quote, history } = source({}, { ACME: [{ quotedOn: '2026-01-02', price: '600' }] })
+  const acme = await upsertInstrument(db(), ACME)
+  await db()`
+    insert into market.instrument_price (instrument_id, quoted_on, price) values (${acme.id}, current_date - 60, 650)
+  `
+  await refreshQuotes(db(), [acme.id], { quote, history })
+  assert.deepEqual(asked.histories, [])
+})
+
 test('a foreign price converts at the rate of its day, its history close by close', async () => {
   const { asked, quote, history } = source(
     { currency: 'usd', price: '300' },
