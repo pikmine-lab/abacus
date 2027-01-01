@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import { assets, contextFor } from '@abacus/application'
+import { assets, commitments, contextFor } from '@abacus/application'
 import { eur, type Steps } from '@abacus/use-case-language'
 import { signedInPage } from '@abacus/web/driver'
 import { preparationDriver } from './drivers.ts'
@@ -60,6 +60,8 @@ async function lookUp(panel: Locator, query: string): Promise<void> {
   await panel.locator('[cmdk-item][data-value^="new:"]').first().click()
 }
 
+const fundName = (panel: Locator) => panel.getByRole('textbox', { name: 'Sous quel nom le suivre' })
+
 async function declaringOperation(type: 'Achat' | 'Vente'): Promise<Locator> {
   await open('/investments')
   await page.getByRole('button', { name: 'Déclarer une opération' }).click()
@@ -67,6 +69,36 @@ async function declaringOperation(type: 'Achat' | 'Vente'): Promise<Locator> {
   await panel.getByRole('tab', { name: type, exact: true }).click()
   return panel
 }
+
+/** The correction of the placement, opened from its line: a link to it unfolds the placements. */
+async function correctingPlacement(): Promise<Locator> {
+  const from = { from: 'Compte courant', to: 'PEA', amount: eur('100.00'), firstDueOn: '2026-07-12' } as const
+  await arrange.createInvestmentPlan({ label: 'Versement mensuel', asset: 'Fonds Europe', ...from })
+  await open(`/investments?commitment=${(await placement()).id}`)
+  await page.getByRole('button', { name: 'Actions sur Versement mensuel', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Modifier' }).click()
+  return page.getByRole('dialog', { name: 'Versement mensuel' })
+}
+
+const placement = async () => {
+  const [found] = (await commitments(context, {})).commitments
+  assert.ok(found)
+  return found
+}
+
+const save = (panel: Locator) => panel.getByRole('button', { name: 'Enregistrer' }).click()
+
+test('a placement is corrected to a fund never followed before, which the correction declares', async () => {
+  const panel = await correctingPlacement()
+  await lookUp(panel, 'Amundi MSCI World')
+  await fundName(panel).fill('Monde')
+  await save(panel)
+  await panel.waitFor({ state: 'detached' })
+
+  assert.deepEqual(await followed(), ['Fonds Europe', 'Monde'])
+  const world = (await assets(context, {})).assets.find(({ name }) => name === 'Monde')
+  assert.equal((await placement()).assetId, world?.id)
+})
 
 test('a sale that is refused leaves nothing of the fund it looked up', async () => {
   const panel = await declaringOperation('Vente')

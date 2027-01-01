@@ -15,7 +15,7 @@ import {
 } from '@abacus/application'
 import type { Judgment } from '@abacus/application/vocabulary'
 import { getTranslations } from 'next-intl/server'
-import { assetOf } from '@/lib/actions/assets'
+import { assetOf, instrumentOf } from '@/lib/actions/assets'
 import {
   checkFields,
   errorRedirect,
@@ -115,9 +115,9 @@ export async function createInvestmentPlanAction(_prev: FormState, formData: For
     { name: 'amount', kind: 'amount' },
     { name: 'firstDueOn', kind: 'date' },
   ]
-  // Looked up on the spot, the asset arrives as its instrument reference and is
-  // declared by this submit, exactly as in the operation panel.
-  if (opt(formData, 'reference') === undefined) rules.push({ name: 'assetId' })
+  // Looked up on the spot, the asset arrives as its instrument and is declared
+  // by this submit, exactly as in the operation panel.
+  if (!instrumentOf(formData)) rules.push({ name: 'assetId' })
   const invalid = await checkFields(formData, rules)
   if (invalid) return { fields: invalid }
   const every = period(formData)
@@ -312,14 +312,19 @@ export async function editCommitmentAction(_prev: FormState, formData: FormData)
   const invalid = await checkFields(
     formData,
     placement
-      ? [{ name: 'label' }, { name: 'targetAccountId' }, { name: 'assetId' }]
+      ? [
+          { name: 'label' },
+          { name: 'targetAccountId' },
+          ...(instrumentOf(formData) ? [] : [{ name: 'assetId' }]),
+        ]
       : [{ name: 'label' }, { name: 'actor' }],
   )
   if (invalid) return { fields: invalid }
   const every = period(formData)
   if (!every) return { fields: { period: await fieldError('required') } }
   const actor = corrected(formData, 'actor')
-  const assetId = corrected(formData, 'assetId')
+  // A fund looked up on the spot is always another one than the one in force.
+  const reassigned = instrumentOf(formData) !== undefined || corrected(formData, 'assetId') !== undefined
   try {
     await editCommitment(context, {
       id: str(formData, 'commitmentId'),
@@ -327,7 +332,7 @@ export async function editCommitmentAction(_prev: FormState, formData: FormData)
       label: corrected(formData, 'label') ?? undefined,
       actor: actor ? named(actor) : undefined,
       targetAccountId: corrected(formData, 'targetAccountId') ?? undefined,
-      asset: assetId ? { id: assetId } : undefined,
+      asset: reassigned ? assetOf(formData) : undefined,
       categoryId: corrected(formData, 'categoryId'),
       activityId: corrected(formData, 'activityId'),
       engagedUntil: corrected(formData, 'engagedUntil'),
