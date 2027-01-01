@@ -63,7 +63,10 @@ async function sentBy(work: () => Promise<unknown>): Promise<string[]> {
   const { options } = db()
   const { debug } = options
   const sent: string[] = []
-  options.debug = (_connection, query) => void sent.push(query)
+  options.debug = (_connection, query) => {
+    // The driver reads the types of the base on each connection it opens: no entry asks for that.
+    if (!query.includes('pg_catalog.pg_type')) sent.push(query)
+  }
   try {
     await work()
   } finally {
