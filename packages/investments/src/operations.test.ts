@@ -1056,6 +1056,41 @@ test('a place in the list that no page gave, or gave for another order, is refus
     await assert.rejects(list(DATE, 1, {}, text), isBad)
 })
 
+test('a place altered anywhere, or that says something else, is refused in every order', async () => {
+  await record(
+    ...Array.from({ length: 2 }, () => buy('2026-01-05', '1', '1')),
+    ...Array.from({ length: 2 }, () => on('2026-01-05', 'fee', { amount: '1' })),
+  )
+  const isBad = refused('bad_cursor')
+  for (const sort of EVERY_SORT) {
+    const { field, direction } = sort
+    const next = (await list(sort, 1)).next!
+    const text = Buffer.from(next.slice(0, -8), 'base64url').toString()
+    // What breaks a text in quotes, in the place of each character in turn.
+    for (const broken of ['\n', '"', '\\'])
+      for (let n = 0; n < text.length; n++) {
+        const altered = Buffer.from(text.slice(0, n) + broken + text.slice(n + 1)).toString('base64url')
+        if (text[n] !== broken) await assert.rejects(list(sort, 1, {}, altered + next.slice(-8)), isBad)
+      }
+    for (const length of [0, 1, 7, 8, 9, next.length - 9, next.length - 1])
+      await assert.rejects(list(sort, 1, {}, next.slice(0, length)), isBad)
+    for (const other of [
+      null,
+      1,
+      {},
+      [],
+      [field],
+      [field, direction],
+      { field, direction },
+      [[field, direction]],
+    ])
+      await assert.rejects(
+        list(sort, 1, {}, Buffer.from(JSON.stringify(other)).toString('base64url') + next.slice(-8)),
+        isBad,
+      )
+  }
+})
+
 test('a place made up with care is refused too, before the database stops on it', async () => {
   const made = (place: readonly unknown[]) => {
     const text = JSON.stringify(place)

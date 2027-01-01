@@ -477,11 +477,20 @@ const KEYS: Record<OperationSort['field'], RegExp> = {
 /** The calendar of the kernel has a year 0, that of Postgres does not. */
 const isDay = (text: string) => !text.startsWith('0000') && parseCalendarDate(text) !== null
 
+/** What a text of that shape holds, or nothing: a key altered on its way may not read as JSON any more. */
+function partsOf(text: string) {
+  try {
+    return PLACE.test(text) ? JSON.parse(text) : null
+  } catch {
+    return null
+  }
+}
+
 /** Refuses with `bad_cursor` what no page gave, or gave for another order. */
 function placeIn(cursor: string, sort: OperationSort): Place {
-  const text = Buffer.from(cursor.slice(0, -8), 'base64url').toString()
-  if (PLACE.test(text)) {
-    const [, , key, operatedOn, recordedAt, id] = JSON.parse(text)
+  const parts = partsOf(Buffer.from(cursor.slice(0, -8), 'base64url').toString())
+  if (parts) {
+    const [, , key, operatedOn, recordedAt, id] = parts
     const isKey = key === null || (KEYS[sort.field].test(key) && (sort.field !== 'date' || isDay(key)))
     const place = { key, operatedOn, recordedAt, id }
     // Written again, it has to be the same: decoding alone skips what it cannot read.
