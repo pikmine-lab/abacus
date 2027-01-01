@@ -46,6 +46,7 @@ function listed(over: Partial<ListedCommitment>): ListedCommitment {
     nextAccountMove: null,
     amountEur: null,
     monthlyEur: null,
+    rate: null,
     progress: null,
     ...over,
   }

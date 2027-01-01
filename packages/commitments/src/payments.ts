@@ -1,7 +1,8 @@
 import type { CalendarDate } from '@abacus/kernel'
 import type { LedgerMovement } from '@abacus/ledger'
 import { type Executor, Refusal } from '@abacus/platform'
-import { type Commitment, commitmentOf, holdCommitment, resyncFinancing } from './rows.ts'
+import { type Commitment, commitmentOf, holdCommitment, resyncFinancing, settledOn } from './rows.ts'
+import type { CommitmentKind, Direction } from './vocabulary.ts'
 
 /*
  * Which movement paid which commitment. The movement itself is the ledger's: a
@@ -74,6 +75,69 @@ export async function financingPaidBy(
     for update of i
   `
   return paid ? await commitmentOf(tx, userId, paid.commitmentId, on) : null
+}
+
+/**
+ * The commitment each of these movements paid, by movement; one that paid none,
+ * or a commitment of someone else, is left out. It holds nothing: a reading that
+ * starts from movements finds here the commitments to give to `occurrencesOf`.
+ * One query, however many there are.
+ */
+export async function commitmentsPaidBy(
+  sql: Executor,
+  userId: string,
+  movementIds: readonly string[],
+): Promise<Map<string, string>> {
+  const paid = await sql<{ movementId: string; commitmentId: string }[]>`
+    select p.movement_id, p.commitment_id
+    from commitments.payment p
+    join commitments.commitment c on c.id = p.commitment_id
+    where c.user_id = ${userId} and p.movement_id = any(${[...movementIds]})
+  `
+  return new Map(paid.map(({ movementId, commitmentId }) => [movementId, commitmentId]))
+}
+
+/** A commitment with all that paid it: what money received for it, or owed on it, is worked out from. */
+export interface Engaged {
+  id: string
+  kind: CommitmentKind
+  direction: Direction
+  /** Financing only: what its installments add up to. */
+  totalAmount: string | null
+  /** The day it was cancelled, or the last day of the schedule of a financing paid off. */
+  endedOn: CalendarDate | null
+  /** The movements that paid it, with the place in the contract of the installment each settled; null without one. */
+  occurrences: { movementId: string; position: number | null }[]
+}
+
+/**
+ * These commitments with all that paid them, by id; what is missing or someone
+ * else's is left out. The occurrences are in the order of the contract, which
+ * is not the order they were paid in. Two queries, however many there are.
+ */
+export async function occurrencesOf(
+  sql: Executor,
+  userId: string,
+  ids: readonly string[],
+): Promise<Map<string, Engaged>> {
+  const rows = await sql<Omit<Engaged, 'occurrences'>[]>`
+    select c.id, c.kind, c.direction, c.total_amount,
+           case when c.kind = 'financing' then settled.settled_on else c.cancelled_on end as ended_on
+    from commitments.commitment c
+    left join lateral (${settledOn(sql)}) settled on true
+    where c.user_id = ${userId} and c.id = any(${[...ids]})
+  `
+  const engaged = new Map(rows.map((row): [string, Engaged] => [row.id, { ...row, occurrences: [] }]))
+  const paid = await sql<{ commitmentId: string; movementId: string; position: number | null }[]>`
+    select p.commitment_id, p.movement_id, i.position
+    from commitments.payment p
+    left join commitments.financing_installment i on i.movement_id = p.movement_id
+    where p.commitment_id = any(${[...engaged.keys()]})
+    order by i.position, p.movement_id
+  `
+  for (const { commitmentId, movementId, position } of paid)
+    engaged.get(commitmentId)!.occurrences.push({ movementId, position })
+  return engaged
 }
 
 /**

@@ -11,6 +11,7 @@ import {
   commitments as commitmentsOf,
   confirmOccurrence,
   contextFor,
+  correctMovement,
   createFinancing,
   createInvestmentPlan,
   createSubscription,
@@ -23,6 +24,7 @@ import {
   skipOccurrence,
 } from '../src/index.ts'
 import type { PreparationContext } from './context.ts'
+import { movementOf } from './ledger.ts'
 
 export function commitmentsSteps({ user, accountId, actorId }: PreparationContext): Partial<Steps> {
   const context = () => contextFor(user.id)
@@ -81,7 +83,15 @@ export function commitmentsSteps({ user, accountId, actorId }: PreparationContex
         firstDueOn,
       })
     },
-    async createFinancing({ label, creditor, account, total, instalments, firstDueOn, plan, card }) {
+    async createFinancing(financing) {
+      const { label, creditor, account, total, instalments, firstDueOn, plan, card, shares } = financing
+      const refundShares = []
+      for (const { debtor, amount, onTotal } of shares ?? [])
+        refundShares.push({
+          debtor: { id: await actorId(debtor) },
+          amount: amount.amount,
+          perOccurrence: !onTotal,
+        })
       await createFinancing(await context(), {
         label,
         actor: { id: await actorId(creditor) },
@@ -93,6 +103,7 @@ export function commitmentsSteps({ user, accountId, actorId }: PreparationContex
         periodUnit: 'month',
         firstDueOn,
         cardId: await cardId(card),
+        ...(shares ? { refundShares } : {}),
       })
     },
     async reviseSchedule({ financing, plan }) {
@@ -158,6 +169,10 @@ export function commitmentsSteps({ user, accountId, actorId }: PreparationContex
         targetAccountId: await accountId(account),
         reservesCommitmentId: await idOf(label),
       })
+    },
+    async unlinkFromCommitment(income) {
+      const { id } = await movementOf(user.id, income)
+      await correctMovement(await context(), { id, reservesCommitmentId: null })
     },
     async readRunningCommitments() {
       return (await commitmentsOf(await context(), {})).commitments.map((c) => c.label).sort()

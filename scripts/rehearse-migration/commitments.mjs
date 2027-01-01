@@ -90,6 +90,15 @@ function oldestOutOfOrder(installments) {
   return oldest === due[0] ? null : { dueOn: oldest.dueOn, amount: decimal(oldest.amount.amount) }
 }
 
+/** What is owed of the total of a financing, and the movements that settled a line of it. */
+const purchaseOf = ({ totalAmount, shares }, installments) => ({
+  total: decimal(totalAmount.amount),
+  claims: shares
+    .filter(({ perOccurrence }) => !perOccurrence)
+    .map(({ id, amount }) => ({ id, amount: decimal(amount.amount) })),
+  lines: installments.flatMap(({ movementId }) => movementId ?? []),
+})
+
 async function readByEntries({ commitments, financingSchedule }, context) {
   const { commitments: listed, pending } = await commitments(context, { activeOnly: false })
   const pendingOf = pendingById(
@@ -119,6 +128,7 @@ async function readByEntries({ commitments, financingSchedule }, context) {
       ...moneyOf(commitment, ({ amount }) => amount),
       listed: listedOf(commitment),
       oldestDue: oldestOutOfOrder(schedule.installments),
+      purchase: kind === 'financing' ? purchaseOf(commitment, schedule.installments) : null,
     })
   }
   return read

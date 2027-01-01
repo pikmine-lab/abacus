@@ -18,6 +18,7 @@ COPY packages/kernel/package.json packages/kernel/
 COPY packages/ledger/package.json packages/ledger/
 COPY packages/market/package.json packages/market/
 COPY packages/platform/package.json packages/platform/
+COPY packages/recoveries/package.json packages/recoveries/
 COPY apps/web/package.json apps/web/
 COPY apps/mcp/package.json apps/mcp/
 RUN pnpm install --frozen-lockfile

@@ -5,6 +5,7 @@ import { closeDb, db, inTransaction, Refusal } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   commitmentOf,
+  commitmentsOf,
   commitmentsOnCard,
   holdCommitment,
   reassignActor,
@@ -143,6 +144,19 @@ test('what belongs to someone else is refused as what does not exist, read or he
     await assert.rejects(read(db(), STRANGER, RENT, TODAY), notFound)
     await assert.rejects(read(db(), OWNER, id(99), TODAY), notFound)
   }
+})
+
+test('several commitments are read as each is alone, what is missing or of someone else left out', async () => {
+  await moves(JOINT, '2026-02-01')
+  const read = await commitmentsOf(db(), OWNER, [SOFA, id(99), RENT], TODAY)
+  assert.deepEqual([...read.keys()].toSorted(), [RENT, SOFA])
+  assert.deepEqual(read.get(RENT), await commitmentOf(db(), OWNER, RENT, TODAY))
+  assert.equal(read.get(RENT)?.accountId, JOINT)
+  const before = await commitmentsOf(db(), OWNER, [RENT], day('2026-01-31'))
+  assert.equal(before.get(RENT)?.accountId, CHECKING)
+
+  assert.equal((await commitmentsOf(db(), STRANGER, [RENT, SOFA], TODAY)).size, 0)
+  assert.equal((await commitmentsOf(db(), OWNER, [], TODAY)).size, 0)
 })
 
 test('the account is the one of the day asked for, and the next move already announced comes with it', async () => {

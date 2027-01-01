@@ -5,8 +5,10 @@ import * as ledger from '@abacus/ledger'
 import { closeDb, db, inTransaction, Refusal } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
+  commitmentsPaidBy,
   financingPaidBy,
   holdPaidBy,
+  occurrencesOf,
   realignInstallment,
   recordPayment,
   releaseMovement,
@@ -242,6 +244,113 @@ test('a movement names the financing it paid an installment of, and only that', 
   assert.equal(await financingPaidBy(db(), OWNER, paid!.id, TODAY), null)
   assert.equal(await financingPaidBy(db(), OWNER, GROCERIES, TODAY), null)
   assert.equal(await financingPaidBy(db(), STRANGER, PAID, TODAY), null)
+})
+
+test('a commitment names every movement that paid it, with its place in the contract when it has one', async () => {
+  // The third line paid before the second, and the rent twice.
+  const [second, third, january, february] = [id(31), id(32), id(33), id(34)]
+  for (const [movementId, commitmentId] of [
+    [second, SOFA],
+    [third, SOFA],
+    [january, RENT],
+    [february, RENT],
+  ] as const) {
+    await db()`
+      insert into ledger.movement (id, user_id, happened_on, amount, source_account_id, target_actor_id)
+      values (${movementId}, ${OWNER}, '2026-02-01', 10, ${CHECKING}, ${SHOP})
+    `
+    await recordPayment(db(), OWNER, commitmentId, movementId)
+  }
+  const pays = (position: number, movementId: string) => db()`
+    update commitments.financing_installment set movement_id = ${movementId}
+    where commitment_id = ${SOFA} and position = ${position}
+  `
+  await pays(3, third)
+  await db()`update commitments.commitment set cancelled_on = '2026-03-02' where id = ${RENT}`
+
+  const read = await occurrencesOf(db(), OWNER, [SOFA, RENT, TRIP, id(99)])
+  assert.deepEqual([...read.keys()].toSorted(), [RENT, SOFA, TRIP])
+  assert.deepEqual(read.get(RENT), {
+    id: RENT,
+    kind: 'subscription',
+    direction: 'outgoing',
+    totalAmount: null,
+    endedOn: '2026-03-02',
+    occurrences: [
+      { movementId: january, position: null },
+      { movementId: february, position: null },
+    ],
+  })
+  assert.deepEqual(read.get(SOFA), {
+    id: SOFA,
+    kind: 'financing',
+    direction: 'outgoing',
+    totalAmount: '330.00',
+    endedOn: null,
+    occurrences: [
+      { movementId: PAID, position: 1 },
+      { movementId: third, position: 3 },
+      // It pays the sofa, and settles no line of its schedule yet.
+      { movementId: second, position: null },
+    ],
+  })
+  assert.deepEqual(read.get(TRIP)?.occurrences, [])
+
+  // Paid off: it ends on the last day of its schedule, whichever line was paid last.
+  await pays(2, second)
+  assert.equal((await occurrencesOf(db(), OWNER, [SOFA])).get(SOFA)?.endedOn, '2026-03-10')
+  assert.equal((await occurrencesOf(db(), STRANGER, [SOFA, RENT])).size, 0)
+  assert.equal((await occurrencesOf(db(), OWNER, [])).size, 0)
+})
+
+/** What `run` sends to the database, the driver's own type lookup aside. */
+async function queriesOf(run: () => Promise<unknown>): Promise<number> {
+  const { options } = db()
+  const { debug } = options
+  let sent = 0
+  options.debug = (_connection, query) => {
+    if (!query.includes('pg_catalog.pg_type')) sent += 1
+  }
+  try {
+    await run()
+    return sent
+  } finally {
+    options.debug = debug
+  }
+}
+
+test('what paid the commitments is read in two queries, for one of them as for all', async () => {
+  await recordPayment(db(), OWNER, RENT, GROCERIES)
+  assert.equal(await queriesOf(() => occurrencesOf(db(), OWNER, [SOFA])), 2)
+  assert.equal(await queriesOf(() => occurrencesOf(db(), OWNER, [SOFA, RENT, TRIP])), 2)
+})
+
+test('movements name the commitment each paid, those that paid none or are someone else’s left out', async () => {
+  await db()`
+    insert into ledger.movement (id, user_id, happened_on, amount, source_account_id, target_actor_id)
+    values (${id(31)}, ${OWNER}, '2026-03-01', 900, ${CHECKING}, ${SHOP})
+  `
+  await recordPayment(db(), OWNER, RENT, id(31))
+
+  assert.deepEqual(
+    await commitmentsPaidBy(db(), OWNER, [GROCERIES, id(31), PAID, id(99)]),
+    new Map([
+      [id(31), RENT],
+      [PAID, SOFA],
+    ]),
+  )
+  assert.deepEqual(await commitmentsPaidBy(db(), OWNER, []), new Map())
+  assert.deepEqual(await commitmentsPaidBy(db(), STRANGER, [PAID, id(31)]), new Map())
+})
+
+test('what movements paid is read in one query, for one of them as for all, and holds nothing', async () => {
+  await recordPayment(db(), OWNER, RENT, GROCERIES)
+  assert.equal(await queriesOf(() => commitmentsPaidBy(db(), OWNER, [PAID])), 1)
+  assert.equal(await queriesOf(() => commitmentsPaidBy(db(), OWNER, [PAID, GROCERIES])), 1)
+  await inTransaction(async (tx) => {
+    await commitmentsPaidBy(tx, OWNER, [PAID, GROCERIES])
+    assert.deepEqual(await free(), [RENT, SOFA, TRIP])
+  })
 })
 
 test('the installment a movement paid is held once its financing is named', async () => {

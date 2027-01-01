@@ -57,6 +57,15 @@ export interface Installment {
   movementId: string | null
 }
 
+/** The day the commitment `c` was paid off: a financing with no line of its schedule left to pay, null otherwise. */
+export function settledOn(sql: Executor) {
+  return sql`
+    select max(i.due_on) as settled_on from commitments.financing_installment i
+    where i.commitment_id = c.id
+    having bool_and(i.movement_id is not null)
+  `
+}
+
 /**
  * The commitments as they stand on a day, to complete with a `where`: `c` is the
  * commitment, and `settled.settled_on` is null while it has something left to pay.
@@ -82,11 +91,7 @@ export function commitmentsOn(sql: Executor, on: CalendarDate) {
       where e.commitment_id = c.id and e.type = 'account_changed' and e.occurred_on > ${on}
       order by e.occurred_on, e.created_at limit 1
     ) moving on true
-    left join lateral (
-      select max(i.due_on) as settled_on from commitments.financing_installment i
-      where i.commitment_id = c.id
-      having bool_and(i.movement_id is not null)
-    ) settled on true
+    left join lateral (${settledOn(sql)}) settled on true
   `
 }
 
@@ -104,10 +109,24 @@ export async function commitmentOf(
   return commitment
 }
 
+/** Several commitments as they stand on a day, by id: what is missing or someone else's is left out. One query. */
+export async function commitmentsOf(
+  sql: Executor,
+  userId: string,
+  ids: readonly string[],
+  on: CalendarDate,
+): Promise<Map<string, Commitment>> {
+  const rows = await sql<Commitment[]>`
+    ${commitmentsOn(sql, on)} where c.user_id = ${userId} and c.id = any(${[...ids]})
+  `
+  return new Map(rows.map((commitment) => [commitment.id, commitment]))
+}
+
 /**
- * The same one, held until the transaction ends. Every gesture that changes a
- * commitment, its history or its schedule starts here: held first, then read, so
- * what a transaction it waited for wrote is seen, its history included.
+ * The same as `commitmentOf`, held until the transaction ends. Every gesture that
+ * changes a commitment, its history or its schedule starts here: held first,
+ * then read, so what a transaction it waited for wrote is seen, its history
+ * included.
  */
 export async function holdCommitment(
   tx: Executor,

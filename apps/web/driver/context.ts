@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import type { RefusalCode } from '@abacus/application'
 import { eur, type Money } from '@abacus/use-case-language'
 import type { BrowserContext, Locator, Page } from 'playwright'
 
@@ -45,6 +47,23 @@ export const typed = (money: Money) => money.amount.replace('.', ',')
  * by its markup: an open menu hides the page from whoever looks for a role.
  */
 export const gestureRefusal = (page: Page) => page.locator('main [role="alert"]')
+
+/** What the page says of each refusal, by code: the screens only show the sentence. */
+const SENTENCES: Record<string, string> = JSON.parse(
+  readFileSync(new URL('../src/i18n/messages/fr/errors.json', import.meta.url), 'utf8'),
+)
+
+/** The code a gesture is refused with, read from its sentence, null once it is done. Any other failure is thrown. */
+export async function refusalOf(gesture: Promise<void>): Promise<RefusalCode | null> {
+  try {
+    await gesture
+    return null
+  } catch (error) {
+    const code = Object.keys(SENTENCES).find((c) => SENTENCES[c] === (error as Error).message)
+    if (code) return code as RefusalCode
+    throw error
+  }
+}
 
 /** What Next renders in place of a page whose server code threw. */
 const CRASHED = /This page couldn.t load|Application error/

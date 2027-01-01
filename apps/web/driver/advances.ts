@@ -1,10 +1,11 @@
 import type { Steps } from '@abacus/use-case-language'
 import type { Locator } from 'playwright'
-import { gestureRefusal, moneyOf, typed, type WebContext } from './context.ts'
-import { correctionRefusal, escaped, isoDay, shortDate } from './ledger.ts'
+import { writeLines } from './commitments.ts'
+import { gestureRefusal, moneyOf, refusalOf, typed, type WebContext } from './context.ts'
+import { AMOUNT, corrected, correctionRefusal, escaped, isoDay, shortDate } from './ledger.ts'
 
 type ShareRef = Parameters<Steps['removeShare']>[0]
-type OpenClaim = Awaited<ReturnType<Steps['readOpenClaims']>>[number]
+type ClaimRef = Pick<ShareRef, 'debtor'> & (Pick<ShareRef, 'expense'> | { financing: string })
 
 /** A day as a date field shows it: "15 juin 2026". */
 const longDate = (day: string) =>
@@ -15,24 +16,68 @@ const longDate = (day: string) =>
     timeZone: 'UTC',
   }).format(new Date(`${day}T00:00:00Z`))
 
-const AMOUNT = /−?[\d\s  ]+,\d{2}\s?€/
-
 /**
  * The claims still awaited are the card heading the movements, one line per
- * person and per expense: its menu is named after both, and the line around it
- * carries what is owed, the plan's next payment and the refund's own gesture.
+ * person and per thing advanced: its menu is named after both, and the line
+ * around it carries what is owed, the plan's next payment and the refund's own
+ * gesture.
  */
-export function advancesSteps({ page, visit, pickDate, env }: WebContext): Partial<Steps> {
+export function advancesSteps(ctx: WebContext): Partial<Steps> {
+  const { page, visit, pickDate, env } = ctx
   const claims = () => page.getByRole('region', { name: 'À récupérer' })
-  const menuName = ({ expense, debtor }: ShareRef) =>
-    `Actions sur ${debtor} · ${expense.counterparty} du ${shortDate(expense.on)}`
+  const menuName = (claim: ClaimRef) =>
+    'financing' in claim
+      ? `Actions sur ${claim.debtor} · ${claim.financing} (financement)`
+      : `Actions sur ${claim.debtor} · ${claim.expense.counterparty} du ${shortDate(claim.expense.on)}`
 
   /** The line of that claim, and its menu. */
-  async function claimLine(share: ShareRef): Promise<{ line: Locator; menu: Locator }> {
+  async function claimLine(share: ClaimRef): Promise<{ line: Locator; menu: Locator }> {
     await visit('/movements')
     const menu = claims().getByRole('button', { name: menuName(share), exact: true })
     const line = menu.locator('xpath=ancestor::div[.//button[normalize-space()="Remboursé"]][1]')
     return { line, menu }
+  }
+
+  /** What a claim was advanced on, as the card names it: an expense and its day, or a financing. */
+  function advancedOn(name: string): { expense: ShareRef['expense'] } | { financing: string } {
+    const [, counterparty, day] = name.match(/^(.+) du (\d\d\/\d\d\/\d\d)$/) ?? []
+    if (counterparty && day) return { expense: { counterparty, on: isoDay(day) } }
+    const [, financing] = name.match(/^(.+) \(financement\)$/) ?? []
+    if (financing) return { financing }
+    throw new Error(`a claim on neither an expense nor a financing: "${name}"`)
+  }
+
+  /** The claims on the card: who owes, on what, and what is left of it. */
+  async function awaited() {
+    await visit('/movements')
+    await page.getByRole('heading', { name: 'Mouvements', level: 1 }).waitFor()
+    if ((await claims().count()) === 0) return []
+    const found = []
+    for (const menu of await claims()
+      .getByRole('button', { name: /^Actions sur / })
+      .all()) {
+      const name = (await menu.getAttribute('aria-label')) ?? ''
+      const [, debtor, on] = name.match(/^Actions sur (.+?) · (.+)$/) ?? []
+      if (!(debtor && on)) throw new Error(`not a claim: "${name}"`)
+      const text = await menu
+        .locator('xpath=ancestor::div[.//button[normalize-space()="Remboursé"]][1]')
+        .innerText()
+      const owes = text.match(new RegExp(`doit (${AMOUNT.source})`))
+      if (!owes) throw new Error(`no amount owed on the claim "${name}": ${text}`)
+      const day = '(\\d\\d/\\d\\d/\\d\\d)'
+      const next = text.match(new RegExp(`prochain versement : (${AMOUNT.source}) le ${day}`))
+      const late = text.match(new RegExp(`En retard de (${AMOUNT.source}) depuis le ${day}`))
+      found.push({
+        debtor,
+        on: advancedOn(on),
+        left: {
+          remaining: moneyOf(owes[1] as string),
+          ...(next ? { nextDue: { on: isoDay(next[2] as string), amount: moneyOf(next[1] as string) } } : {}),
+          ...(late ? { late: { since: isoDay(late[2] as string), amount: moneyOf(late[1] as string) } } : {}),
+        },
+      })
+    }
+    return found
   }
 
   /**
@@ -100,10 +145,23 @@ export function advancesSteps({ page, visit, pickDate, env }: WebContext): Parti
       ])
       if (await refusal.count()) throw new Error((await refusal.allInnerTexts()).join(' ').trim())
     },
-    async planShare({ count, firstDueOn, ...share }) {
+    async correctShare({ amount, ...share }) {
+      const panel = await correcting(share)
+      const box = panel
+        .getByRole('button', { name: `Retirer la part de ${share.debtor}`, exact: true })
+        .locator('xpath=ancestor::div[.//label][1]')
+      await box.getByRole('textbox', { name: 'Sa part (€)' }).fill(typed(amount))
+      await panel.getByRole('button', { name: 'Enregistrer' }).click()
+      return refusalOf(corrected(panel))
+    },
+    async planShare({ count, firstDueOn, plan, ...share }) {
       const sheet = await planning(share)
       await sheet.getByRole('textbox', { name: 'Nombre d’échéances' }).fill(String(count))
       await pickDate(sheet, 'Première échéance', firstDueOn)
+      if (plan) {
+        await sheet.getByRole('button', { name: 'Ajuster chaque échéance' }).click()
+        await writeLines(ctx, sheet, plan)
+      }
       await sheet.getByRole('button', { name: 'Enregistrer l’échéancier' }).click()
       await sheet.waitFor({ state: 'detached' })
     },
@@ -119,33 +177,14 @@ export function advancesSteps({ page, visit, pickDate, env }: WebContext): Parti
       await sent(page.getByRole('menuitem', { name: 'Solder : rien de plus ne reviendra' }))
     },
     async readOpenClaims() {
-      await visit('/movements')
-      await page.getByRole('heading', { name: 'Mouvements', level: 1 }).waitFor()
-      if ((await claims().count()) === 0) return []
-      const found: OpenClaim[] = []
-      for (const menu of await claims()
-        .getByRole('button', { name: /^Actions sur / })
-        .all()) {
-        const name = (await menu.getAttribute('aria-label')) ?? ''
-        const [, debtor, counterparty, day] =
-          name.match(/^Actions sur (.+) · (.+) du (\d\d\/\d\d\/\d\d)$/) ?? []
-        if (!(debtor && counterparty && day)) throw new Error(`not a claim of an expense: "${name}"`)
-        const text = await menu
-          .locator('xpath=ancestor::div[.//button[normalize-space()="Remboursé"]][1]')
-          .innerText()
-        const owes = text.match(new RegExp(`doit (${AMOUNT.source})`))
-        if (!owes) throw new Error(`no amount owed on the claim "${name}": ${text}`)
-        const next = text.match(
-          new RegExp(`prochain versement : (${AMOUNT.source}) le (\\d\\d/\\d\\d/\\d\\d)`),
-        )
-        found.push({
-          debtor,
-          expense: { counterparty, on: isoDay(day) },
-          remaining: moneyOf(owes[1] as string),
-          ...(next ? { nextDue: { on: isoDay(next[2] as string), amount: moneyOf(next[1] as string) } } : {}),
-        })
-      }
-      return found
+      return (await awaited()).flatMap(({ debtor, on, left }) =>
+        'expense' in on ? [{ debtor, expense: on.expense, ...left }] : [],
+      )
+    },
+    async readOpenFinancingClaims() {
+      return (await awaited()).flatMap(({ debtor, on, left }) =>
+        'financing' in on ? [{ debtor, financing: on.financing, ...left }] : [],
+      )
     },
   }
 }

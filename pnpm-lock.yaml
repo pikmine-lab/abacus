@@ -348,6 +348,9 @@ importers:
       '@abacus/platform':
         specifier: workspace:*
         version: link:../platform
+      '@abacus/recoveries':
+        specifier: workspace:*
+        version: link:../recoveries
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -426,6 +429,9 @@ importers:
       '@abacus/platform':
         specifier: workspace:*
         version: link:../platform
+      '@abacus/recoveries':
+        specifier: workspace:*
+        version: link:../recoveries
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -510,6 +516,25 @@ importers:
       postgres:
         specifier: ^3.4.9
         version: 3.4.9
+    devDependencies:
+      '@abacus/test-harness':
+        specifier: workspace:*
+        version: link:../test-harness
+
+  packages/recoveries:
+    dependencies:
+      '@abacus/commitments':
+        specifier: workspace:*
+        version: link:../commitments
+      '@abacus/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@abacus/ledger':
+        specifier: workspace:*
+        version: link:../ledger
+      '@abacus/platform':
+        specifier: workspace:*
+        version: link:../platform
     devDependencies:
       '@abacus/test-harness':
         specifier: workspace:*

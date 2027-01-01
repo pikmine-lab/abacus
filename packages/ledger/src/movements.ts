@@ -481,6 +481,63 @@ export async function getMovements(
   return ids.flatMap((id) => byId.get(id) ?? [])
 }
 
+/** A movement as what depends on the order of payments reads it. */
+export interface SettledMovement {
+  id: string
+  kind: MovementKind
+  amount: string
+  ghost: boolean
+  happenedOn: CalendarDate
+  /** The day it was paid: with a deferred card, that of the purchase and not of its debit. */
+  paidOn: CalendarDate
+  /** Its place among them by `happenedOn`, then by entry, then by id: the order the money moved in. */
+  landed: number
+}
+
+/**
+ * The movements of a user among these, in the order they were paid: by day of
+ * payment, then by entry, then by id. What is missing or someone else's is left
+ * out. Postgres orders them: two entries may be a microsecond apart, which a
+ * JavaScript date does not tell.
+ */
+export async function settledMovements(
+  sql: Executor,
+  userId: string,
+  ids: readonly string[],
+): Promise<SettledMovement[]> {
+  const rows = await sql<(Omit<SettledMovement, 'kind'> & Ends)[]>`
+    select id, amount, ghost, happened_on, coalesce(purchased_on, happened_on) as paid_on,
+           (row_number() over (order by happened_on, created_at, id))::int as landed,
+           source_account_id, source_actor_id, target_account_id, target_actor_id
+    from ledger.movement
+    where user_id = ${userId} and id = any(${[...ids]})
+    order by coalesce(purchased_on, happened_on), created_at, id
+  `
+  return rows.map(({ sourceAccountId, sourceActorId, targetAccountId, targetActorId, ...row }) => ({
+    ...row,
+    kind: kindOf({ sourceAccountId, sourceActorId, targetAccountId, targetActorId }),
+  }))
+}
+
+/**
+ * Holds these movements until the transaction ends, by ascending id: nobody
+ * corrects nor deletes them meanwhile, while something can still be tied to
+ * them. An id that is absent, missing or someone else's is left out: what reads
+ * it next refuses it.
+ */
+export async function holdMovements(
+  tx: Executor,
+  userId: string,
+  ids: readonly (string | null | undefined)[],
+): Promise<void> {
+  const named = ids.filter((id) => typeof id === 'string')
+  if (named.length === 0) return
+  await tx`
+    select from ledger.movement where user_id = ${userId} and id = any(${named})
+    order by id for no key update
+  `
+}
+
 async function movementOf(sql: Executor, userId: string, id: string): Promise<LedgerMovement> {
   const [movement] = await getMovements(sql, userId, [id])
   if (!movement) throw missing(id)

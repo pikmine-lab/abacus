@@ -1,5 +1,5 @@
 import { eur, type Steps } from '@abacus/use-case-language'
-import type { Arguments, McpContext } from './context.ts'
+import { type Arguments, type McpContext, refusalOf } from './context.ts'
 
 type MovementRef = Parameters<Steps['deleteMovement']>[0]
 type MovementFilter = Parameters<Steps['readMovements']>[0]
@@ -25,7 +25,14 @@ const selectionOf = ({ category, activity, sort, ...stated }: MovementFilter): A
 export interface ListedMovement {
   id: string
   counterparty?: string
-  claims?: { claimId: string; debtor: string }[]
+  claims?: {
+    claimId: string
+    debtor: string
+    owed: number
+    refunded: number
+    state: 'open' | 'settled' | 'written_off'
+  }[]
+  drawnFromReserve?: number
   activity?: string
   commitment?: string
   invoice?: { reference?: string; issuedOn: string }
@@ -67,6 +74,16 @@ export async function movementOf(
   return found
 }
 
+/** The claim of a person on an expense, as its history carries it. */
+export async function claimIdOf(
+  ctx: McpContext,
+  { expense, debtor }: { expense: MovementRef; debtor: string },
+): Promise<string> {
+  const claim = (await movementOf(ctx, expense)).claims?.find((c) => c.debtor === debtor)
+  if (!claim) throw new Error(`${debtor} owes nothing on "${expense.counterparty}" of ${expense.on}`)
+  return claim.claimId
+}
+
 /** The first and last day of a month, "YYYY-MM". */
 function monthBounds(month: string): { from: string; to: string } {
   const [year, monthOfYear] = month.split('-').map(Number) as [number, number]
@@ -106,7 +123,7 @@ export function ledgerSteps(ctx: McpContext): Partial<Steps> {
         toAccount: to,
       })
     },
-    async declareSharedExpense({ account, amount, payee, on, shares }) {
+    async declareSharedExpense({ account, amount, payee, on, shares, refundedNow }) {
       await declare({
         type: 'expense',
         date: on,
@@ -114,6 +131,7 @@ export function ledgerSteps(ctx: McpContext): Partial<Steps> {
         account,
         actor: payee,
         expectedRefunds: shares.map((s) => ({ from: s.debtor, amount: Number(s.amount.amount) })),
+        alreadyRefunded: refundedNow,
       })
     },
     async declareRefund({ account, amount, debtor, on, refunds }) {
@@ -123,6 +141,19 @@ export function ledgerSteps(ctx: McpContext): Partial<Steps> {
         amount: Number(amount.amount),
         account,
         actor: debtor,
+        refundsMovementId: (await movementOf(ctx, refunds)).id,
+      })
+    },
+    async declareClaimPayment({ account, amount, payer, on, claim }) {
+      const claimId = await claimIdOf(ctx, claim)
+      return refusalOf(
+        declare({ type: 'income', date: on, amount: Number(amount.amount), account, actor: payer, claimId }),
+      )
+    },
+    async linkRefund({ refund, refunds }) {
+      await call('fix_movement', {
+        movement: (await movementOf(ctx, refund)).id,
+        action: 'correct',
         refundsMovementId: (await movementOf(ctx, refunds)).id,
       })
     },
@@ -150,6 +181,15 @@ export function ledgerSteps(ctx: McpContext): Partial<Steps> {
         actor: payee,
       })
       return eur((rows[0]?.net ?? 0).toFixed(2))
+    },
+    async readListedReturns(expense) {
+      const { claims = [], drawnFromReserve } = await movementOf(ctx, expense)
+      const over = claims.filter((c) => c.state !== 'open')
+      const refunded = over.reduce((sum, c) => sum + c.refunded, 0)
+      return {
+        ...(over.length > 0 ? { refunded: eur(refunded.toFixed(2)) } : {}),
+        ...(drawnFromReserve === undefined ? {} : { drawn: eur(drawnFromReserve.toFixed(2)) }),
+      }
     },
     async readMovements(filter) {
       return (await everyMovement<Line>(ctx, selectionOf(filter))).map(lineOf)

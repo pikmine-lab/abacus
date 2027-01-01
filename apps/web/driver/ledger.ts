@@ -1,6 +1,6 @@
-import type { Money, Steps } from '@abacus/use-case-language'
+import { eur, type FinancingShareOwed, type Money, type Steps } from '@abacus/use-case-language'
 import type { Locator } from 'playwright'
-import { moneyOf, typed, type WebContext } from './context.ts'
+import { moneyOf, refusalOf, typed, type WebContext } from './context.ts'
 
 type MovementRef = Parameters<Steps['deleteMovement']>[0]
 type MovementFilter = Parameters<Steps['readMovements']>[0]
@@ -29,10 +29,64 @@ export const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\
 export const correctionRefusal = (panel: Locator) =>
   panel.locator('form').first().locator('.text-destructive').filter({ hasText: /\S/ })
 
+/** An amount in euros as the screens write it, inside a sentence. */
+export const AMOUNT = /−?[\d\s\u202f\u00a0]+,\d{2}\s?€/
+
 /** After a correction is saved: throws its refusal, returns once the panel is back to reading. */
-async function corrected(panel: Locator): Promise<void> {
+export async function corrected(panel: Locator): Promise<void> {
   const refusal = correctionRefusal(panel)
   await Promise.race([refusal.first().waitFor(), panel.waitFor({ state: 'detached' })])
+  if (await refusal.count()) throw new Error((await refusal.allInnerTexts()).join(' ').trim())
+}
+
+/** Types an actor's name; Tab, not Escape: Escape would close the whole panel. */
+async function actor(panel: Locator, field: string, name: string, nth = 0) {
+  const input = panel.getByRole('combobox', { name: field }).nth(nth)
+  await input.fill(name)
+  await input.press('Tab')
+}
+
+/** States who owes what, in the block every panel states shares with: one box per person. */
+export async function stateShares(panel: Locator, shares: FinancingShareOwed[]): Promise<void> {
+  for (const [index, { debtor, amount, onTotal }] of shares.entries()) {
+    await panel.getByRole('button', { name: 'Attendre un remboursement' }).click()
+    await actor(panel, 'Qui doit ?', debtor, index)
+    if (onTotal) await panel.getByRole('tab', { name: 'Sur le total' }).nth(index).click()
+    await panel.getByRole('textbox', { name: 'Sa part (€)' }).nth(index).fill(typed(amount))
+  }
+}
+
+/** Opens a movement of the list, then its correction. */
+async function correctingOf({ page, visit }: WebContext, { counterparty, on }: MovementRef) {
+  await visit('/movements')
+  await page
+    .getByRole('button', {
+      name: new RegExp(`^Ouvrir ${escaped(shortDate(on))} · ${escaped(counterparty)} · `),
+    })
+    .click()
+  await page.getByRole('dialog', { name: counterparty }).getByRole('button', { name: 'Corriger' }).click()
+  return page.getByRole('dialog', { name: 'Corriger le mouvement' })
+}
+
+/** Takes an income off what it is linked to: the share it paid back, or the commitment it was received for. */
+export async function detach(
+  ctx: WebContext,
+  income: MovementRef,
+  link: 'remboursement' | 'versement',
+): Promise<void> {
+  const panel = await correctingOf(ctx, income)
+  await panel.getByRole('button', { name: `Détacher ce ${link}` }).click()
+  const confirm = ctx.page.getByRole('alertdialog', { name: `Détacher ce ${link} ?` })
+  await confirm.getByRole('button', { name: 'Détacher', exact: true }).click()
+  // Done at once, outside the form: the confirmation closes on the answer
+  // (it hides the panel until then), and the link gives way to the offer
+  // to link again, or to the refusal.
+  await confirm.waitFor({ state: 'detached' })
+  const refusal = correctionRefusal(panel)
+  await Promise.race([
+    panel.getByRole('button', { name: 'Relier à ce qu’il rembourse ou couvre' }).waitFor(),
+    refusal.first().waitFor(),
+  ])
   if (await refusal.count()) throw new Error((await refusal.allInnerTexts()).join(' ').trim())
 }
 
@@ -55,28 +109,27 @@ export function ledgerSteps(ctx: WebContext): Partial<Steps> {
     await page.getByRole('option', { name: option, exact: true }).click()
   }
 
-  async function actor(panel: Locator, field: string, name: string, nth = 0) {
-    // Tab, not Escape: Escape would close the whole panel.
-    const input = panel.getByRole('combobox', { name: field }).nth(nth)
-    await input.fill(name)
-    await input.press('Tab')
-  }
-
   async function submit(panel: Locator) {
     await panel.getByRole('button', { name: 'Déclarer', exact: true }).click()
     await settle(panel)
   }
 
-  /** Opens a movement of the list, then its correction. */
-  async function correcting({ counterparty, on }: MovementRef): Promise<Locator> {
-    await visit('/movements')
+  const correcting = (movement: MovementRef) => correctingOf(ctx, movement)
+
+  /**
+   * Picks what a movement is linked to in the field that searches it: the
+   * proposal a pattern names, in one group of the proposals.
+   */
+  async function link(
+    panel: Locator,
+    { field, search, group, option }: { field: string; search: string; group: string; option: RegExp },
+  ) {
+    await panel.getByRole('combobox', { name: field }).fill(search)
     await page
-      .getByRole('button', {
-        name: new RegExp(`^Ouvrir ${escaped(shortDate(on))} · ${escaped(counterparty)} · `),
-      })
+      .getByRole('listbox', { name: field })
+      .getByRole('group', { name: group })
+      .getByRole('option', { name: option })
       .click()
-    await page.getByRole('dialog', { name: counterparty }).getByRole('button', { name: 'Corriger' }).click()
-    return page.getByRole('dialog', { name: 'Corriger le mouvement' })
   }
 
   /** What the address calls an entry, taken from the filter that names it, as a person picks it. */
@@ -167,15 +220,12 @@ export function ledgerSteps(ctx: WebContext): Partial<Steps> {
       await choose(panel, 'Vers le compte', to)
       await submit(panel)
     },
-    async declareSharedExpense({ account, amount, payee, on, shares }) {
+    async declareSharedExpense({ account, amount, payee, on, shares, refundedNow }) {
       const panel = await declaring('Dépense', on, amount)
       await choose(panel, 'Compte débité', account)
       await actor(panel, 'Payé à (acteur)', payee)
-      for (const [index, share] of shares.entries()) {
-        await panel.getByRole('button', { name: 'Attendre un remboursement' }).click()
-        await actor(panel, 'Qui doit ?', share.debtor, index)
-        await panel.getByRole('textbox', { name: 'Sa part (€)' }).nth(index).fill(typed(share.amount))
-      }
+      await stateShares(panel, shares)
+      if (refundedNow) await panel.getByRole('checkbox', { name: /^déjà remboursé/ }).check()
       await submit(panel)
     },
     async declareRefund({ account, amount, debtor, on, refunds }) {
@@ -184,15 +234,42 @@ export function ledgerSteps(ctx: WebContext): Partial<Steps> {
       await actor(panel, 'Reçu de (acteur)', debtor)
       await panel.getByRole('button', { name: 'Relier à ce qu’il rembourse ou couvre' }).click()
       // The field searches the whole history: the expense is found by its payee.
-      await panel.getByRole('combobox', { name: 'Rembourse' }).fill(refunds.counterparty)
-      await page
-        .getByRole('listbox', { name: 'Rembourse' })
-        .getByRole('group', { name: 'Trouvés' })
-        .getByRole('option', {
-          name: new RegExp(`^${escaped(refunds.counterparty)} · .* le ${escaped(shortDate(refunds.on))}$`),
-        })
-        .click()
+      await link(panel, {
+        field: 'Rembourse',
+        search: refunds.counterparty,
+        group: 'Trouvés',
+        option: new RegExp(`^${escaped(refunds.counterparty)} · .* le ${escaped(shortDate(refunds.on))}$`),
+      })
       await submit(panel)
+    },
+    async declareClaimPayment({ account, amount, payer, on, claim: { expense, debtor } }) {
+      const panel = await declaring('Revenu', on, amount)
+      await choose(panel, 'Compte crédité', account)
+      await actor(panel, 'Reçu de (acteur)', payer)
+      await panel.getByRole('button', { name: 'Relier à ce qu’il rembourse ou couvre' }).click()
+      const { counterparty, on: day } = expense
+      await link(panel, {
+        field: 'Rembourse',
+        search: debtor,
+        group: 'En attente',
+        option: new RegExp(
+          `^${escaped(debtor)} doit .* · ${escaped(counterparty)} du ${escaped(shortDate(day))}$`,
+        ),
+      })
+      return refusalOf(submit(panel))
+    },
+    async linkRefund({ refund, refunds }) {
+      // From the expense: its panel takes the incomes that already came in.
+      const panel = await correcting(refunds)
+      await panel.getByRole('button', { name: 'Relier un revenu déjà reçu' }).click()
+      await link(panel, {
+        field: 'Revenu déjà reçu',
+        search: refund.counterparty,
+        group: 'Trouvés',
+        option: new RegExp(`^${escaped(refund.counterparty)} · .* le ${escaped(shortDate(refund.on))}$`),
+      })
+      await panel.getByRole('button', { name: 'Enregistrer' }).click()
+      await corrected(panel)
     },
     async correctMovementAmount({ movement, amount }) {
       const panel = await correcting(movement)
@@ -209,22 +286,7 @@ export function ledgerSteps(ctx: WebContext): Partial<Steps> {
       await settle(confirm)
       await panel.waitFor({ state: 'detached' })
     },
-    async unlinkRefund(refund) {
-      const panel = await correcting(refund)
-      await panel.getByRole('button', { name: 'Détacher ce remboursement' }).click()
-      const confirm = page.getByRole('alertdialog', { name: 'Détacher ce remboursement ?' })
-      await confirm.getByRole('button', { name: 'Détacher', exact: true }).click()
-      // Done at once, outside the form: the confirmation closes on the answer
-      // (it hides the panel until then), and the link gives way to the offer
-      // to link again, or to the refusal.
-      await confirm.waitFor({ state: 'detached' })
-      const refusal = correctionRefusal(panel)
-      await Promise.race([
-        panel.getByRole('button', { name: 'Relier à ce qu’il rembourse ou couvre' }).waitFor(),
-        refusal.first().waitFor(),
-      ])
-      if (await refusal.count()) throw new Error((await refusal.allInnerTexts()).join(' ').trim())
-    },
+    unlinkRefund: (refund) => detach(ctx, refund, 'remboursement'),
     async readNetSpent({ payee, month }) {
       await visit(`/analysis?period=month&ref=${month}&by=actor`)
       const ranking = page.getByRole('region', { name: 'Dépenses par acteur' })
@@ -235,6 +297,26 @@ export function ledgerSteps(ctx: WebContext): Partial<Steps> {
       if ((await row.count()) === 0) return moneyOf('0 €')
       const label = (await row.first().getAttribute('aria-label')) ?? (await row.first().innerText())
       return moneyOf(label.slice(payee.length + 2).split(', ')[0] as string)
+    },
+    async readListedReturns({ counterparty, on }) {
+      await openMovements({ from: on, to: on })
+      const opener = page.getByRole('button', {
+        name: new RegExp(`^Ouvrir ${escaped(shortDate(on))} · ${escaped(counterparty)} · `),
+      })
+      const said = await page.getByRole('row').filter({ has: opener }).innerText()
+      const amount = `(${AMOUNT.source})`
+      // Under the amount, one line per share that is over: "Alex a remboursé
+      // 30,00 € le 08/06/26", or "Alex : 10,00 € sur 30,00 €, abandonné".
+      const over = [
+        ...said.matchAll(new RegExp(` a remboursé ${amount} le `, 'g')),
+        ...said.matchAll(new RegExp(` : ${amount} sur ${AMOUNT.source}, abandonné`, 'g')),
+      ]
+      const refunded = over.reduce((sum, m) => sum + Number(moneyOf(m[1] as string).amount), 0)
+      const drawn = said.match(new RegExp(`dont ${amount} pris sur la réserve`))
+      return {
+        ...(over.length > 0 ? { refunded: eur(refunded.toFixed(2)) } : {}),
+        ...(drawn ? { drawn: moneyOf(drawn[1] as string) } : {}),
+      }
     },
     async readMovements(filter) {
       await openMovements(filter)

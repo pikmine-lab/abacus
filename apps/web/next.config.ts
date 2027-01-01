@@ -13,6 +13,7 @@ const nextConfig: NextConfig = {
     '@abacus/ledger',
     '@abacus/market',
     '@abacus/platform',
+    '@abacus/recoveries',
   ],
   // Self-contained server bundle for the Docker image.
   output: 'standalone',

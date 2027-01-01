@@ -20,6 +20,7 @@ COPY packages/kernel/package.json packages/kernel/
 COPY packages/ledger/package.json packages/ledger/
 COPY packages/market/package.json packages/market/
 COPY packages/platform/package.json packages/platform/
+COPY packages/recoveries/package.json packages/recoveries/
 COPY apps/mcp/package.json apps/mcp/
 RUN pnpm install --frozen-lockfile --prod
 
@@ -33,6 +34,7 @@ COPY packages/kernel packages/kernel
 COPY packages/ledger packages/ledger
 COPY packages/market packages/market
 COPY packages/platform packages/platform
+COPY packages/recoveries packages/recoveries
 COPY apps/mcp apps/mcp
 
 ENV NODE_ENV=production

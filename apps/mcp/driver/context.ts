@@ -1,6 +1,7 @@
 import type { RefusalCode } from '@abacus/application'
 import { recordExercised } from '@abacus/use-case-language'
 import type { Client } from '@modelcontextprotocol/client'
+import { REFUSALS } from '../src/refusals.ts'
 
 export type Arguments = Record<string, unknown>
 
@@ -21,8 +22,23 @@ export interface McpContext {
   url: string
   /** Calls a tool and answers its JSON; an error reply throws its text as a ToolRefusal. Notes the tool and its action. */
   call<T>(tool: string, args: Arguments): Promise<T>
-  /** Calls a batch tool, which answers line by line: a failed line throws its error. */
+  /** Calls a batch tool, which answers line by line: a failed line throws its error as a ToolRefusal. */
   batch(tool: string, args: Arguments): Promise<void>
+}
+
+/** The code of the refusal a line of a batch was answered with: the line only carries its text. */
+const codeOf = (text: string | undefined) =>
+  (Object.keys(REFUSALS) as RefusalCode[]).find((code) => REFUSALS[code] === text)
+
+/** The code a gesture is refused with, null once it is done. Any other failure is thrown. */
+export async function refusalOf(gesture: Promise<unknown>): Promise<RefusalCode | null> {
+  try {
+    await gesture
+    return null
+  } catch (error) {
+    if (error instanceof ToolRefusal && error.code) return error.code
+    throw error
+  }
 }
 
 export function mcpContext(client: Client, url: string, timeoutMs: number): McpContext {
@@ -43,7 +59,7 @@ export function mcpContext(client: Client, url: string, timeoutMs: number): McpC
     async batch(tool, args) {
       const { results } = await call<{ results: { ok: boolean; error?: string }[] }>(tool, args)
       const failed = results.find((r) => !r.ok)
-      if (failed) throw new Error(failed.error ?? 'refused')
+      if (failed) throw new ToolRefusal(failed.error ?? 'refused', codeOf(failed.error))
     },
   }
 }

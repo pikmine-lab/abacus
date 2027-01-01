@@ -1,5 +1,5 @@
 import type { CaseUser, Money } from '@abacus/use-case-language'
-import { accounts, contextFor, createActor, listActors } from '../src/index.ts'
+import { accounts, contextFor, createActor, listActors, Refusal, type RefusalCode } from '../src/index.ts'
 
 /** What every preparation step module gets: the case user, and lookups by the names a case uses. */
 export interface PreparationContext {
@@ -14,6 +14,17 @@ export interface PreparationContext {
 }
 
 export const amountOf = (money: Money) => Number(money.amount)
+
+/** The code a gesture is refused with, null once it is done. Any other failure is thrown. */
+export async function refusalOf(gesture: () => Promise<void>): Promise<RefusalCode | null> {
+  try {
+    await gesture()
+    return null
+  } catch (error) {
+    if (error instanceof Refusal) return error.code
+    throw error
+  }
+}
 
 export function preparationContext(user: CaseUser, mcpUrl: string, webUrl: string): PreparationContext {
   return {

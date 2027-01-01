@@ -14,6 +14,7 @@
     "@abacus/ledger": "workspace:*",
     "@abacus/market": "workspace:*",
     "@abacus/platform": "workspace:*",
+    "@abacus/recoveries": "workspace:*",
     "zod": "^4.6.7"
   },
   "devDependencies": {
