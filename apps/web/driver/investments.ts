@@ -197,12 +197,18 @@ export function investmentsSteps({ page, visit, pickDate, settle }: WebContext):
     await settle(panel)
   }
 
-  async function correct(ref: OperationRef, { amount, quantity, on }: OperationChanges): Promise<void> {
+  async function correct(ref: OperationRef, changes: OperationChanges): Promise<void> {
+    const { account, amount, unitPrice, quantity, on } = changes
+    if (unitPrice) throw new Error('the panel corrects a total, never the price of one unit')
     await (await operationMenu(ref)).click()
     await page.getByRole('menuitem', { name: 'Corriger' }).click()
     const panel = page.getByRole('dialog', {
       name: `${TYPES[ref.type]} · ${ref.asset ?? 'frais de compte'}`,
     })
+    if (account) {
+      await panel.getByRole('combobox', { name: 'Compte' }).click()
+      await page.getByRole('option', { name: account, exact: true }).click()
+    }
     if (on) await pickDate(panel, 'Date', on)
     if (quantity !== undefined)
       await panel.getByRole('textbox', { name: 'Quantité' }).fill(quantity.replace('.', ','))
@@ -313,8 +319,8 @@ export function investmentsSteps({ page, visit, pickDate, settle }: WebContext):
         throw new Error(`the screen lists ${LISTED} operations at most: some may be missing`)
       return operations
     },
-    async readPositions() {
-      await visit('/investments')
+    async readPositions(sort) {
+      await visit(sort ? `/investments?positions=${sort}` : '/investments')
       const block = page.getByRole('region', { name: 'Positions' })
       if ((await block.count()) === 0) return []
       const rows = await block.locator('a[href^="/investments/"]').evaluateAll((links) =>

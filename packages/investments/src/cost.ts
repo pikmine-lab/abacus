@@ -86,11 +86,12 @@ function linesOf(trades: readonly Trade[]): Trade[][] {
 }
 
 /**
- * The trades of one line, those of the same day recorded at the same moment put
- * back in an order that can have happened: when the one given sells more than is
- * held, the purchases go first. Nothing but a random identifier orders them, so
- * that order says nothing; one that is possible is kept, right or not, since
- * nothing tells which was meant.
+ * The trades of one line. Nothing but a random identifier orders those of the
+ * same day recorded at the same moment: when a sale there sells more than is held
+ * by then, and the purchases recorded with it are enough to cover every sale, the
+ * purchases go first. Any other order is kept: one that is possible, right or
+ * not, since nothing tells which was meant, and one that no other order would
+ * make possible.
  */
 function purchasesFirstWhenShort(line: readonly Trade[]): Trade[] {
   const settled: Trade[] = []
@@ -98,14 +99,16 @@ function purchasesFirstWhenShort(line: readonly Trade[]): Trade[] {
   for (let start = 0; start < line.length; ) {
     const { operatedOn, recordedAt } = line[start]!
     let end = start
-    let short = false
+    let uncovered = false
     for (; line[end]?.operatedOn === operatedOn && line[end]?.recordedAt === recordedAt; end++) {
       held = moved(held, line[end]!)
-      if (compareQuantities(held, NONE) < 0) short = true
+      if (line[end]!.type === 'sell' && compareQuantities(held, NONE) < 0) uncovered = true
     }
     const together = line.slice(start, end)
+    // What is held by now is the same in any order, and no sale goes lower once the purchases went first.
+    const covers = compareQuantities(held, NONE) >= 0
     settled.push(
-      ...(short
+      ...(uncovered && covers
         ? [
             ...together.filter(({ type }) => type === 'buy'),
             ...together.filter(({ type }) => type === 'sell'),

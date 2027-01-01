@@ -37,12 +37,17 @@ export interface Operation {
 export type DeclaredOperation = Omit<Operation, 'amount'> &
   ({ amount: Money; unitPrice?: never } | { unitPrice: Money; amount?: never })
 
-/** What a correction changes of an operation. */
+/** What a correction changes of an operation: its total, or the price of one unit it follows from. */
 export interface OperationChanges {
+  account?: string
   amount?: Money
+  unitPrice?: Money
   quantity?: string
   on?: string
 }
+
+/** What the holdings are ordered on. */
+export type PositionSort = 'name' | 'quantity' | 'price' | 'value' | 'gain'
 
 /**
  * How the list of operations is ordered, and where it is cut once ordered:
@@ -148,6 +153,8 @@ export interface InvestmentsSteps {
   recordOperation(operation: DeclaredOperation): Promise<void>
   /** Declares an operation: the code of the refusal, or null once declared. */
   proposeOperation(operation: DeclaredOperation): Promise<InvestmentRefusal | null>
+  /** Declares several operations as one: the code of the refusal, or null once all are declared. */
+  proposeOperations(operations: DeclaredOperation[]): Promise<InvestmentRefusal | null>
   correctOperation(operation: OperationRef, changes: OperationChanges): Promise<void>
   /** Corrects an operation: the code of the refusal, or null once corrected. */
   proposeCorrection(operation: OperationRef, changes: OperationChanges): Promise<InvestmentRefusal | null>
@@ -159,7 +166,8 @@ export interface InvestmentsSteps {
    * cuts the list at its own length refuses to read another.
    */
   readOperations(read?: OperationsRead): Promise<Omit<Operation, 'account'>[]>
-  readPositions(): Promise<Position[]>
+  /** The holdings, the one worth the most first unless told otherwise. */
+  readPositions(sort?: PositionSort): Promise<Position[]>
   /**
    * The holdings by nature, the mass worth the most first. Refused by an
    * interface that only totals them account by account when several hold some.

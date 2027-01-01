@@ -143,12 +143,15 @@ async function rehearseOnCopy({ container, file, compressed, previous, copy }) {
         ? `Migration : ${migration.applied.join(', ')}, en ${migration.milliseconds} ms.`
         : "Migration : aucune, cette branche n'en ajoute pas.",
     )
+    // Nor has a table the migration just filled.
+    await sql`analyze`
 
     const after = await mustDo(
       'La nouvelle version ne lit pas la copie migrée',
       ask(ROOT, 'after', copy, people),
       true,
     )
+    if (after.dayChanged) throw new Stop('Le jour a changé pendant la répétition : relance-la.')
     return [
       ...compare(
         { people, tables, ...links },

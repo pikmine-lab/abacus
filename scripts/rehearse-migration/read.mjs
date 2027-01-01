@@ -109,6 +109,9 @@ async function after(readBefore) {
   const people = []
   for (const { userId, today } of readBefore)
     people.push(await figuresOf(version, { ...(await version.application.contextFor(userId)), today }))
+  // Some figures are read on the day it is, whatever the day given: still the same one here, it was for both versions.
+  for (const { userId, today } of readBefore)
+    if ((await version.application.contextFor(userId)).today !== today) return { dayChanged: true }
   return { people, values: await refusedValues(version.sql, version.application) }
 }
 

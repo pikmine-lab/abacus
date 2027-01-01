@@ -143,7 +143,20 @@ export const gestures: Record<string, Entry> = {
   'asset.set-price': { web: 'setAssetPriceAction', mcp: 'manage_assets · set_price' },
   'asset.unfollow': { web: 'stopFollowingAction', mcp: 'manage_assets · unfollow' },
   'operation.record': { web: 'recordOperationAction', mcp: 'record_investment_operations' },
+  'operation.record-several': {
+    web: {
+      missingReason:
+        'The panel declares one operation: several as one come from a list an AI reads, such as a statement.',
+    },
+    mcp: 'record_investment_operations',
+  },
   'operation.correct': { web: 'correctOperationAction', mcp: 'fix_investment_operation · correct' },
+  'operation.correct-unit-price': {
+    web: {
+      missingReason: 'The panel shows what left or entered the account, and that total is what it corrects.',
+    },
+    mcp: 'fix_investment_operation · correct',
+  },
   'operation.delete': { web: 'deleteOperationAction', mcp: 'fix_investment_operation · delete' },
 }
 

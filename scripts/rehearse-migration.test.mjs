@@ -281,6 +281,7 @@ test('the demo goes through, a second run beside it: everything is identical, no
         'Créances : identique',
         'Remboursements : identique',
         'Réserves : identique',
+        'Actifs : identique',
         'Positions : identique',
         'Comptes de placement : identique',
         'Opérations : identique',
@@ -560,12 +561,21 @@ test('a quantity, a transfer and a price that change stop the delivery, each und
     )
 })
 
+/** Puts what is wrong in place of what is right in a file of this copy. */
+function rewrite(copy, file, changes) {
+  const path = join(copy, file)
+  let code = readFileSync(path, 'utf8')
+  for (const [right, wrong] of changes) {
+    assert.equal(code.split(right).length, 2, `said once: ${right}`)
+    code = code.replace(right, wrong)
+  }
+  writeFileSync(path, code)
+}
+
 /** This version of the repository, computing what is held otherwise: each change is for one check to see. */
 function holdingOtherwise() {
   const copy = branchWith('holding-otherwise')
-  const queries = join(copy, 'packages/core/src/db/datasources/investments.ts')
-  let code = readFileSync(queries, 'utf8')
-  for (const [right, wrong] of [
+  rewrite(copy, 'packages/core/src/db/datasources/investments.ts', [
     // A sale that leaves its cost behind.
     ['else w.cost * (1 - t.quantity / w.quantity)', 'else w.cost'],
     // Contributions that forget what was taken out.
@@ -574,11 +584,7 @@ function holdingOtherwise() {
     ['o.operated_on desc, o.created_at desc`', 'o.operated_on desc, o.created_at`'],
     // A day valued at the close of the day before.
     ['and p.quoted_on <= h.day', 'and p.quoted_on < h.day'],
-  ]) {
-    assert.equal(code.split(right).length, 2, `said once: ${right}`)
-    code = code.replace(right, wrong)
-  }
-  writeFileSync(queries, code)
+  ])
   return copy
 }
 
@@ -611,11 +617,53 @@ test('what is held computed otherwise stops the delivery, though no row moves', 
   assert.match(last, REFUSED)
   assert.deepEqual(gapsUnder(output, 'Positions'), [`${lineOf(sold)} (coût moyen, coût, gain)`])
   const accounts = gapsUnder(output, 'Comptes de placement')
-  assert.equal(accounts.length, 3, output)
-  assert.ok(accounts.includes(`compte ${sold.account_id} (coût, apports, performance)`), output)
+  assert.equal(accounts.length, 4, output)
+  assert.ok(accounts.includes(`compte ${sold.account_id} (coût, apports, performance, masses)`), output)
+  assert.ok(accounts.includes('tous les comptes (masses)'), output)
   assert.deepEqual(gapsUnder(output, 'Opérations'), [`l'ordre des opérations à partir du ${day}`])
   assert.match(gapsUnder(output, 'Valeur par jour')[0], /^valeur du portefeuille, \d+ jours à partir du /)
   for (const title of ['Soldes du jour', 'Liens', 'Autres valeurs enregistrées'])
+    assert.match(output, new RegExp(`^${title} : identique$`, 'm'))
+})
+
+/** This version of the repository, losing what it says beside the figures of a line: no row and no amount of a line moves. */
+function sayingLess() {
+  const copy = branchWith('saying-less')
+  rewrite(copy, 'packages/core/src/services/investments.ts', [
+    // An asset only followed is forgotten, and the others keep no title.
+    ['return assets.map((a) => {', "return assets.filter((a) => a.name !== 'Air Liquide').map((a) => {"],
+    ['return { ...a, instrument, nature:', 'return { ...a, instrument: null, nature:'],
+    ['return await assetPricesDs(db(), userId)', 'return new Map()'],
+    // The home page adds nothing to the balances.
+    ['value: held.reduce((sum, p) => sum + Number(p.value ?? 0), 0),', 'value: 0,'],
+    ['masses: byNature(held),', 'masses: [],'],
+  ])
+  rewrite(copy, 'packages/core/src/db/datasources/investments.ts', [
+    ['coalesce(q.quoted_at, a.manual_priced_on::timestamptz) as priced_at', 'null::timestamptz as priced_at'],
+  ])
+  return copy
+}
+
+test('a reading that loses an asset, its title, its last price or a total stops the delivery, though no row moves', async () => {
+  const { trade, followed } = await heldInTheDemo()
+  const quoted = "where instrument_id = (select instrument_id from asset where name = 'Air Liquide')"
+  const file = await backupWith(
+    'unpriced',
+    `delete from market.instrument_price ${quoted}`,
+    `delete from market.instrument_quote ${quoted}`,
+  )
+  const { code, output, last } = await rehearse(file, { from: sayingLess() })
+  assert.equal(code, 1, output)
+  assert.match(last, REFUSED)
+  const bought = trade('ETF S&P 500', 'buy')
+  const assets = gapsUnder(output, 'Actifs')
+  assert.ok(assets.includes(`actif ${followed}, ligne disparue`), output)
+  assert.ok(assets.includes(`actif ${bought.asset_id} (titre, dernier cours)`), output)
+  assert.ok(gapsUnder(output, 'Positions').includes(`${lineOf(bought)} (date du cours)`), output)
+  const accounts = gapsUnder(output, 'Comptes de placement')
+  assert.ok(accounts.includes(`compte ${bought.account_id} (masses)`), output)
+  assert.ok(accounts.includes('tous les comptes (valeur)'), output)
+  for (const title of ['Opérations', 'Valeur par jour', 'Liens', 'Autres valeurs enregistrées'])
     assert.match(output, new RegExp(`^${title} : identique$`, 'm'))
 })
 
@@ -787,6 +835,32 @@ test('shares, refunds and plans already over a rule are named, and the delivery 
       'm',
     ),
   )
+})
+
+test('a day that changes between the two readings asks for another run, and judges nothing', async () => {
+  // The branch reads once midnight has passed.
+  const from = branchWith('midnight')
+  rewrite(from, 'packages/platform/src/clock.ts', [
+    ['return instantOf(Date.now())', 'return instantOf(Date.now() + 86_400_000)'],
+  ])
+  const { code, output, last } = await rehearse(backup, { from })
+  assert.equal(code, 2, output)
+  assert.match(output, /^Le jour a changé pendant la répétition : relance-la\.$/m)
+  assert.equal(last, "Verdict : la répétition n'a pas pu se faire, la livraison n'est pas vérifiée.")
+})
+
+test('a table the migration fills has its statistics when the branch reads it', async () => {
+  const from = branchWith('filled', 'create table filled as select n from generate_series(1, 1000) n;')
+  rewrite(from, 'packages/core/src/services/investments.ts', [
+    [
+      'const assets = await listAssetsDs(sql, userId)',
+      `const assets = await listAssetsDs(sql, userId)
+       const [filled] = await sql\`select reltuples from pg_class where oid = 'filled'::regclass\`
+       if (filled?.reltuples !== 1000) throw new Error('no statistics')`,
+    ],
+  ])
+  const { code, output } = await rehearse(backup, { from })
+  assert.equal(code, 0, output)
 })
 
 test('figures the branch can no longer read stop the delivery, without the row the error quotes', async () => {

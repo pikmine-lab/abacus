@@ -52,6 +52,15 @@ test('each day is worth what is held that day at the last close known by then', 
   ])
 })
 
+test('a window may end on the last day of the calendar', () => {
+  const trades = [trade('buy', '2', '9999-12-30')]
+  const known = only({ '2026-01-05': '10' })
+  assert.deepEqual(worthByDay(trades, known, window('9999-12-29', '9999-12-31')), ['0.00', '20.00', '20.00'])
+  assert.deepEqual(worthByDay(trades, known, window('9999-12-31', '9999-12-31')), ['20.00'])
+  // A window that ends before it starts has no day.
+  assert.deepEqual(worthByDay(trades, known, window('9999-12-31', '9999-12-30')), [])
+})
+
 test('what happened before the window counts from its first day', () => {
   const trades = [trade('buy', '10', '2020-01-06'), trade('sell', '9', '2025-12-31')]
   const known = only({ '2020-01-06': '1', '2025-12-30': '7', '2026-01-02': '8' })

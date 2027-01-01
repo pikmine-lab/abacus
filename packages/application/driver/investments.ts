@@ -6,6 +6,7 @@ import {
   assetPrices,
   correctOperation,
   DEFAULT_OPERATION_SORT,
+  DEFAULT_POSITION_SORT,
   declareAsset,
   deleteOperation,
   editAsset,
@@ -13,6 +14,7 @@ import {
   listAssets,
   listOperations,
   OPERATION_SORTS,
+  POSITION_SORTS,
   portfolio,
   positions,
   recordOperations,
@@ -71,24 +73,25 @@ export function investmentsSteps({ user, accountId }: PreparationContext): Parti
     return found.id
   }
 
-  async function record(operation: DeclaredOperation): Promise<void> {
-    const { account, type, asset, quantity, amount, unitPrice, on } = operation
-    await recordOperations(user.id, [
-      {
-        accountId: await accountId(account),
-        assetId: asset ? await assetId(asset) : undefined,
-        type,
-        quantity: quantity === undefined ? undefined : Number(quantity),
-        amount: amount && amountOf(amount),
-        unitPrice: unitPrice && amountOf(unitPrice),
-        operatedOn: on,
-      },
-    ])
+  async function record(...operations: DeclaredOperation[]): Promise<void> {
+    const inputs = operations.map(async ({ account, type, asset, quantity, amount, unitPrice, on }) => ({
+      accountId: await accountId(account),
+      assetId: asset ? await assetId(asset) : undefined,
+      type,
+      quantity: quantity === undefined ? undefined : Number(quantity),
+      amount: amount && amountOf(amount),
+      unitPrice: unitPrice && amountOf(unitPrice),
+      operatedOn: on,
+    }))
+    await recordOperations(user.id, await Promise.all(inputs))
   }
 
-  async function correct(ref: OperationRef, { amount, quantity, on }: OperationChanges): Promise<void> {
+  async function correct(ref: OperationRef, changes: OperationChanges): Promise<void> {
+    const { account, amount, unitPrice, quantity, on } = changes
     await correctOperation(user.id, await operationId(ref), {
+      accountId: account && (await accountId(account)),
       amount: amount && amountOf(amount),
+      unitPrice: unitPrice && amountOf(unitPrice),
       quantity: quantity === undefined ? undefined : Number(quantity),
       operatedOn: on,
     })
@@ -152,8 +155,9 @@ export function investmentsSteps({ user, accountId }: PreparationContext): Parti
           return { name: a.name, price: price ? money(price) : null }
         })
     },
-    recordOperation: record,
+    recordOperation: (operation) => record(operation),
     proposeOperation: (operation) => refusalOf(record(operation)),
+    proposeOperations: (operations) => refusalOf(record(...operations)),
     correctOperation: correct,
     proposeCorrection: (ref, changes) => refusalOf(correct(ref, changes)),
     deleteOperation: remove,
@@ -166,8 +170,11 @@ export function investmentsSteps({ user, accountId }: PreparationContext): Parti
         ...operationOf(o),
       }))
     },
-    async readPositions() {
-      const held = await portfolio(user.id)
+    async readPositions(sort) {
+      const held = await portfolio(
+        user.id,
+        resolveSort(POSITION_SORTS, DEFAULT_POSITION_SORT, sort, undefined),
+      )
       const several = held.filter((h) => h.positions.length > 0).length > 1
       return held.flatMap(({ account, positions }) =>
         positions.map((p) => ({

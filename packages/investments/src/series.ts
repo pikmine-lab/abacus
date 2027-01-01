@@ -22,9 +22,14 @@ export interface Closes {
   prices: readonly string[]
 }
 
-function daysOf(window: { from: CalendarDate; to: CalendarDate }): CalendarDate[] {
-  const days: CalendarDate[] = []
-  for (let day = window.from; day <= window.to; day = addDays(day, 1)) days.push(day)
+/** The day after the window is never computed: the calendar ends with the year 9999, and a window may too. */
+function daysOf({ from, to }: { from: CalendarDate; to: CalendarDate }): CalendarDate[] {
+  if (from > to) return []
+  const days = [from]
+  for (let day = from; day < to; ) {
+    day = addDays(day, 1)
+    days.push(day)
+  }
   return days
 }
 

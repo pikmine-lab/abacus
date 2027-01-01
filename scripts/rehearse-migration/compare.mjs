@@ -18,7 +18,7 @@
 
 import { isDeepStrictEqual } from 'node:util'
 import { servedInTurn } from './in-turn.mjs'
-import { NOTHING_HELD } from './investments.mjs'
+import { lineName, NOTHING_HELD } from './investments.mjs'
 import { NOTHING_RETURNED } from './recoveries.mjs'
 
 const OUT_OF_ORDER = 'achat payé dans un autre ordre que son contrat'
@@ -155,23 +155,35 @@ function compareNets(old, now, on) {
     on.apart('order', `engagement ${id}, ${count(payments.length, 'mouvement')}`)
 }
 
+/** The order rows are shown in, by their names. It says nothing when one is gone or new: that is a gap already. */
+function compareOrder(what, was, is, on) {
+  const there = new Set(is)
+  if (was.length === is.length && was.every((name) => there.has(name)) && !isDeepStrictEqual(was, is))
+    on.gap(`l'ordre des ${what}`)
+}
+
 /** What is still owed, claim by claim, and the order they are shown in. */
 function compareClaims(old, now, on) {
   const [olds, news] = [byId(old.claims), byId(now.claims)]
   const [was, is] = [[...olds.keys()], [...news.keys()]]
   for (const id of union(was, is))
     if (!isDeepStrictEqual(olds.get(id), news.get(id))) on.gap(`advance_share ${id}`)
-  if (was.length === is.length && was.every((id) => news.has(id)) && !isDeepStrictEqual(was, is))
-    on.gap("l'ordre des créances")
+  compareOrder('créances', was, is, on)
 }
 
+const ASSET_FIGURES = {
+  ...{ name: 'nom', nature: 'nature', instrument: 'titre', price: 'dernier cours' },
+  ...{ manualPrice: 'cours à la main', manualPricedOn: 'jour du cours à la main' },
+}
 const LINE_FIGURES = {
-  ...{ quantity: 'quantité', averageCost: 'coût moyen', costBasis: 'coût', price: 'cours' },
+  ...{ name: 'nom', quantity: 'quantité', averageCost: 'coût moyen', costBasis: 'coût' },
+  ...{ price: 'cours', pricedAt: 'date du cours', byHand: 'origine du cours' },
   ...{ value: 'valeur', gain: 'gain', mass: 'masse' },
 }
+const PORTFOLIO_FIGURES = { value: 'valeur', unpriced: 'lignes sans cours', masses: 'masses' }
 const ACCOUNT_FIGURES = {
   ...{ cash: 'espèces', value: 'valeur', costBasis: 'coût', contributions: 'apports' },
-  ...{ performance: 'performance', unpriced: 'lignes sans cours' },
+  ...{ performance: 'performance', unpriced: 'lignes sans cours', masses: 'masses' },
 }
 const OPERATION_FIGURES = {
   ...{ accountId: 'compte', assetId: 'actif', type: 'type', quantity: 'quantité', amount: 'montant' },
@@ -202,17 +214,26 @@ function compareFigures(old, now, nameOf, figures, on) {
   }
 }
 
-const compareLines = ({ held: old }, { held: now }, on) =>
-  compareFigures(
-    old.lines,
-    now.lines,
-    ({ accountId, assetId }) => `compte ${accountId}, actif ${assetId}`,
-    LINE_FIGURES,
-    on,
-  )
+const idsOf = (rows) => rows.map(({ id }) => id)
 
-const compareInvestmentAccounts = ({ held: old }, { held: now }, on) =>
+/** Each asset, held or only followed: one without a price shows nowhere else. */
+function compareAssets({ held: old }, { held: now }, on) {
+  compareFigures(old.assets, now.assets, ({ id }) => `actif ${id}`, ASSET_FIGURES, on)
+  compareOrder('actifs', idsOf(old.assets), idsOf(now.assets), on)
+}
+
+function compareLines({ held: old }, { held: now }, on) {
+  compareFigures(old.lines, now.lines, lineName, LINE_FIGURES, on)
+  compareOrder('positions', old.lines.map(lineName), now.lines.map(lineName), on)
+  compareOrder('positions, tous comptes ensemble', old.portfolio.order, now.portfolio.order, on)
+}
+
+/** Each account, then all of them at once. */
+function compareInvestmentAccounts({ held: old }, { held: now }, on) {
   compareFigures(old.accounts, now.accounts, ({ id }) => `compte ${id}`, ACCOUNT_FIGURES, on)
+  compareOrder('comptes', idsOf(old.accounts), idsOf(now.accounts), on)
+  compareFigures([old.portfolio], [now.portfolio], () => 'tous les comptes', PORTFOLIO_FIGURES, on)
+}
 
 /**
  * The operations, and the order they are listed in. Several recorded together
@@ -390,6 +411,7 @@ export function compare(before, after) {
     { ...perPerson('Créances', before, after, compareClaims), apart: now.overRule },
     compareIncomeLinks('Remboursements', old.refunds, now.refunds, 'une autre part'),
     compareIncomeLinks('Réserves', old.fundings, now.fundings, 'un autre engagement'),
+    perPerson('Actifs', before, after, compareAssets),
     { ...perPerson('Positions', before, after, compareLines), apart: { belowZero } },
     perPerson('Comptes de placement', before, after, compareInvestmentAccounts),
     {
