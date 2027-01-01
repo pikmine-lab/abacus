@@ -1,13 +1,18 @@
 import { contextFor, createAccount, searchInstruments } from '@abacus/application'
+import { DomainError } from '@abacus/core/domain/errors'
+import { resolveSort } from '@abacus/core/domain/sort'
 import {
   assetHistory,
   assetPrices,
   correctOperation,
+  DEFAULT_OPERATION_SORT,
   declareAsset,
   deleteOperation,
   editAsset,
+  holdingsByNature,
   listAssets,
   listOperations,
+  OPERATION_SORTS,
   portfolio,
   positions,
   recordOperations,
@@ -16,11 +21,39 @@ import {
   stopFollowing,
   valuationHistory,
 } from '@abacus/core/services/investments'
-import { eur, type OperationRef, type Steps } from '@abacus/use-case-language'
+import {
+  type DeclaredOperation,
+  eur,
+  type InvestmentRefusal,
+  type OperationChanges,
+  type OperationRef,
+  type Steps,
+} from '@abacus/use-case-language'
 import { amountOf, type PreparationContext } from './context.ts'
 
 const money = (value: string | number) => eur(Number(value).toFixed(2))
 const decimal = (value: string | number) => String(Number(value))
+const moneyOrNull = (value: string | number | null) => (value === null ? null : money(value))
+
+/** The code a gesture is refused with, null once it is done: these services raise domain errors. */
+async function refusalOf(gesture: Promise<void>): Promise<InvestmentRefusal | null> {
+  try {
+    await gesture
+    return null
+  } catch (error) {
+    if (error instanceof DomainError) return error.code as InvestmentRefusal
+    throw error
+  }
+}
+
+type StoredOperation = Awaited<ReturnType<typeof listOperations>>[number]
+
+const operationOf = (o: StoredOperation) => ({
+  type: o.type,
+  ...(o.quantity ? { quantity: decimal(o.quantity) } : {}),
+  amount: money(o.amount),
+  on: o.operatedOn,
+})
 
 export function investmentsSteps({ user, accountId }: PreparationContext): Partial<Steps> {
   async function assetId(name: string): Promise<string> {
@@ -37,6 +70,32 @@ export function investmentsSteps({ user, accountId }: PreparationContext): Parti
     if (!found) throw new Error(`no ${ref.type} of ${ref.asset ?? 'the account'} on ${ref.on}`)
     return found.id
   }
+
+  async function record(operation: DeclaredOperation): Promise<void> {
+    const { account, type, asset, quantity, amount, unitPrice, on } = operation
+    await recordOperations(user.id, [
+      {
+        accountId: await accountId(account),
+        assetId: asset ? await assetId(asset) : undefined,
+        type,
+        quantity: quantity === undefined ? undefined : Number(quantity),
+        amount: amount && amountOf(amount),
+        unitPrice: unitPrice && amountOf(unitPrice),
+        operatedOn: on,
+      },
+    ])
+  }
+
+  async function correct(ref: OperationRef, { amount, quantity, on }: OperationChanges): Promise<void> {
+    await correctOperation(user.id, await operationId(ref), {
+      amount: amount && amountOf(amount),
+      quantity: quantity === undefined ? undefined : Number(quantity),
+      operatedOn: on,
+    })
+  }
+
+  const remove = async (ref: OperationRef) => deleteOperation(user.id, await operationId(ref))
+  const forget = async (asset: string) => stopFollowing(user.id, await assetId(asset))
 
   return {
     async createInvestmentAccount({ name, opening, openedOn }) {
@@ -78,9 +137,8 @@ export function investmentsSteps({ user, accountId }: PreparationContext): Parti
     async renameAsset({ asset, to }) {
       await editAsset(user.id, await assetId(asset), to)
     },
-    async stopFollowing(asset) {
-      await stopFollowing(user.id, await assetId(asset))
-    },
+    stopFollowing: forget,
+    proposeStopFollowing: (asset) => refusalOf(forget(asset)),
     async refreshPrices() {
       await refreshQuotes(user.id)
     },
@@ -94,49 +152,62 @@ export function investmentsSteps({ user, accountId }: PreparationContext): Parti
           return { name: a.name, price: price ? money(price) : null }
         })
     },
-    async recordOperation({ account, type, asset, quantity, amount, on }) {
-      await recordOperations(user.id, [
-        {
-          accountId: await accountId(account),
-          assetId: asset ? await assetId(asset) : undefined,
-          type,
-          quantity: quantity === undefined ? undefined : Number(quantity),
-          amount: amountOf(amount),
-          operatedOn: on,
-        },
-      ])
-    },
-    async correctOperation(ref, { amount, quantity, on }) {
-      await correctOperation(user.id, await operationId(ref), {
-        amount: amount ? amountOf(amount) : undefined,
-        quantity: quantity === undefined ? undefined : Number(quantity),
-        operatedOn: on,
-      })
-    },
-    async deleteOperation(ref) {
-      await deleteOperation(user.id, await operationId(ref))
-    },
-    async readOperations() {
+    recordOperation: record,
+    proposeOperation: (operation) => refusalOf(record(operation)),
+    correctOperation: correct,
+    proposeCorrection: (ref, changes) => refusalOf(correct(ref, changes)),
+    deleteOperation: remove,
+    proposeDeletion: (ref) => refusalOf(remove(ref)),
+    async readOperations({ sort, limit } = {}) {
       const assets = new Map((await listAssets(user.id)).map((a) => [a.id, a.name]))
-      return (await listOperations(user.id)).map((o) => ({
-        type: o.type,
+      const order = resolveSort(OPERATION_SORTS, DEFAULT_OPERATION_SORT, sort, undefined)
+      return (await listOperations(user.id, { sort: order, limit })).map((o) => ({
         ...(o.assetId ? { asset: assets.get(o.assetId) } : {}),
-        ...(o.quantity ? { quantity: decimal(o.quantity) } : {}),
-        amount: money(o.amount),
-        on: o.operatedOn,
+        ...operationOf(o),
       }))
     },
     async readPositions() {
-      return (await portfolio(user.id)).flatMap((account) =>
-        account.positions.map((p) => ({
+      const held = await portfolio(user.id)
+      const several = held.filter((h) => h.positions.length > 0).length > 1
+      return held.flatMap(({ account, positions }) =>
+        positions.map((p) => ({
           asset: p.assetName,
+          ...(several ? { account: account.name } : {}),
           quantity: decimal(p.quantity),
           averageCost: money(p.averageCost),
-          price: p.price === null ? null : money(p.price),
-          value: p.value === null ? null : money(p.value),
-          gain: p.gain === null ? null : money(p.gain),
+          price: moneyOrNull(p.price),
+          value: moneyOrNull(p.value),
+          gain: moneyOrNull(p.gain),
         })),
       )
+    },
+    async readMasses() {
+      return holdingsByNature(await portfolio(user.id)).map((mass) => ({
+        nature: mass.nature,
+        assets: mass.positions.map((p) => p.assetName),
+        value: mass.unpriced === mass.positions.length ? null : money(mass.value),
+        gain: moneyOrNull(mass.gain),
+        unpriced: mass.unpriced,
+      }))
+    },
+    async readPerformance() {
+      const returns = (await portfolio(user.id)).map((h) => h.totalReturn)
+      return returns.includes(null) ? null : money(returns.reduce((sum, made) => sum + Number(made), 0))
+    },
+    async readAsset(asset) {
+      const id = await assetId(asset)
+      const held = (await portfolio(user.id)).flatMap((h) => h.positions.filter((p) => p.assetId === id))
+      const [position, other] = held
+      if (!position || other) throw new Error(`"${asset}" is held on ${held.length} accounts, not on one`)
+      return {
+        quantity: decimal(position.quantity),
+        averageCost: money(position.averageCost),
+        costBasis: money(position.costBasis),
+        price: moneyOrNull(position.price),
+        value: moneyOrNull(position.value),
+        gain: moneyOrNull(position.gain),
+        operations: (await listOperations(user.id)).filter((o) => o.assetId === id).map(operationOf),
+      }
     },
     async readInvestmentAccounts() {
       return (await portfolio(user.id)).map((h) => ({

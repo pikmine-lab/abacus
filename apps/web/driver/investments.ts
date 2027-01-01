@@ -1,6 +1,15 @@
-import type { AssetNature, Money, OperationRef, OperationType, Steps } from '@abacus/use-case-language'
+import type {
+  AssetNature,
+  DeclaredOperation,
+  Mass,
+  Money,
+  OperationChanges,
+  OperationRef,
+  OperationType,
+  Steps,
+} from '@abacus/use-case-language'
 import type { Locator } from 'playwright'
-import { longDay, moneyOf, typed, type WebContext } from './context.ts'
+import { longDay, moneyOf, refusalOf, typed, type WebContext } from './context.ts'
 
 const TYPES: Record<OperationType, string> = {
   buy: 'Achat',
@@ -17,6 +26,15 @@ const NATURES: Record<AssetNature, string> = {
   other: 'Autre',
 }
 
+/** The masses as the positions name them: those, and the one a market says by itself. */
+const MASSES: Record<string, Mass['nature']> = {
+  ...Object.fromEntries(Object.entries(NATURES).map(([nature, label]) => [label, nature as AssetNature])),
+  Crypto: 'crypto',
+}
+
+/** How many operations the screen lists at most, whatever their order. */
+const LISTED = 30
+
 /** "12,5" or "1 000" as the screen formats a number, back to a decimal string. */
 function decimalOf(text: string): string {
   const cleaned = text
@@ -29,6 +47,9 @@ function decimalOf(text: string): string {
 
 /** "↑ +200,00 €" as a gain reads, back to an amount. */
 const gainOf = (text: string) => moneyOf(text.replace(/[↑↓+]/g, ''))
+
+/** An amount, or the dash of what has no price. */
+const orNull = (text: string, read: (t: string) => Money = moneyOf) => (text === '—' ? null : read(text))
 
 /** "01/06/26", the journal's short date, back to a day. */
 function dayOf(text: string): string {
@@ -66,6 +87,17 @@ export function investmentsSteps({ page, visit, pickDate, settle }: WebContext):
     await page.locator('a[href^="/investments/"]').filter({ hasText: asset }).first().click()
     await page.waitForURL(/\/investments\/[^/?]+/)
   }
+
+  /** A figure of the page, by the word that names it: what it shows, then the lines under it. */
+  async function figure(name: string): Promise<[string, ...string[]]> {
+    const label = page
+      .getByRole('main')
+      .locator('p')
+      .filter({ hasText: new RegExp(`^${name}$`) })
+    await label.waitFor()
+    return (await label.locator('xpath=../following-sibling::p').allTextContents()) as [string, ...string[]]
+  }
+
   async function openFollow(): Promise<Locator> {
     await visit('/investments')
     await page.getByRole('main').getByRole('button', { name: 'Suivre', exact: true }).click()
@@ -85,6 +117,115 @@ export function investmentsSteps({ page, visit, pickDate, settle }: WebContext):
       if ((await row.textContent())?.includes(subject)) return button
     }
     throw new Error(`no ${ref.type} of ${subject} on ${ref.on} in the journal`)
+  }
+
+  /** The operations the page lists, in its order. The page of an asset does not repeat its name. */
+  async function listedOperations() {
+    const block = page.getByRole('region', { name: 'Opérations' })
+    const rows = await block.getByRole('button', { name: /^Actions sur / }).evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const cells = [...(button.closest('div.grid')?.children ?? [])]
+        const subject = cells[2]?.firstElementChild
+        const note = subject?.querySelector('span')?.textContent ?? ''
+        const figures = [...(cells[3]?.children ?? [])]
+        return {
+          day: cells[0]?.textContent ?? '',
+          type: cells[1]?.textContent ?? '',
+          asset: (subject?.textContent ?? '').slice(0, (subject?.textContent ?? '').length - note.length),
+          quantity: figures[0]?.textContent ?? '',
+          amount: figures[1]?.textContent ?? '',
+        }
+      }),
+    )
+    const types = Object.fromEntries(Object.entries(TYPES).map(([type, label]) => [label, type]))
+    return rows.map((row) => ({
+      type: types[row.type] as OperationType,
+      ...(row.asset && row.asset !== 'frais de compte' ? { asset: row.asset } : {}),
+      ...(row.quantity ? { quantity: decimalOf(row.quantity) } : {}),
+      amount: moneyOf(row.amount),
+      on: dayOf(row.day),
+    }))
+  }
+
+  async function openOperation(): Promise<Locator> {
+    await visit('/investments')
+    await page.getByRole('button', { name: 'Déclarer une opération' }).click()
+    return page.getByRole('dialog', { name: 'Opération' })
+  }
+
+  /** Whether an account takes no operation for being closed: the panel then does not offer it. */
+  async function isClosedToOperations(account: string): Promise<boolean> {
+    const panel = await openOperation()
+    await panel.getByRole('combobox', { name: 'Compte' }).click()
+    await page.getByRole('option').first().waitFor()
+    if (await page.getByRole('option', { name: account, exact: true }).count()) return false
+    await visit('/accounts')
+    const closed = page.getByRole('region', { name: 'Clos', exact: true })
+    if (await closed.getByText(account, { exact: true }).count()) return true
+    throw new Error(`the panel does not offer "${account}", which is not closed`)
+  }
+
+  async function declare(operation: DeclaredOperation): Promise<void> {
+    const { account, type, asset, quantity, amount, unitPrice, on } = operation
+    const panel = await openOperation()
+    await panel.getByRole('tab', { name: TYPES[type], exact: true }).click()
+    await panel.getByRole('combobox', { name: 'Compte' }).click()
+    await page.getByRole('option', { name: account, exact: true }).click()
+    if (asset) {
+      // The panel opens on a known asset when there is one; its search
+      // offers the known ones first, under their own heading.
+      const change = panel.getByRole('button', { name: 'Changer' })
+      const search = panel.locator('[cmdk-input]')
+      await change.or(search).first().waitFor()
+      if (await change.count()) await change.click()
+      await search.fill(asset)
+      await panel
+        .getByRole('group', { name: 'Déjà à toi' })
+        .getByRole('option')
+        .filter({ hasText: asset })
+        .first()
+        .click()
+    }
+    await pickDate(panel, 'Date', on)
+    if (quantity !== undefined)
+      await panel.getByRole('textbox', { name: 'Quantité' }).fill(quantity.replace('.', ','))
+    if (unitPrice) {
+      await panel.getByRole('tab', { name: 'Prix unitaire', exact: true }).click()
+      await panel.getByRole('textbox', { name: /^Prix (payé|reçu) par part$/ }).fill(typed(unitPrice))
+    } else await panel.getByRole('textbox', { name: amountLabel(type) }).fill(typed(amount))
+    await panel.getByRole('button', { name: 'Déclarer', exact: true }).click()
+    await settle(panel)
+  }
+
+  async function correct(ref: OperationRef, { amount, quantity, on }: OperationChanges): Promise<void> {
+    await (await operationMenu(ref)).click()
+    await page.getByRole('menuitem', { name: 'Corriger' }).click()
+    const panel = page.getByRole('dialog', {
+      name: `${TYPES[ref.type]} · ${ref.asset ?? 'frais de compte'}`,
+    })
+    if (on) await pickDate(panel, 'Date', on)
+    if (quantity !== undefined)
+      await panel.getByRole('textbox', { name: 'Quantité' }).fill(quantity.replace('.', ','))
+    if (amount) await panel.getByRole('textbox', { name: 'Montant' }).fill(typed(amount))
+    await panel.getByRole('button', { name: 'Enregistrer' }).click()
+    await settle(panel)
+  }
+
+  async function remove(ref: OperationRef): Promise<void> {
+    await (await operationMenu(ref)).click()
+    await page.getByRole('menuitem', { name: 'Supprimer' }).click()
+    const dialog = page.getByRole('alertdialog')
+    await dialog.getByRole('button', { name: 'Supprimer', exact: true }).click()
+    await settle(dialog)
+  }
+
+  async function forget(asset: string): Promise<void> {
+    await visit('/investments')
+    await page.getByRole('button', { name: `Actions sur ${asset}`, exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Arrêter de suivre' }).click()
+    const dialog = page.getByRole('alertdialog')
+    await dialog.getByRole('button', { name: 'Arrêter', exact: true }).click()
+    await settle(dialog)
   }
 
   return {
@@ -136,14 +277,8 @@ export function investmentsSteps({ page, visit, pickDate, settle }: WebContext):
       await panel.getByRole('button', { name: 'Enregistrer' }).click()
       await settle(panel)
     },
-    async stopFollowing(asset) {
-      await visit('/investments')
-      await page.getByRole('button', { name: `Actions sur ${asset}`, exact: true }).click()
-      await page.getByRole('menuitem', { name: 'Arrêter de suivre' }).click()
-      const dialog = page.getByRole('alertdialog')
-      await dialog.getByRole('button', { name: 'Arrêter', exact: true }).click()
-      await settle(dialog)
-    },
+    stopFollowing: forget,
+    proposeStopFollowing: (asset) => refusalOf(forget(asset)),
     async refreshPrices() {
       // Prices are refreshed as the screen is read.
       await visit('/investments')
@@ -160,81 +295,23 @@ export function investmentsSteps({ page, visit, pickDate, settle }: WebContext):
       )
       return rows.map((row) => ({ name: row.name, price: row.price === '—' ? null : moneyOf(row.price) }))
     },
-    async recordOperation({ account, type, asset, quantity, amount, on }) {
-      await visit('/investments')
-      await page.getByRole('button', { name: 'Déclarer une opération' }).click()
-      const panel = page.getByRole('dialog', { name: 'Opération' })
-      await panel.getByRole('tab', { name: TYPES[type], exact: true }).click()
-      await panel.getByRole('combobox', { name: 'Compte' }).click()
-      await page.getByRole('option', { name: account, exact: true }).click()
-      if (asset) {
-        // The panel opens on a known asset when there is one; its search
-        // offers the known ones first, under their own heading.
-        const change = panel.getByRole('button', { name: 'Changer' })
-        const search = panel.locator('[cmdk-input]')
-        await change.or(search).first().waitFor()
-        if (await change.count()) await change.click()
-        await search.fill(asset)
-        await panel
-          .getByRole('group', { name: 'Déjà à toi' })
-          .getByRole('option')
-          .filter({ hasText: asset })
-          .first()
-          .click()
-      }
-      await pickDate(panel, 'Date', on)
-      if (quantity !== undefined)
-        await panel.getByRole('textbox', { name: 'Quantité' }).fill(quantity.replace('.', ','))
-      await panel.getByRole('textbox', { name: amountLabel(type) }).fill(typed(amount))
-      await panel.getByRole('button', { name: 'Déclarer', exact: true }).click()
-      await settle(panel)
+    recordOperation: declare,
+    async proposeOperation(operation) {
+      if (await isClosedToOperations(operation.account)) return 'account_closed'
+      return await refusalOf(declare(operation))
     },
-    async correctOperation(ref, { amount, quantity, on }) {
-      await (await operationMenu(ref)).click()
-      await page.getByRole('menuitem', { name: 'Corriger' }).click()
-      const panel = page.getByRole('dialog', {
-        name: `${TYPES[ref.type]} · ${ref.asset ?? 'frais de compte'}`,
-      })
-      if (on) await pickDate(panel, 'Date', on)
-      if (quantity !== undefined)
-        await panel.getByRole('textbox', { name: 'Quantité' }).fill(quantity.replace('.', ','))
-      if (amount) await panel.getByRole('textbox', { name: 'Montant' }).fill(typed(amount))
-      await panel.getByRole('button', { name: 'Enregistrer' }).click()
-      await settle(panel)
-    },
-    async deleteOperation(ref) {
-      await (await operationMenu(ref)).click()
-      await page.getByRole('menuitem', { name: 'Supprimer' }).click()
-      const dialog = page.getByRole('alertdialog')
-      await dialog.getByRole('button', { name: 'Supprimer', exact: true }).click()
-      await settle(dialog)
-    },
-    async readOperations() {
-      await visit('/investments')
-      const block = page.getByRole('region', { name: 'Opérations' })
-      const rows = await block.getByRole('button', { name: /^Actions sur / }).evaluateAll((buttons) =>
-        buttons.map((button) => {
-          const cells = [...(button.closest('div.grid')?.children ?? [])]
-          const subject = cells[2]?.firstElementChild
-          const note = subject?.querySelector('span')?.textContent ?? ''
-          const figures = [...(cells[3]?.children ?? [])]
-          return {
-            day: cells[0]?.textContent ?? '',
-            type: cells[1]?.textContent ?? '',
-            asset: (subject?.textContent ?? '').slice(0, (subject?.textContent ?? '').length - note.length),
-            quantity: figures[0]?.textContent ?? '',
-            amount: figures[1]?.textContent ?? '',
-          }
-        }),
-      )
-      const types = Object.fromEntries(Object.entries(TYPES).map(([type, label]) => [label, type]))
-      return rows.map((row) => ({
-        type: types[row.type] as OperationType,
-        ...(row.asset && row.asset !== 'frais de compte' ? { asset: row.asset } : {}),
-        ...(row.quantity ? { quantity: decimalOf(row.quantity) } : {}),
-        amount: moneyOf(row.amount),
-        on: dayOf(row.day),
-      }))
+    correctOperation: correct,
+    proposeCorrection: (ref, changes) => refusalOf(correct(ref, changes)),
+    deleteOperation: remove,
+    proposeDeletion: (ref) => refusalOf(remove(ref)),
+    async readOperations({ sort, limit } = {}) {
+      if (limit !== undefined && limit !== LISTED)
+        throw new Error(`the screen lists ${LISTED} operations at most, never ${limit}`)
+      await visit(sort ? `/investments?operations=${sort}` : '/investments')
+      const operations = await listedOperations()
+      if (limit === undefined && operations.length === LISTED)
+        throw new Error(`the screen lists ${LISTED} operations at most: some may be missing`)
+      return operations
     },
     async readPositions() {
       await visit('/investments')
@@ -246,6 +323,7 @@ export function investmentsSteps({ page, visit, pickDate, settle }: WebContext):
           const figures = [...(cells[3]?.children ?? [])]
           return {
             asset: link.firstElementChild?.textContent ?? '',
+            account: link.querySelector('span > span.text-muted-foreground')?.textContent,
             averageCost: link.textContent ?? '',
             quantity: cells[1]?.textContent ?? '',
             price: cells[2]?.textContent ?? '',
@@ -254,19 +332,82 @@ export function investmentsSteps({ page, visit, pickDate, settle }: WebContext):
           }
         }),
       )
-      const orNull = (text: string, read: (t: string) => Money) => (text === '—' ? null : read(text))
       return rows.map((row) => {
         const averageCost = row.averageCost.match(/PRU ([^€]+€)/)?.[1]
         if (!averageCost) throw new Error(`no average cost on the line of ${row.asset}`)
         return {
           asset: row.asset,
+          ...(row.account ? { account: row.account } : {}),
           quantity: decimalOf(row.quantity),
           averageCost: moneyOf(averageCost),
-          price: orNull(row.price, moneyOf),
-          value: orNull(row.value, moneyOf),
+          price: orNull(row.price),
+          value: orNull(row.value),
           gain: orNull(row.gain, gainOf),
         }
       })
+    },
+    async readMasses() {
+      await visit('/investments')
+      const masses = await page
+        .getByRole('region', { name: 'Positions' })
+        .locator('details')
+        .evaluateAll((folds) =>
+          folds.map((fold) => {
+            const header = fold.querySelector('summary')
+            const [label, note] = [...(header?.querySelectorAll('.truncate') ?? [])]
+            const links = [...fold.querySelectorAll('a[href^="/investments/"]')]
+            // A mass of one line has no total of its own: its line says it.
+            const row = links.length > 1 ? header : links[0]?.parentElement
+            const [value, gain] = [...(row?.children[3]?.children ?? [])]
+            return {
+              label: label?.textContent ?? '',
+              note: note?.textContent ?? '',
+              assets: links.map((link) => link.firstElementChild?.textContent ?? ''),
+              value: value?.textContent ?? '',
+              gain: gain?.textContent ?? '',
+            }
+          }),
+        )
+      return masses.map(({ label, note, assets, value, gain }) => {
+        const nature = MASSES[label]
+        if (!nature) throw new Error(`no nature is called "${label}"`)
+        return {
+          nature,
+          assets,
+          value: orNull(value),
+          gain: orNull(gain, gainOf),
+          unpriced: Number(note.match(/^(\d+) sans cours/)?.[1] ?? 0),
+        }
+      })
+    },
+    async readPerformance() {
+      await visit('/investments')
+      return orNull((await figure('Performance'))[0], gainOf)
+    },
+    async readAsset(asset) {
+      await visit('/investments')
+      const lines = page
+        .locator('a[href^="/investments/"]')
+        .filter({ has: page.getByText(asset, { exact: true }) })
+      const held = await lines.count()
+      if (held !== 1) throw new Error(`"${asset}" is held on ${held} accounts, not on one`)
+      await openAssetPage(asset)
+      await page.getByRole('heading', { level: 1, name: asset, exact: true }).waitFor()
+      // "↑ 74 € de plus-value latente…" when it has a price, then "5 × 154,80 €".
+      const [value, ...under] = await figure('Valorisation')
+      const [quantity, price] = under.at(-1)!.split(' × ') as [string, string]
+      const gain = under.length > 1 ? under[0]!.match(/^(?:([↑↓]) ([^€]+€)|stable) /) : null
+      if (under.length > 1 && !gain) throw new Error(`not a gain: "${under[0]}"`)
+      const [costBasis, averageCost] = await figure('Prix de revient')
+      return {
+        quantity: decimalOf(quantity),
+        averageCost: moneyOf(averageCost!.match(/^PRU ([^€]+€)/)![1]!),
+        costBasis: moneyOf(costBasis),
+        price: orNull(price),
+        value: orNull(value),
+        gain: gain && moneyOf(`${gain[1] === '↓' ? '-' : ''}${gain[2] ?? '0 €'}`),
+        operations: await listedOperations(),
+      }
     },
     async readInvestmentAccounts() {
       await visit('/investments')
