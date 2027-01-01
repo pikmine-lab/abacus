@@ -113,7 +113,7 @@ export function registerInvestmentTools(server: McpServer, context: Context): vo
           .string()
           .optional()
           .describe(
-            'create: its ISIN when known, the one unambiguous identifier of a fund. Pass what search_instruments returned, or what the user read in their bank',
+            'create: its ISIN when known, the one unambiguous identifier of a fund. Pass what search_instruments returned, or what the user read in their bank. A malformed one is left out, and the asset declared without it',
           ),
       }),
     },

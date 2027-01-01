@@ -9,6 +9,7 @@ import {
   recordOperations,
   setAssetPrice,
 } from '@abacus/application'
+import { db } from '@abacus/core/db'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { AuthInfo } from '@modelcontextprotocol/server'
 import { createMcpHandler } from '@modelcontextprotocol/server'
@@ -296,6 +297,19 @@ test('the official name of a listed asset comes from its source, whatever descri
   assert.equal((await shown()).description, 'WRLD.PA')
   await call(userId, 'get_portfolio', {})
   assert.equal((await shown()).description, 'Amundi MSCI World UCITS ETF Acc')
+})
+
+test('a malformed ISIN refuses nothing and is not kept, and one already recorded is not shown', async () => {
+  const userId = await seedUser()
+  const shown = await declared(userId, { isin: 'pas un ISIN' })
+  assert.equal('isin' in (await shown()), false)
+  await db()`update instrument set isin = 'pas un ISIN'`
+  assert.equal('isin' in (await shown()), false)
+})
+
+test('a well-formed ISIN is kept and shown', async () => {
+  const shown = await declared(await seedUser(), { isin: 'LU1681043599' })
+  assert.equal((await shown()).isin, 'LU1681043599')
 })
 
 test('search_instruments describes a share, a fund and a coin, each with what its source says', async () => {
