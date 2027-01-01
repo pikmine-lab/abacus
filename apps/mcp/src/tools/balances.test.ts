@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { contextFor, createAccount, createActor, declareMovement } from '@abacus/application'
+import {
+  contextFor,
+  createAccount,
+  createActor,
+  declareMovement,
+  recordOperations,
+} from '@abacus/application'
 import { db } from '@abacus/core/db'
 import { today } from '@abacus/core/domain/period'
-import { recordOperations } from '@abacus/core/services/investments'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { AuthInfo } from '@modelcontextprotocol/server'
 import { createMcpHandler } from '@modelcontextprotocol/server'
@@ -185,9 +190,9 @@ test('the curve of an investment account counts what its operations moved, and e
     openingBalance: '100',
     openedOn: '2026-03-01',
   })
-  await recordOperations(userId, [
-    { accountId: broker.id, type: 'fee', amount: 30.5, operatedOn: '2026-03-03' },
-  ])
+  await recordOperations(await contextFor(userId), {
+    operations: [{ accountId: broker.id, type: 'fee', amount: '30.5', operatedOn: '2026-03-03' }],
+  })
   const reply = await call(userId, { account: 'PEA', from: '2026-03-02', to: '2026-03-03' })
   assert.deepEqual(reply.json().days, [
     { day: '2026-03-02', balance: '100.00' },

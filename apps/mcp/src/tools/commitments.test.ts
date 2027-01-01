@@ -8,11 +8,11 @@ import {
   createCategory,
   createFinancing,
   createSubscription,
+  declareAsset,
   listActors,
 } from '@abacus/application'
 import { db } from '@abacus/core/db'
 import { createActivity } from '@abacus/core/services/catalog'
-import { declareAsset } from '@abacus/core/services/investments'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { AuthInfo } from '@modelcontextprotocol/server'
 import { createMcpHandler } from '@modelcontextprotocol/server'
@@ -410,7 +410,7 @@ test('update_commitment restates who pays a commitment back, then drops them all
 test('a scheduled placement stays in euros', async () => {
   const { userId, person } = await buyer()
   await createAccount(person, { name: 'Titres', behavior: 'investment', openedOn: '2026-01-01' })
-  await declareAsset(userId, { name: 'Monde' })
+  await declareAsset(await contextFor(userId), { name: 'Monde' })
   const created = await call(userId, 'manage_investment_plan', {
     action: 'create',
     label: 'Versement Monde',
