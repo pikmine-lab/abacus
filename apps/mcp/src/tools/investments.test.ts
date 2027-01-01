@@ -15,6 +15,7 @@ import type { AuthInfo } from '@modelcontextprotocol/server'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { seedUser, setupDb, teardownDb, truncateAll } from '../../../../packages/core/test/helpers.ts'
 import { userIdOf } from '../auth.ts'
+import { REFUSALS } from '../refusals.ts'
 import { buildServer } from '../server.ts'
 
 before(setupDb)
@@ -210,6 +211,15 @@ test('fix_investment_operation takes the price of one unit, and the total follow
 
 const batch = (userId: string, operations: object[]) =>
   call(userId, 'record_investment_operations', { operations })
+
+test('in a batch, a sale needs its purchase on an earlier date, and not on an earlier line', async () => {
+  const userId = await holder()
+  const sale = { ...trade, type: 'sell', quantity: 4, amount: 2080 }
+  const early = await batch(userId, [purchase, { ...sale, date: '2026-05-31' }])
+  assert.deepEqual([early.isError, early.text], [true, REFUSALS.oversold])
+  const late = await batch(userId, [{ ...sale, date: '2026-06-10' }, purchase])
+  assert.equal(late.isError, false, late.text)
+})
 
 test('an operation with neither an amount nor a unit price is told what it lacks', async () => {
   const { amount: _, ...unsaid } = purchase

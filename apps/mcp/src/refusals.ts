@@ -194,7 +194,7 @@ export const REFUSALS: Readonly<Record<RefusalCode, string>> = {
   unexpected_quantity: 'Only a buy or a sell moves a quantity. A dividend and a fee are amounts alone.',
   needs_asset: 'This operation is about an asset: name the one it concerns.',
   oversold:
-    'That would sell more than the account holds. Check the quantity, and check the account: a holding bought on one account cannot be sold from another.',
+    'That would sell more than the account holds on that date. Check the quantity, the date, and the account: a holding bought on one account cannot be sold from another, nor before it was bought.',
   operation_not_found:
     'No such operation for this user. Get a current id from list_investment_operations: an id from an earlier answer may already be gone.',
   reserve_is_income:
