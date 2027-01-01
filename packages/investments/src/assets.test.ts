@@ -548,6 +548,8 @@ test('the prices of an asset come oldest first, whole or over a window, quoted o
   }
   await db()`delete from investments.asset_price where quoted_on = '2999-01-01'`
   await db()`delete from market.instrument_price where quoted_on = '2999-01-01'`
+  // The latest price of another asset says nothing of this one.
+  await price(OWNER, other.id, '999', '2026-03-31')
   for (const asset of [house, world]) {
     const last = (lastDays: number) => pricesOf(OWNER, asset.id, { lastDays })
     assert.deepEqual(await last(28), shown('2026-02-01', '2026-02-28'), asset.name)
@@ -582,15 +584,16 @@ test('the instruments a person follows are theirs alone, each once', async () =>
 
 const pidOf = async (tx: Executor) => (await tx<[{ pid: number }]>`select pg_backend_pid() as pid`)[0].pid
 
-/** The connection that waits for this one, once there is one. Fails when `done` says it never will. */
-async function waiterOf(pid: number, done: () => boolean): Promise<number> {
-  for (;;) {
+/** The connection that waits for this one, once there is one. Fails when it takes too long, or once `done`. */
+async function waiterOf(pid: number, done = () => false): Promise<number> {
+  const started = performance.now()
+  while (!done() && performance.now() - started < 5_000) {
     const [waiter] = await db()<{ pid: number }[]>`
       select pid from pg_locks where not granted and ${pid} = any(pg_blocking_pids(pid)) limit 1
     `
     if (waiter) return waiter.pid
-    assert.ok(!done(), 'nothing waited for it')
   }
+  assert.fail('nothing waited for it')
 }
 
 /** What `second` gives, started once `first` has written; `first` commits once it waits, or undoes it all. */
@@ -707,22 +710,29 @@ test(
   'what names an asset between the moment it is held to be forgotten and the count waits, then finds none',
   TIMEOUT,
   async () => {
-    for (const [code, name] of naming) {
-      const asset = await declare(OWNER, { name: code })
+    const unheld = (tx: Executor, assetId: string) => trade(tx, assetId)
+    const missing = (error: unknown) => (error as { code?: string }).code === '23503'
+    for (const [name, isRefused] of [
+      [NAMING.asset_has_operations, refused('asset_not_found')],
+      [NAMING.asset_has_plans, refused('asset_not_found')],
+      // An image that served before this module holds nothing: the key stops it, and never the forgetting.
+      [unheld, missing],
+    ] as const) {
+      const asset = await declare(OWNER, { name: 'House share' })
       let ended = false
-      const settled = await inTransaction(async (tx) => {
+      const { all } = await inTransaction(async (tx) => {
         // Nobody reads what a placement buys: the forgetting holds the asset and stops before it counts.
         await tx`lock table investments.plan in access exclusive mode`
-        const both = [inTransaction((other) => stopFollowing(other, OWNER, asset.id))]
-        const forgetting = await waiterOf(await pidOf(tx), () => false)
-        both.push(inTransaction((other) => name(other, asset.id)))
+        const forgetting = inTransaction((other) => stopFollowing(other, OWNER, asset.id))
+        const holder = await waiterOf(await pidOf(tx))
+        const both = [forgetting, inTransaction((other) => name(other, asset.id))]
         const all = Promise.allSettled(both).finally(() => (ended = true))
-        await waiterOf(forgetting, () => ended)
+        await waiterOf(holder, () => ended)
         return { all }
       })
-      const [forgotten, named] = await settled.all
+      const [forgotten, named] = await all
       assert.equal(forgotten?.status, 'fulfilled')
-      assert.ok(named?.status === 'rejected' && refused('asset_not_found')(named.reason), code)
+      assert.ok(named?.status === 'rejected' && isRefused(named.reason))
     }
     assert.deepEqual(await kept(OWNER), [])
     assert.deepEqual(await plansOf(db(), OWNER), new Map())
