@@ -235,6 +235,9 @@ async function firstRecords(): Promise<Owned> {
     assets as (
       insert into asset (user_id, name, nature) values ('first', 'Index fund', 'fund') returning id
     ),
+    followed as (
+      insert into asset (user_id, name, nature) values ('first', 'Wine', 'other') returning id
+    ),
     commitments as (
       insert into commitments.commitment (user_id, kind, label, actor_id, account_id, amount, period_unit, next_due_on,
                                           installments_total, total_amount, target_account_id,
@@ -312,6 +315,7 @@ async function firstRecords(): Promise<Owned> {
            (select id from received where reserves_commitment_id is not null) as reserve,
            (select id from activities) as activity,
            (select id from assets) as asset,
+           (select id from followed) as followed,
            (select id from operations) as operation
   `
   return owned
