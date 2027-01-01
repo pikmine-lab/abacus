@@ -1,5 +1,6 @@
 import {
   accounts as accountsOf,
+  assets as assetsOf,
   type CommitmentRead,
   type Context,
   cancelCommitment,
@@ -24,7 +25,6 @@ import {
 import { COMMITMENT_SORTS, DEFAULT_COMMITMENT_SORT } from '@abacus/application/vocabulary'
 import { resolveSort } from '@abacus/core/domain/sort'
 import { listActivities } from '@abacus/core/services/catalog'
-import { listAssets } from '@abacus/core/services/investments'
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import { GUIDANCE } from '../refusals.ts'
@@ -518,7 +518,7 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
             return fail('create requires label, account, targetAccount, asset, amount and firstDueOn.')
           const lists = listsFor(userId)
           const target = await requireAccountByName(userId, p.targetAccount, lists)
-          const asset = await requireAssetByName(userId, p.asset)
+          const asset = await requireAssetByName(userId, p.asset, lists)
           const { commitment: plan } = await createInvestmentPlan(context, {
             label: p.label,
             accountId: (await requireAccountByName(userId, p.account, lists)).id,
@@ -584,10 +584,10 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
         // An order asked for ranks the lines of each account too; without one, they keep the screen's.
         const order = sortBy ? { subscriptions: sort, financings: sort } : undefined
         // Independent reads, run together.
-        const [listed, accounts, assets, cards, { actors }, categories, activities] = await Promise.all([
+        const [listed, accounts, { assets }, cards, { actors }, categories, activities] = await Promise.all([
           commitmentsOf(context, { activeOnly: !includeCancelled, sort, order }),
           accountsOf(context, {}),
-          listAssets(userId),
+          assetsOf(context, {}),
           cardsOf(context, {}),
           listActors(context, {}),
           categoriesOf(context, {}),

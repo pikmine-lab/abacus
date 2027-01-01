@@ -1,5 +1,7 @@
 import {
+  type AssetRead,
   accounts as accountsOf,
+  assets as assetsOf,
   type CommitmentNamed,
   cards as cardsOf,
   categories as categoriesOf,
@@ -8,10 +10,9 @@ import {
   createActor,
   listActors,
 } from '@abacus/application'
-import type { Activity, Asset } from '@abacus/core/domain'
+import type { Activity } from '@abacus/core/domain'
 import { DomainError } from '@abacus/core/domain/errors'
 import { listActivities } from '@abacus/core/services/catalog'
-import { listAssets } from '@abacus/core/services/investments'
 import { type InvoiceView, listInvoices } from '@abacus/core/services/invoices'
 
 /**
@@ -36,11 +37,12 @@ function once<T>(read: () => Promise<T>): () => Promise<T> {
 
 /**
  * The lists the names of one tool call are looked up in, each read when a name
- * first needs it and kept for the others: the accounts come with their balances
- * and the cards with their statements, too much to compute again for each line
- * of a batch. Made inside a call that names several, never kept from one call to
- * the next. A call that creates an account, a card or a category and then
- * names it would need them read again; an actor is looked up afresh each time.
+ * first needs it and kept for the others: the accounts come with their balances,
+ * the cards with their statements and the assets with what is held of them, too
+ * much to compute again for each line of a batch. Made inside a call that names
+ * several, never kept from one call to the next. A call that creates an account, a
+ * card, a category or an asset and then names it would need them read again; an
+ * actor is looked up afresh each time.
  */
 export function listsFor(userId: string) {
   const context = once(() => contextFor(userId))
@@ -48,6 +50,7 @@ export function listsFor(userId: string) {
     accounts: once(async () => accountsOf(await context(), {})),
     cards: once(async () => cardsOf(await context(), {})),
     categories: once(async () => categoriesOf(await context(), {})),
+    assets: once(async () => (await assetsOf(await context(), {})).assets),
     // Ended ones included: they are still named, to be read or refused by what they are.
     commitments: once(async () => (await commitmentNames(await context(), {})).commitments),
   }
@@ -147,8 +150,12 @@ export async function requireCommitment(
 }
 
 /** Holdings are addressed by the name the user gave them, like everything else. */
-export async function requireAssetByName(userId: string, name: string): Promise<Asset> {
-  const assets = await listAssets(userId)
+export async function requireAssetByName(
+  userId: string,
+  name: string,
+  lists = listsFor(userId),
+): Promise<AssetRead> {
+  const assets = await lists.assets()
   const asset = byName(assets, name)
   if (!asset)
     throw new DomainError(
