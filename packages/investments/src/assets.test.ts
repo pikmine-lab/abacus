@@ -15,7 +15,8 @@ import {
   setManualPrice,
   stopFollowing,
 } from './assets.ts'
-import { type Asset, assetsOf, holdAssets, plansOf } from './rows.ts'
+import { recordOperations } from './operations.ts'
+import { type Asset, assetsOf, plansOf } from './rows.ts'
 import type { AssetNature } from './vocabulary.ts'
 
 assertTestDatabase(process.env.DATABASE_URL ?? 'postgresql://unset/')
@@ -684,12 +685,19 @@ test('an asset renamed while another one takes that name is refused', TIMEOUT, a
 
 /** The gestures that name an asset: each holds it before it writes. */
 const NAMING = {
-  asset_has_operations: async (tx: Executor, assetId: string) => {
-    await holdAssets(tx, OWNER, [assetId])
-    await trade(tx, assetId)
-  },
+  asset_has_operations: (tx: Executor, assetId: string) =>
+    recordOperations(tx, OWNER, [
+      {
+        accountId: BROKER,
+        assetId,
+        type: 'buy',
+        quantity: '1',
+        amount: '100',
+        operatedOn: day('2026-02-10'),
+      },
+    ]),
   asset_has_plans: (tx: Executor, assetId: string) => attachPlan(tx, OWNER, PLAN, assetId),
-} satisfies Partial<Record<RefusalCode, (tx: Executor, assetId: string) => Promise<void>>>
+} satisfies Partial<Record<RefusalCode, (tx: Executor, assetId: string) => Promise<unknown>>>
 const naming = Object.entries(NAMING) as [keyof typeof NAMING, (typeof NAMING)[keyof typeof NAMING]][]
 
 test('an asset being named is waited for, then kept for what names it', TIMEOUT, async () => {
@@ -725,7 +733,7 @@ test(
         await tx`lock table investments.plan in access exclusive mode`
         const forgetting = inTransaction((other) => stopFollowing(other, OWNER, asset.id))
         const holder = await waiterOf(await pidOf(tx))
-        const both = [forgetting, inTransaction((other) => name(other, asset.id))]
+        const both = [forgetting, inTransaction<unknown>((other) => name(other, asset.id))]
         const all = Promise.allSettled(both).finally(() => (ended = true))
         await waiterOf(holder, () => ended)
         return { all }
