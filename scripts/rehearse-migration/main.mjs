@@ -149,6 +149,7 @@ async function rehearseOnCopy({ container, file, compressed, previous, copy }) {
       ask(ROOT, 'after', copy, people),
       true,
     )
+    if (after.dayChanged) throw new Stop('Le jour a changé pendant la répétition : relance-la.')
     return [
       ...compare(
         { people, tables, ...links },

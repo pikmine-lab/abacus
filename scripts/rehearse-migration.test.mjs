@@ -822,6 +822,18 @@ test('shares, refunds and plans already over a rule are named, and the delivery 
   )
 })
 
+test('a day that changes between the two readings asks for another run, and judges nothing', async () => {
+  // The branch reads once midnight has passed.
+  const from = branchWith('midnight')
+  rewrite(from, 'packages/platform/src/clock.ts', [
+    ['return instantOf(Date.now())', 'return instantOf(Date.now() + 86_400_000)'],
+  ])
+  const { code, output, last } = await rehearse(backup, { from })
+  assert.equal(code, 2, output)
+  assert.match(output, /^Le jour a changé pendant la répétition : relance-la\.$/m)
+  assert.equal(last, "Verdict : la répétition n'a pas pu se faire, la livraison n'est pas vérifiée.")
+})
+
 test('figures the branch can no longer read stop the delivery, without the row the error quotes', async () => {
   // The refunds, in the table of their module: the version in service only knows the column of the movement.
   const from = branchWith(
