@@ -220,6 +220,28 @@ test('the prices are read first, outside any transaction, and the last ones stan
   assert.ok(failing.mock.callCount() > 0)
 })
 
+test('told not to refresh, it asks no source, however old the prices are', async () => {
+  await record([buy(await quoted('CW8.PA'), '2026-03-10')])
+  const instrument = db()`select id from market.instrument`
+  await db()`
+    insert into market.instrument_quote (instrument_id, price, currency, quoted_at, fetched_at)
+    select id, 150, 'EUR', '2026-03-10', now() - interval '2 days' from (${instrument}) held
+  `
+  await db()`insert into market.instrument_price (instrument_id, quoted_on, price) select id, '2026-03-10', 120 from (${instrument}) held`
+  const { mock: asked } = mock.method(globalThis, 'fetch', async () => {
+    throw new TypeError('fetch failed')
+  })
+  const stored = await portfolioHistory(me, { refresh: false, days: true })
+  assert.equal(asked.callCount(), 0)
+  assert.equal(stored.history?.end.performance.amount, '20.00')
+
+  assert.deepEqual(await portfolioHistory(me, { refresh: true, days: true }), stored)
+  const explicit = asked.callCount()
+  assert.ok(explicit > 0)
+  assert.deepEqual(await portfolioHistory(me, { days: true }), stored)
+  assert.equal(asked.callCount(), 2 * explicit)
+})
+
 /** Accounts, and on each an asset of its own, quoted and up to date or priced by hand, and one they all share. */
 async function held(from: number, to: number): Promise<void> {
   await db()`

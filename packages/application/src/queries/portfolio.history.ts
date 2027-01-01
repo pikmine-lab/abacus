@@ -60,16 +60,23 @@ const dayFrom = ({ day, value, holdings, contributions, performance }: investmen
  *   opposed to a flat one.
  *
  * The prices are brought up to date first, which may ask a source over the network.
- * When it does not answer, the last ones stored stand.
+ * When it does not answer, the last ones stored stand. `refresh: false` reads the stored
+ * ones at once: for who has just read `portfolio`, which already brought them up to date.
+ * Asking again would wait a second time on a source that does not answer.
  */
 export const portfolioHistory = defineEntry({
   name: 'portfolio.history',
   kind: 'query',
   access: 'owner',
-  input: z.object({ from: day.optional(), to: day.optional(), days: z.boolean().optional() }),
+  input: z.object({
+    from: day.optional(),
+    to: day.optional(),
+    days: z.boolean().optional(),
+    refresh: z.boolean().optional(),
+  }),
   output: z.object({ history: valuationHistory.nullable(), days: z.array(valuationDay).nullable() }),
-  async run({ sql, context: { userId, today } }, { from, to = today, days = false }) {
-    await refreshQuotes(sql, await investments.followedInstruments(sql, userId))
+  async run({ sql, context: { userId, today } }, { from, to = today, days = false, refresh = true }) {
+    if (refresh) await refreshQuotes(sql, await investments.followedInstruments(sql, userId))
     const latest = addPeriod(today, 'year', YEARS_AHEAD)
     const window = { ...stated({ from }), to: to > latest ? latest : to }
     const moved = await investments.valuationHistory(sql, userId, window)
