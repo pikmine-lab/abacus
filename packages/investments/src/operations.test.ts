@@ -17,7 +17,7 @@ import {
   recordPlanOperation,
   releaseMovement,
 } from './operations.ts'
-import { tradesOf } from './rows.ts'
+import { holdAssets, tradesOf } from './rows.ts'
 
 assertTestDatabase(process.env.DATABASE_URL ?? 'postgresql://unset/')
 
@@ -604,6 +604,185 @@ test('an operation without its entry is a defect, neither corrected nor deleted'
   await assert.rejects(correct(fee!.id, { amount: '3' }), isDefect)
   await assert.rejects(remove(fee!.id), isDefect)
   assert.equal((await rows())[0]!.amount, '2.00')
+})
+
+/** What `second` gives, started once `first` has written, which commits once it waits. */
+async function meanwhile<T>(
+  first: (tx: Executor) => Promise<unknown>,
+  second: (tx: Executor) => Promise<T>,
+): Promise<T> {
+  let started: Promise<T> | undefined
+  await inTransaction(async (tx) => {
+    const [{ pid }] = await tx<[{ pid: number }]>`select pg_backend_pid() as pid`
+    await first(tx)
+    let ended = false
+    started = inTransaction(second).finally(() => {
+      ended = true
+    })
+    // Awaited below: until then, a failure of the first one is the one to report.
+    started.catch(() => {})
+    for (let waits = false; !waits; ) {
+      assert.ok(!ended, 'the second one did not wait for the first')
+      ;[{ waits } = { waits: false }] = await db()<{ waits: boolean }[]>`
+        select exists (select from pg_locks where not granted and ${pid} = any(pg_blocking_pids(pid))) as waits
+      `
+    }
+  })
+  return (await started) ?? assert.fail('the second one never started')
+}
+
+const TIMEOUT = { timeout: 20_000 }
+
+test('of two sales of everything at once, the second one is refused', TIMEOUT, async () => {
+  await record(buy('2026-01-05', '10', '1000'), buy('2026-01-05', '3', '300', { assetId: HOUSE }))
+  const sellAll = (tx: Executor) => recordIn(tx, [sell('2026-02-05', '10', '1100')])
+  await assert.rejects(meanwhile(sellAll, sellAll), refused('oversold'))
+  // Named in another order, two batches wait for one another and never both ways.
+  const both =
+    (...assetIds: string[]) =>
+    (tx: Executor) =>
+      recordIn(
+        tx,
+        assetIds.map((assetId) => sell('2026-02-06', '2', '200', { assetId })),
+      )
+  await record(buy('2026-01-05', '4', '400'))
+  await assert.rejects(meanwhile(both(WORLD, HOUSE), both(HOUSE, WORLD)), refused('oversold'))
+  assert.equal((await rows()).length, 6)
+})
+
+test('a sale and what would take its shares away at once never both go through', TIMEOUT, async () => {
+  const takeaways: [string, (tx: Executor, bought: string) => Promise<unknown>][] = [
+    ['cut down', (tx, bought) => correctIn(tx, bought, { quantity: '5' })],
+    ['moved', (tx, bought) => correctIn(tx, bought, { accountId: SECOND_BROKER })],
+    ['deleted', (tx, bought) => removeIn(tx, bought)],
+  ]
+  for (const [what, takeaway] of takeaways)
+    for (const saleFirst of [true, false]) {
+      await db()`delete from investments.investment_operation`
+      const [bought] = await record(buy('2026-01-05', '10', '1000'))
+      const sale = (tx: Executor) => recordIn(tx, [sell('2026-02-05', '8', '880')])
+      const take = (tx: Executor) => takeaway(tx, bought!.id)
+      await assert.rejects(
+        saleFirst ? meanwhile(sale, take) : meanwhile(take, sale),
+        refused('oversold'),
+        `${what}, ${saleFirst ? 'after' : 'before'} the sale`,
+      )
+    }
+})
+
+test('two corrections of an operation at once are both kept', TIMEOUT, async () => {
+  const [bought, fee] = await record(
+    buy('2026-01-05', '10', '1000'),
+    on('2026-01-05', 'fee', { amount: '1' }),
+  )
+  for (const operation of [bought!, fee!]) {
+    const corrected = await meanwhile(
+      (tx) => correctIn(tx, operation.id, { amount: '7' }),
+      (tx) => correctIn(tx, operation.id, { note: 'Order 12' }),
+    )
+    assert.deepEqual([corrected.amount, corrected.note], ['7.00', 'Order 12'])
+  }
+  assert.deepEqual(
+    (await rows()).map(({ amount, moved }) => [amount, moved]),
+    [
+      ['7.00', '-7.00'],
+      ['7.00', '-7.00'],
+    ],
+  )
+})
+
+test('an operation being deleted is waited for, then not found', TIMEOUT, async () => {
+  const [bought, fee] = await record(
+    buy('2026-01-05', '10', '1000'),
+    on('2026-01-05', 'fee', { amount: '1' }),
+  )
+  await assert.rejects(
+    meanwhile(
+      (tx) => removeIn(tx, bought!.id),
+      (tx) => correctIn(tx, bought!.id, { amount: '7' }),
+    ),
+    refused('operation_not_found'),
+  )
+  await assert.rejects(
+    meanwhile(
+      (tx) => removeIn(tx, fee!.id),
+      (tx) => removeIn(tx, fee!.id),
+    ),
+    refused('operation_not_found'),
+  )
+  assert.equal(await entries(), 0)
+})
+
+const forget = async (tx: Executor, assetId: string) => {
+  await holdAssets(tx, OWNER, [assetId], 'drop')
+  const [named] = await tx`
+    select count(*)::int as n from investments.investment_operation where asset_id = ${assetId}
+  `
+  if (named!.n > 0) throw new Refusal('asset_has_operations', 'Something happened on it')
+  await tx`delete from investments.asset where id = ${assetId}`
+  return 'forgotten'
+}
+
+test('an asset is either named by an operation or forgotten, never both', TIMEOUT, async () => {
+  const named = [buy('2026-01-05', '1', '100'), on('2026-01-05', 'dividend', { assetId: HOUSE, amount: '1' })]
+  for (const line of named) {
+    const assetId = line.assetId!
+    await assert.rejects(
+      meanwhile(
+        (tx) => recordIn(tx, [line]),
+        (tx) => forget(tx, assetId),
+      ),
+      refused('asset_has_operations'),
+    )
+    const [operation] = await rows()
+    await db()`delete from investments.investment_operation`
+    assert.equal(operation!.assetId, assetId)
+    await assert.rejects(
+      meanwhile(
+        (tx) => forget(tx, assetId),
+        (tx) => recordIn(tx, [line]),
+      ),
+      refused('asset_not_found'),
+    )
+  }
+  assert.deepEqual(await rows(), [])
+})
+
+test(
+  'an operation deleted with its asset meanwhile is not found, rather than its asset',
+  TIMEOUT,
+  async () => {
+    const [bought] = await record(buy('2026-01-05', '10', '1000'))
+    await assert.rejects(
+      meanwhile(
+        async (tx) => {
+          await removeIn(tx, bought!.id)
+          await forget(tx, WORLD)
+        },
+        (tx) => correctIn(tx, bought!.id, { amount: '7' }),
+      ),
+      refused('operation_not_found'),
+    )
+  },
+)
+
+test('an account changes its nature or carries an operation, never both', TIMEOUT, async () => {
+  const fee = on('2026-01-05', 'fee', { amount: '1' })
+  const [moving] = await record({ ...fee, accountId: SECOND_BROKER })
+  const gestures: [string, (tx: Executor) => Promise<unknown>][] = [
+    ['recorded', (tx) => recordIn(tx, [fee])],
+    ['moved', (tx) => correctIn(tx, moving!.id, { accountId: BROKER })],
+  ]
+  const change = (tx: Executor) => ledger.editAccount(tx, OWNER, BROKER, { behavior: 'payment' })
+  for (const [what, gesture] of gestures) {
+    await assert.rejects(meanwhile(change, gesture), refused('not_an_investment_account'), what)
+    await db()`update ledger.account set behavior = 'investment' where id = ${BROKER}`
+    await assert.rejects(meanwhile(gesture, change), refused('account_has_operations'), what)
+    await db()`delete from investments.investment_operation where account_id = ${BROKER} and id <> ${moving!.id}`
+    await db()`delete from ledger.cash_entry e where not exists (
+      select from investments.investment_operation o where o.cash_entry_id = e.id
+    )`
+  }
 })
 
 test('a history starts the day of the first operation, and never without one', async () => {

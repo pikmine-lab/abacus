@@ -3,7 +3,7 @@ import { type Account, type CashEntryInput, getMovements, holdAccounts } from '@
 import { type Executor, Refusal } from '@abacus/platform'
 import { NONE, read, toCents } from './cents.ts'
 import { lowestOf, moved, type Trade, totalOf } from './cost.ts'
-import { assetsOf, type Operation, tradesOf } from './rows.ts'
+import { assetsOf, holdAssets, type Operation, tradesOf } from './rows.ts'
 import type { OperationType } from './vocabulary.ts'
 
 /**
@@ -229,6 +229,7 @@ async function record(
   const assetIds = said.flatMap(({ assetId }) => assetId ?? [])
   const assets = new Set((await assetsOf(tx, userId, assetIds)).map(({ id }) => id))
   const rows = said.map((line) => rowOf(line, accounts, assets))
+  await holdAssets(tx, userId, assetIds)
   return await keepingCovered(tx, userId, assetIds, () => insert(tx, userId, rows, movementId))
 }
 
@@ -270,11 +271,25 @@ export async function recordPlanOperation(
 
 const missing = (id: string) => new Refusal('operation_not_found', `No operation ${id} for this user`)
 
-async function operationOf(tx: Executor, userId: string, id: string): Promise<Kept> {
+async function operationOf(tx: Executor, userId: string, id: string, lock = tx``): Promise<Kept> {
   const [operation] = await tx<Kept[]>`
-    select ${columns(tx)} from investments.investment_operation where user_id = ${userId} and id = ${id}
+    select ${columns(tx)} from investments.investment_operation
+    where user_id = ${userId} and id = ${id} ${lock}
   `
   if (!operation) throw missing(id)
+  return operation
+}
+
+/** An operation as it stands once nobody else can change it, nor what is held of its asset, until the transaction ends. */
+async function hold(tx: Executor, userId: string, { id, assetId }: Operation): Promise<Kept> {
+  try {
+    // The asset of an operation never changes, so it may be read before it is held.
+    if (assetId) await holdAssets(tx, userId, [assetId])
+  } catch (error) {
+    // An asset is forgotten only once nothing names it any more: the operation went first.
+    throw error instanceof Refusal ? missing(id) : error
+  }
+  const operation = await operationOf(tx, userId, id, tx`for update`)
   // No person can do anything about it: every operation is recorded with its entry.
   if (operation.cashEntryId === null) throw new Error(`Operation ${id} has no cash entry`)
   return operation
@@ -294,9 +309,10 @@ export async function correctOperation(
   id: string,
   edit: OperationEdit,
 ): Promise<{ operation: Operation; cash: CashLeg | null }> {
-  const before = await operationOf(tx, userId, id)
+  // Neither its type nor its asset ever changes: the rest is read again once it is held.
+  const found = await operationOf(tx, userId, id)
   if (edit.quantity !== undefined) {
-    if (!isTrade(before.type)) throw noQuantity()
+    if (!isTrade(found.type)) throw noQuantity()
     if (!isAboveZero(edit.quantity)) throw new Refusal('needs_quantity', 'A quantity is always above zero')
   }
   if (edit.amount !== undefined) {
@@ -304,6 +320,7 @@ export async function correctOperation(
     if (edit.unitPrice !== undefined) throw contradictory()
   }
   const [arrival] = edit.accountId === undefined ? [] : await holdAccounts(tx, userId, [edit.accountId])
+  const before = await hold(tx, userId, found)
   if (arrival && arrival.id !== before.accountId) requireInvestment(arrival)
   if (Object.keys(edit).length === 0) return { operation: shown(before), cash: null }
 
@@ -335,7 +352,7 @@ export async function correctOperation(
  * `oversold` when a sale needed what it bought.
  */
 export async function deleteOperation(tx: Executor, userId: string, id: string): Promise<string> {
-  const { assetId, cashEntryId } = await operationOf(tx, userId, id)
+  const { assetId, cashEntryId } = await hold(tx, userId, await operationOf(tx, userId, id))
   await keepingCovered(
     tx,
     userId,
