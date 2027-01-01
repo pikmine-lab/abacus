@@ -319,6 +319,7 @@ export async function editCommitmentAction(_prev: FormState, formData: FormData)
   const every = period(formData)
   if (!every) return { fields: { period: await fieldError('required') } }
   const actor = corrected(formData, 'actor')
+  const assetId = corrected(formData, 'assetId')
   try {
     await editCommitment(context, {
       id: str(formData, 'commitmentId'),
@@ -326,7 +327,7 @@ export async function editCommitmentAction(_prev: FormState, formData: FormData)
       label: corrected(formData, 'label') ?? undefined,
       actor: actor ? named(actor) : undefined,
       targetAccountId: corrected(formData, 'targetAccountId') ?? undefined,
-      assetId: corrected(formData, 'assetId') ?? undefined,
+      asset: assetId ? { id: assetId } : undefined,
       categoryId: corrected(formData, 'categoryId'),
       activityId: corrected(formData, 'activityId'),
       engagedUntil: corrected(formData, 'engagedUntil'),

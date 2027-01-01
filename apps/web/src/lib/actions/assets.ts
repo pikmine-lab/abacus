@@ -18,7 +18,7 @@ export function assetOf(formData: FormData) {
   return {
     name,
     instrument: {
-      kind: str(formData, 'kind') as InstrumentKind,
+      kind: str(formData, 'kind') as Exclude<InstrumentKind, 'currency'>,
       priceSource: str(formData, 'source') as PriceSource,
       priceSourceRef: reference,
       name: opt(formData, 'description') ?? name,

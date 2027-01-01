@@ -268,7 +268,7 @@ export function registerCommitmentTools(server: McpServer, context: Context): vo
           periodUnit: u.periodUnit,
           periodCount: u.periodCount,
           engagedUntil: clearable(u.engagedUntil),
-          assetId: u.asset ? (await requireAssetByName(userId, u.asset)).id : undefined,
+          asset: u.asset ? { id: (await requireAssetByName(userId, u.asset)).id } : undefined,
           targetAccountId: u.targetAccount
             ? (await requireAccountByName(userId, u.targetAccount)).id
             : undefined,

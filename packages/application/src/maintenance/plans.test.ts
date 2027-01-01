@@ -148,7 +148,7 @@ test('a placement corrected during the catch-up waits for it, and is left to the
     await tx`insert into investments.plan (commitment_id, asset_id) values (${late}, ${first.house})`
     started = catchUpPlans()
     await waiting()
-    corrected = editCommitment(first.context, { id: first.known, assetId: first.forest })
+    corrected = editCommitment(first.context, { id: first.known, asset: { id: first.forest } })
     const held = async () => {
       const [row] = await db()<{ waits: number }[]>`
         select count(*)::int as waits from pg_stat_activity
