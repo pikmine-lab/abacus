@@ -15,7 +15,7 @@ import {
 } from '@abacus/application'
 import type { Judgment } from '@abacus/application/vocabulary'
 import { getTranslations } from 'next-intl/server'
-import { assetOf, instrumentOf } from '@/lib/actions/assets'
+import { assetOf, assetRule, instrumentOf, refusedWithAsset } from '@/lib/actions/assets'
 import {
   checkFields,
   errorRedirect,
@@ -114,10 +114,8 @@ export async function createInvestmentPlanAction(_prev: FormState, formData: For
     { name: 'targetAccountId' },
     { name: 'amount', kind: 'amount' },
     { name: 'firstDueOn', kind: 'date' },
+    assetRule(formData),
   ]
-  // Looked up on the spot, the asset arrives as its instrument and is declared
-  // by this submit, exactly as in the operation panel.
-  if (!instrumentOf(formData)) rules.push({ name: 'assetId' })
   const invalid = await checkFields(formData, rules)
   if (invalid) return { fields: invalid }
   const every = period(formData)
@@ -134,7 +132,7 @@ export async function createInvestmentPlanAction(_prev: FormState, formData: For
       activityId: opt(formData, 'activityId'),
     })
   } catch (e) {
-    return { error: await refusal(e) }
+    return refusedWithAsset(e)
   }
   refreshAll()
   return { ok: true }
@@ -312,11 +310,7 @@ export async function editCommitmentAction(_prev: FormState, formData: FormData)
   const invalid = await checkFields(
     formData,
     placement
-      ? [
-          { name: 'label' },
-          { name: 'targetAccountId' },
-          ...(instrumentOf(formData) ? [] : [{ name: 'assetId' }]),
-        ]
+      ? [{ name: 'label' }, { name: 'targetAccountId' }, assetRule(formData)]
       : [{ name: 'label' }, { name: 'actor' }],
   )
   if (invalid) return { fields: invalid }
@@ -341,7 +335,7 @@ export async function editCommitmentAction(_prev: FormState, formData: FormData)
       refundShares: correctedShares(formData, await numbersOf(formData)),
     })
   } catch (e) {
-    return { error: await refusal(e) }
+    return refusedWithAsset(e)
   }
   refreshAll()
   return { ok: true }

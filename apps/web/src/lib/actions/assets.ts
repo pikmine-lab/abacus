@@ -1,5 +1,5 @@
 import type { InstrumentKind, PriceSource } from '@abacus/application/vocabulary'
-import { opt, str } from '@/lib/actions/shared'
+import { type FieldRule, type FormState, opt, refused, str } from '@/lib/actions/shared'
 
 /**
  * The instrument a panel looked up on a market, as the gestures take it, or
@@ -30,4 +30,18 @@ export function assetOf(formData: FormData) {
   if (instrument) return { name: str(formData, 'assetName'), instrument }
   const id = opt(formData, 'assetId')
   return id === undefined ? undefined : { id }
+}
+
+/** What a panel needs of its asset: one already known, or the name to give the one looked up. */
+export function assetRule(formData: FormData): FieldRule {
+  return { name: instrumentOf(formData) ? 'assetName' : 'assetId' }
+}
+
+/** The refusals the choice of the asset alone answers for. */
+const ABOUT_THE_CHOICE = ['asset_exists', 'asset_not_found', 'needs_asset']
+
+/** What a refused gesture says in a panel that names its asset: under that choice when it is about it. */
+export async function refusedWithAsset(e: unknown): Promise<FormState> {
+  const { code, message } = await refused(e)
+  return ABOUT_THE_CHOICE.includes(code) ? { fields: { assetId: message } } : { error: message }
 }

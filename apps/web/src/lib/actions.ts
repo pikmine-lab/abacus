@@ -77,7 +77,7 @@ import { revalidatePath } from 'next/cache'
 import { cookies, headers } from 'next/headers'
 import { getTranslations } from 'next-intl/server'
 import { BROWSER_LANGUAGE } from '@/i18n/config'
-import { assetOf, instrumentOf } from '@/lib/actions/assets'
+import { assetOf, assetRule, instrumentOf, refusedWithAsset } from '@/lib/actions/assets'
 import {
   actorIdFromName,
   checkFields,
@@ -591,16 +591,15 @@ export async function recordOperationAction(_prev: FormState, formData: FormData
   const trade = type === 'buy' || type === 'sell'
   // A trade may be declared by its unit price instead of its total: that is what
   // a broker displays, and reconstructing a total from a valuation would fold
-  // the difference between two venues' prices into the cost basis.
-  const unitPriced = trade && opt(formData, 'unitPrice') !== undefined
+  // the difference between two venues' prices into the cost basis. The panel
+  // shows one field or the other: the one it sends is the one it asks for.
+  const unitPriced = trade && formData.get('unitPrice') !== null
   const rules: FieldRule[] = [
     { name: 'operatedOn', kind: 'date' },
     { name: unitPriced ? 'unitPrice' : 'amount', kind: 'amount' },
   ]
   if (trade) rules.push({ name: 'quantity', kind: 'amount' })
-  // An asset looked up on the spot arrives as its instrument; a known one as its
-  // id. Either satisfies "this operation is about an asset".
-  if (type !== 'fee' && !instrumentOf(formData)) rules.push({ name: 'assetId' })
+  if (type !== 'fee') rules.push(assetRule(formData))
   const invalid = await checkFields(formData, rules)
   if (invalid) return { fields: invalid }
   try {
@@ -620,7 +619,7 @@ export async function recordOperationAction(_prev: FormState, formData: FormData
       ],
     })
   } catch (e) {
-    return { error: await refusal(e) }
+    return refusedWithAsset(e)
   }
   refreshAll()
   return { ok: true }

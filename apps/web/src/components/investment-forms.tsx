@@ -4,11 +4,19 @@ import type { InstrumentHit, InstrumentVenue } from '@abacus/application'
 import type { AssetNature, OperationSortField, OperationType } from '@abacus/application/vocabulary'
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, PencilIcon, Trash2Icon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useId, useState } from 'react'
 import { AmountInput } from '@/components/amount-input'
 import { useEntryPanel } from '@/components/entry-dock'
 import { EntrySheet } from '@/components/entry-sheet'
-import { ActionForm, DateField, Field, FormSelect, SubmitButton, TextField } from '@/components/forms'
+import {
+  ActionForm,
+  DateField,
+  Field,
+  FieldErrors,
+  FormSelect,
+  SubmitButton,
+  TextField,
+} from '@/components/forms'
 import { MassFold } from '@/components/mass-fold'
 import { Rows } from '@/components/page-shell'
 import { RowMenu } from '@/components/row-menu'
@@ -390,7 +398,8 @@ function PickedFields({ hit }: { hit: InstrumentHit }) {
  * second copy of this would drift from the search it wraps.
  *
  * `onChosen` reports whether something is selected, so the form that owns the
- * submit button can refuse to send an asset-less declaration.
+ * submit button can refuse to send an asset-less declaration. What is refused of
+ * the choice itself is said under it, as under a field.
  */
 export function AssetPicker({
   known: assets,
@@ -404,10 +413,18 @@ export function AssetPicker({
   const [picked, setPicked] = useState<InstrumentHit | null>(null)
   const [name, setName] = useState('')
   const [choosing, setChoosing] = useState(assets.length === 0)
+  const error = useContext(FieldErrors)?.assetId
+  const label = useId()
 
   return (
-    <div className="flex flex-col gap-2">
-      <span className="text-xs text-muted-foreground">{t('words.asset')}</span>
+    <fieldset aria-labelledby={label} className="flex min-w-0 flex-col gap-2">
+      <span
+        id={label}
+        data-invalid={error ? '' : undefined}
+        className="text-xs text-muted-foreground data-invalid:text-destructive"
+      >
+        {t('words.asset')}
+      </span>
       {choosing ? (
         <InstrumentSearch
           known={assets}
@@ -435,7 +452,7 @@ export function AssetPicker({
             }}
           />
           <PickedFields hit={picked} />
-          <Field label={t('forms.trackAs')}>
+          <Field label={t('forms.trackAs')} name="assetName">
             <Input name="assetName" value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
         </>
@@ -462,7 +479,8 @@ export function AssetPicker({
           </div>
         )
       )}
-    </div>
+      {error && <span className="text-[11px] text-destructive">{error}</span>}
+    </fieldset>
   )
 }
 

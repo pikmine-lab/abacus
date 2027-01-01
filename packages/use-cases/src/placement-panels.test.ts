@@ -88,6 +88,9 @@ const placement = async () => {
 
 const save = (panel: Locator) => panel.getByRole('button', { name: 'Enregistrer' }).click()
 
+/** What a panel says next to one of its fields, once it refused. */
+const saidUnder = (field: Locator) => field.locator('xpath=ancestor::label').locator('.text-destructive')
+
 test('a placement is corrected to a fund never followed before, which the correction declares', async () => {
   const panel = await correctingPlacement()
   await lookUp(panel, 'Amundi MSCI World')
@@ -109,6 +112,44 @@ test('a sale that is refused leaves nothing of the fund it looked up', async () 
   await panel.locator('form .text-destructive').filter({ hasText: /\S/ }).waitFor()
 
   assert.deepEqual(await followed(), ['Fonds Europe'])
+})
+
+test('a fund given the name of another is refused under the choice of the fund', async () => {
+  const panel = await declaringOperation('Achat')
+  await lookUp(panel, 'Amundi MSCI World')
+  await fundName(panel).fill('Fonds Europe')
+  await panel.getByRole('textbox', { name: 'Quantité' }).fill('2')
+  await panel.getByRole('textbox', { name: 'Montant débité, frais compris' }).fill('1000')
+  await panel.getByRole('button', { name: 'Déclarer', exact: true }).click()
+
+  const choice = panel.getByRole('group', { name: 'Actif', exact: true })
+  await choice.getByText('Ce nom est pris, ou tu détiens déjà cet instrument sous un autre nom.').waitFor()
+  assert.equal(await fundName(panel).inputValue(), 'Fonds Europe')
+})
+
+test('a fund left without a name is asked for one, in every panel that looks one up', async () => {
+  const buying = await declaringOperation('Achat')
+  await lookUp(buying, 'Amundi MSCI World')
+  await fundName(buying).fill(' ')
+  await buying.getByRole('textbox', { name: 'Quantité' }).fill('2')
+  await buying.getByRole('textbox', { name: 'Montant débité, frais compris' }).fill('1000')
+  await buying.getByRole('button', { name: 'Déclarer', exact: true }).click()
+  await saidUnder(fundName(buying)).waitFor()
+
+  const correcting = await correctingPlacement()
+  await lookUp(correcting, 'Amundi MSCI World')
+  await fundName(correcting).fill(' ')
+  await save(correcting)
+  await saidUnder(fundName(correcting)).waitFor()
+  assert.deepEqual(await followed(), ['Fonds Europe'])
+})
+
+test('a unit price left empty is asked for where it is typed', async () => {
+  const panel = await declaringOperation('Achat')
+  await panel.getByRole('textbox', { name: 'Quantité' }).fill('2')
+  await panel.getByRole('tab', { name: 'Prix unitaire', exact: true }).click()
+  await panel.getByRole('button', { name: 'Déclarer', exact: true }).click()
+  await saidUnder(panel.getByRole('textbox', { name: 'Prix payé par part' })).waitFor()
 })
 
 test('a fund is followed with the ISIN its search found', async () => {
