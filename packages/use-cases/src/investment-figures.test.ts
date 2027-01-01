@@ -8,13 +8,15 @@ import { environment } from './environment/index.ts'
 
 /**
  * What the investment screens of the web say that no step reads alike on every
- * interface: an asset on two accounts read whole on its page.
+ * interface: an asset on two accounts read whole on its page, and a gain that
+ * cannot be computed.
  */
 
 type Session = Awaited<ReturnType<typeof signedInPage>>
 
-/** One person whose holdings all have a price. */
+/** One person whose holdings all have a price, one with a holding that has none. */
 let priced: Session
+let unpriced: Session
 
 async function person(seed: (arrange: Steps) => Promise<void>): Promise<Session> {
   const user = await newUser()
@@ -44,9 +46,20 @@ before(async () => {
         ...{ amount: eur(amount), on },
       })
   })
+  unpriced = await person(async (arrange) => {
+    await arrange.createInvestmentAccount({ name: 'PEA', ...opened })
+    for (const name of ['SCPI Rivage', 'Parts Startup']) {
+      await arrange.followUnquotedAsset({ name, nature: 'equity' })
+      await arrange.recordOperation({
+        ...{ account: 'PEA', type: 'buy', asset: name, quantity: '1' },
+        ...{ amount: eur('100.00'), on: '2026-06-01' },
+      })
+    }
+    await arrange.setAssetPrice({ asset: 'SCPI Rivage', price: eur('110.00'), on: '2026-06-01' })
+  })
 })
 after(async () => {
-  for (const session of [priced]) await session?.close()
+  for (const session of [priced, unpriced]) await session?.close()
   await preparationDriver().shutdown?.()
 })
 
@@ -73,4 +86,13 @@ test('the page of an asset on two accounts adds up its lines, each at the cost o
     '2 × 250,00 €',
   ])
   assert.deepEqual(await figure(priced, 'Prix de revient'), ['500€', 'PRU 250,00 €, frais d’ordre compris'])
+})
+
+test('while a holding has no price, the gain is a dash', async () => {
+  await unpriced.page.goto(`${environment().webUrl}/investments`)
+  assert.deepEqual(await figure(unpriced, 'Valorisation'), [
+    '910€',
+    '— de plus-value latente',
+    'espèces + positions cotées ; 1 sans cours',
+  ])
 })

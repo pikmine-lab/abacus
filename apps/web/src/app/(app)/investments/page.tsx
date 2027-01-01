@@ -241,7 +241,13 @@ export default async function InvestmentsPage({
                       ? { value: Number(gain.amount), label: t('page.unrealized') }
                       : undefined
                   }
-                  note={unpriced > 0 ? t('page.valueHintUnpriced', { count: unpriced }) : t('page.valueHint')}
+                  note={
+                    <>
+                      {/* A gain short of a price is not said, and not left out either: a dash. */}
+                      {positionCount > 0 && !gain && <span className="block">— {t('page.unrealized')}</span>}
+                      {unpriced > 0 ? t('page.valueHintUnpriced', { count: unpriced }) : t('page.valueHint')}
+                    </>
+                  }
                 />
                 <FigureRow compact>
                   <Figure
