@@ -1,5 +1,5 @@
 import { eur, type Steps } from '@abacus/use-case-language'
-import type { McpContext } from './context.ts'
+import { type McpContext, refusalOf } from './context.ts'
 
 const money = (value: number) => eur(value.toFixed(2))
 
@@ -68,6 +68,8 @@ export function accountsSteps({ call, batch }: McpContext): Partial<Steps> {
         openedOn,
       })
     },
+    proposeAccountNature: ({ account: name, nature }) =>
+      refusalOf(call('manage_accounts', { action: 'update', name, behavior: nature })),
     async closeAccount(name, on) {
       await call('manage_accounts', { action: 'close', name, closedOn: on })
     },
