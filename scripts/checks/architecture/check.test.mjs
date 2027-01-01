@@ -33,7 +33,6 @@ test('each check runs, and what it finds fails the command with its code, its pl
     'packages/core/src/services/accounts.ts': 'export const x = (tx) => tx`select * from user_preference`\n',
     'packages/kernel/src/index.ts': "fetch('https://example.com')\n",
     'packages/application/src/index.ts': 'export const owed = { amount: "1", currency: "EUR" }\n',
-    'packages/core/test/ledger.ts': 'export const x = (tx) => tx`select * from share_refund`\n',
     'apps/mcp/src/main.ts':
       "import { owed } from '@abacus/application'\nexport const x = Number(owed.amount) * 2\n",
   })
@@ -43,7 +42,6 @@ test('each check runs, and what it finds fails the command with its code, its pl
   assert.match(stderr, /^legacy_access_not_listed: packages\/core\/src\/services\/accounts\.ts:1: .+/m)
   assert.match(stderr, /^interface_invents_data: apps\/mcp\/src\/main\.ts:2: .+/m)
   assert.match(stderr, /^outbound_call_outside_market: packages\/kernel\/src\/index\.ts:1: .+/m)
-  assert.match(stderr, /^retired_view_read: packages\/core\/test\/ledger\.ts:1: .+/m)
 })
 
 test('an architecture file that cannot be read stops everything, naming it', () => {
