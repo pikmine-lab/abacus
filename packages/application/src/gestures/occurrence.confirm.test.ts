@@ -22,6 +22,7 @@ import {
   createSubscription,
   declareMovement,
   deleteMovement,
+  editCommitment,
   financingSchedule,
   movements,
   Refusal,
@@ -566,6 +567,15 @@ test('a placement buys what an image that knows only its column said last', asyn
   assert.equal(await bought(), other.id)
   await db()`delete from investments.plan`
   assert.equal(await bought(), other.id)
+})
+
+test('a commitment named in capitals keeps its activity and what it buys', async () => {
+  const garden = await createActivity(person.userId, { name: 'Garden', kind: 'business' })
+  const { plan, fund } = await placement()
+  await editCommitment(person, { id: plan, activityId: garden.id })
+  const { movement } = await confirmOccurrence(person, { id: plan.toUpperCase(), quantity: '1' })
+  assert.equal(movement.activityId, garden.id)
+  assert.equal((await listOperations(person.userId))[0]?.assetId, fund)
 })
 
 test('a purchase that is refused takes its transfer with it', async () => {

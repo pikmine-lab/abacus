@@ -409,6 +409,8 @@ test('a refused correction changes nothing, and leaves neither payee nor debtor'
       ['not_a_placement', id, { targetAccountId: broker.id }],
       ['not_a_placement', id, { asset: { id: fund.id } }],
       ['not_a_placement', id, { asset: WORLD }],
+      // Said before any other fault of the correction.
+      ['not_a_placement', id, { asset: { id: fund.id }, categoryId: MISSING }],
     ]),
     ['placement_has_no_actor', plan.id, {}],
     ['placement_has_no_actor', plan.id, { asset: WORLD }],
