@@ -27,7 +27,7 @@ import { run } from './rehearse-migration/processes.mjs'
  * The version the branch is rehearsed over: a commit of `main`, so that CI can
  * reach it. It moves with what `read.mjs` calls in each version.
  */
-const BEFORE = '089179ce60cba0c782ee670125adb465db819b23'
+const BEFORE = 'f0caedc36fe6d3f2039dee96ee1def9c637f6747'
 /** One quick test file of that version, in place of the forty the real run plays. */
 const PREVIOUS_TESTS = 'test/referential.test.ts'
 
