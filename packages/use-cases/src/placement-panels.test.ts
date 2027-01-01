@@ -70,6 +70,14 @@ async function declaringOperation(type: 'Achat' | 'Vente'): Promise<Locator> {
   return panel
 }
 
+/** The correction of an operation of June 1st, opened from its line. */
+async function correctingOperation(type: 'Achat' | 'Frais', about: string): Promise<Locator> {
+  await open('/investments')
+  await page.getByRole('button', { name: `Actions sur ${type} du 01/06/26`, exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Corriger' }).click()
+  return page.getByRole('dialog', { name: `${type} · ${about}` })
+}
+
 /** The correction of the placement, opened from its line: a link to it unfolds the placements. */
 async function correctingPlacement(): Promise<Locator> {
   const from = { from: 'Compte courant', to: 'PEA', amount: eur('100.00'), firstDueOn: '2026-07-12' } as const
@@ -150,6 +158,18 @@ test('a unit price left empty is asked for where it is typed', async () => {
   await panel.getByRole('tab', { name: 'Prix unitaire', exact: true }).click()
   await panel.getByRole('button', { name: 'Déclarer', exact: true }).click()
   await saidUnder(panel.getByRole('textbox', { name: 'Prix payé par part' })).waitFor()
+})
+
+test('a correction that is refused keeps the quantity typed in it', async () => {
+  const trade = { account: 'PEA', asset: 'Fonds Europe', on: '2026-06-01' } as const
+  await arrange.recordOperation({ ...trade, type: 'buy', quantity: '10', amount: eur('1000.00') })
+  await arrange.recordOperation({ ...trade, type: 'sell', quantity: '8', amount: eur('900.00') })
+  const panel = await correctingOperation('Achat', 'Fonds Europe')
+  const quantity = panel.getByRole('textbox', { name: 'Quantité' })
+  await quantity.fill('3')
+  await save(panel)
+  await panel.locator('form .text-destructive').filter({ hasText: /\S/ }).waitFor()
+  assert.equal(await quantity.inputValue(), '3')
 })
 
 test('a fund is followed with the ISIN its search found', async () => {

@@ -926,14 +926,13 @@ function OperationRow({
                   <DateField name="operatedOn" today={today} defaultValue={operation.operatedOn} />
                 </Field>
                 {trade && (
-                  <Field label={t('words.quantity')} name="quantity">
-                    <Input
-                      name="quantity"
-                      inputMode="decimal"
-                      defaultValue={operation.quantity ?? ''}
-                      autoComplete="off"
-                    />
-                  </Field>
+                  <TextField
+                    name="quantity"
+                    label={t('words.quantity')}
+                    inputMode="decimal"
+                    defaultValue={operation.quantity ?? ''}
+                    autoComplete="off"
+                  />
                 )}
               </div>
               <Field label={t('words.amount')} name="amount">
