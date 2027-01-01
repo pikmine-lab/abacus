@@ -353,6 +353,74 @@ test('the gain is not said while a line has no price, on its account as on the w
   ])
 })
 
+test('a transfer from an account to itself is no money put in, neither in the portfolio nor in the curve', async () => {
+  const { pea, house } = await pricedAsset([['2026-08-01', '100']])
+  await db()`update ledger.account set opening_balance = 100, opened_on = '2026-08-01' where id = ${pea}`
+  await buy(pea, house, '2026-08-01', '1', '100')
+  await transfer(pea, pea, '2026-08-02', '500')
+
+  const { totals } = await portfolio(db(), OWNER, TODAY)
+  assert.deepEqual(
+    [totals.cash, totals.netContributions, totals.totalReturn, totals.value],
+    ['0.00', '100.00', '0.00', '100.00'],
+  )
+  const curve = await valuationHistory(db(), OWNER, { to: on('2026-08-02') })
+  assert.deepEqual(curve?.history.end, {
+    day: '2026-08-02',
+    value: '100.00',
+    contributions: '100.00',
+    performance: '0.00',
+  })
+})
+
+test('a deferred purchase takes money out on the day it is debited, in the portfolio as in the curve', async () => {
+  // A checking account until its first operation: the card stayed.
+  const old = await account('Old checking', { openingBalance: '100', openedOn: '2026-01-01' })
+  await operation('fee', old, null, '2026-01-02', { amount: '1' })
+  const [card] = await db()<[{ id: string }]>`
+    insert into ledger.card (user_id, name, account_id, expiry_month, debit_mode,
+                             statement_day, statement_shift, debit_day, debit_shift)
+    values (${OWNER}, 'Blue', ${old}, '2030-01-01', 'deferred', 31, 'none', 4, 'none') returning id
+  `
+  const [statement] = await db()<[{ id: string }]>`
+    insert into ledger.card_statement (card_id, cut_off_on, due_on)
+    values (${card.id}, '2026-01-31', '2026-02-04') returning id
+  `
+  await db()`
+    with shop as (insert into ledger.actor (user_id, name) values (${OWNER}, 'Shop') returning id)
+    insert into ledger.movement (user_id, happened_on, amount, source_account_id, target_actor_id,
+                                 card_id, card_statement_id, purchased_on)
+    select ${OWNER}, '2026-02-04', 30, ${old}, id, ${card.id}, ${statement.id}, '2026-01-20' from shop
+  `
+
+  /** What the portfolio says on each day, which the curve has to say too. */
+  const readOn = async (...days: string[]) => {
+    const curve = await valuationHistory(db(), OWNER, { to: on(days.at(-1)!) })
+    return await Promise.all(
+      days.map(async (day) => {
+        const { value, netContributions, totalReturn } = (await portfolio(db(), OWNER, on(day))).totals
+        assert.deepEqual(
+          curve?.days.find((point) => point.day === day),
+          { day, value, contributions: netContributions, performance: totalReturn },
+        )
+        return [value, netContributions, totalReturn]
+      }),
+    )
+  }
+  // Bought in January, and its statement not debited yet: nothing left the account.
+  assert.deepEqual(await readOn('2026-01-20', '2026-02-04'), [
+    ['99.00', '100.00', '-1.00'],
+    ['99.00', '100.00', '-1.00'],
+  ])
+  // Debited a day late, which is then the day of its purchases.
+  await db()`update ledger.card_statement set debited_on = '2026-02-05' where id = ${statement.id}`
+  await db()`update ledger.movement set happened_on = '2026-02-05' where card_statement_id = ${statement.id}`
+  assert.deepEqual(await readOn('2026-02-04', '2026-02-05'), [
+    ['99.00', '100.00', '-1.00'],
+    ['69.00', '70.00', '-1.00'],
+  ])
+})
+
 test('the lines of an account gather by nature, each mass with its totals, the one worth the most first', async () => {
   const broker = await account('Broker')
   const fund = await asset('Home fund', { nature: 'fund' })
