@@ -37,11 +37,10 @@ export interface Operation {
 export type DeclaredOperation = Omit<Operation, 'amount'> &
   ({ amount: Money; unitPrice?: never } | { unitPrice: Money; amount?: never })
 
-/** What a correction changes of an operation: its total, or the price of one unit it follows from. */
+/** What a correction changes of an operation. */
 export interface OperationChanges {
   account?: string
   amount?: Money
-  unitPrice?: Money
   quantity?: string
   on?: string
 }
@@ -153,8 +152,6 @@ export interface InvestmentsSteps {
   recordOperation(operation: DeclaredOperation): Promise<void>
   /** Declares an operation: the code of the refusal, or null once declared. */
   proposeOperation(operation: DeclaredOperation): Promise<InvestmentRefusal | null>
-  /** Declares several operations as one: the code of the refusal, or null once all are declared. */
-  proposeOperations(operations: DeclaredOperation[]): Promise<InvestmentRefusal | null>
   correctOperation(operation: OperationRef, changes: OperationChanges): Promise<void>
   /** Corrects an operation: the code of the refusal, or null once corrected. */
   proposeCorrection(operation: OperationRef, changes: OperationChanges): Promise<InvestmentRefusal | null>
