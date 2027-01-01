@@ -94,6 +94,28 @@ test('an asset no source quotes is declared with its nature, or without one', as
   assert.deepEqual(await held(stranger), [])
 })
 
+test('a malformed ISIN is left out, and refuses neither a declaration nor an operation', async () => {
+  const { id: accountId } = await createAccount(person, { name: 'Broker', behavior: 'investment' })
+  const refused: string[] = []
+  for (const [n, isin] of ['', '   ', 'x'.repeat(201), 'x'.repeat(10_000)].entries()) {
+    const found = (priceSourceRef: string) => ({
+      name: priceSourceRef,
+      instrument: { ...WORLD, priceSourceRef, isin },
+    })
+    const bought = { type: 'buy', quantity: '1', amount: '10', operatedOn: '2026-01-10' } as const
+    await declareAsset(person, found(`WATCHED${n}`)).catch(() => refused.push(`declared ${n}`))
+    await recordOperations(person, {
+      operations: [{ accountId, asset: found(`BOUGHT${n}`), ...bought }],
+    }).catch(() => refused.push(`recorded ${n}`))
+  }
+  assert.deepEqual(refused, [])
+  const isins = (await held(person)).map(({ instrument }) => instrument?.isin)
+  assert.deepEqual(isins, Array(8).fill(null))
+
+  const endless = { ...WORLD, isin: 'x'.repeat(10_001) }
+  await refusedWhole('invalid_input', () => declareAsset(person, { name: 'Endless', instrument: endless }))
+})
+
 test('two people who hold the same fund share one instrument, under their own names', async () => {
   const mine = await declared(person, { name: 'Monde', instrument: WORLD })
   const theirs = await declared(stranger, { name: 'World ETF', instrument: { ...WORLD, name: 'Mine' } })

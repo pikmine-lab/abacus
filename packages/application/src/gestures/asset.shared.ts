@@ -12,7 +12,8 @@ export const quotedInstrument = z.object({
   /** What its source knows it by. */
   priceSourceRef: name,
   name,
-  isin: name.nullable().optional(),
+  /** Any text: the market keeps it only when it has the form of an ISIN, and refuses nothing. */
+  isin: z.string().max(10_000).nullable().optional(),
 })
 
 /**
