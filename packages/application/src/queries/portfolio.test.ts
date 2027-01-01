@@ -198,6 +198,7 @@ test('everything held is said account by account and altogether, in euros', asyn
         netContributions: eur('2000.00'),
         totalReturn: eur('85.00'),
         unpriced: 0,
+        positionCount: 1,
         positions: [onFirst],
         masses: [
           {
@@ -220,6 +221,7 @@ test('everything held is said account by account and altogether, in euros', asyn
         netContributions: eur('0.00'),
         totalReturn: null,
         unpriced: 1,
+        positionCount: 2,
         positions: [onSecond, home],
         masses: [
           {
@@ -252,6 +254,7 @@ test('everything held is said account by account and altogether, in euros', asyn
       netContributions: eur('2000.00'),
       totalReturn: null,
       unpriced: 1,
+      positionCount: 3,
     },
     assets: [
       {
@@ -306,7 +309,7 @@ test('someone who holds nothing reads empty lists and zeros, and nothing of some
     masses: [],
     totals: {
       ...{ value: zero, cash: zero, holdings: zero, costBasis: zero, gain: zero },
-      ...{ netContributions: zero, totalReturn: zero, unpriced: 0 },
+      ...{ netContributions: zero, totalReturn: zero, unpriced: 0, positionCount: 0 },
     },
     assets: [],
     since: null,
@@ -314,7 +317,10 @@ test('someone who holds nothing reads empty lists and zeros, and nothing of some
 })
 
 test('a portfolio is read by its owner only, and a call without a person is refused', async () => {
-  await assert.rejects(portfolio(null as never, {}), (error) => error instanceof Refusal && error.code === 'unauthenticated')
+  await assert.rejects(
+    portfolio(null as never, {}),
+    (error) => error instanceof Refusal && error.code === 'unauthenticated',
+  )
 })
 
 test('an order that does not exist is refused', async () => {

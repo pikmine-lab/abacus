@@ -63,6 +63,8 @@ const totals = z.object({
   totalReturn: amountOutput.nullable(),
   /** How many positions have no price. */
   unpriced: z.int(),
+  /** How many positions there are, each account's counted on its own. */
+  positionCount: z.int(),
 })
 
 const euros = (amount: string) => ({ amount, currency: 'EUR' })
@@ -91,7 +93,7 @@ const massFrom = ({
   gain: eurosOrNull(gain),
 })
 
-const totalsFrom = (said: investments.Totals) => ({
+const totalsFrom = (said: investments.Totals, positionCount: number) => ({
   value: euros(said.value),
   cash: euros(said.cash),
   holdings: euros(said.holdings),
@@ -100,6 +102,7 @@ const totalsFrom = (said: investments.Totals) => ({
   netContributions: euros(said.netContributions),
   totalReturn: eurosOrNull(said.totalReturn),
   unpriced: said.unpriced,
+  positionCount,
 })
 
 /**
@@ -147,12 +150,15 @@ export const portfolio = defineEntry({
       accounts: held.accounts.map(({ accountId, name, positions, masses, ...said }) => ({
         accountId,
         name,
-        ...totalsFrom(said),
+        ...totalsFrom(said, positions.length),
         positions: positions.map(holdingFrom),
         masses: masses.map(massFrom),
       })),
       masses: held.masses.map(massFrom),
-      totals: totalsFrom(held.totals),
+      totals: totalsFrom(
+        held.totals,
+        held.accounts.reduce((count, { positions }) => count + positions.length, 0),
+      ),
       assets: held.assets.map(holdingFrom),
       since: held.since,
     }
