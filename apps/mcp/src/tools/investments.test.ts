@@ -312,6 +312,21 @@ test('a well-formed ISIN is kept and shown', async () => {
   assert.equal((await shown()).isin, 'LU1681043599')
 })
 
+test('set_price with an older price leaves the current one, which the answer gives', async () => {
+  const userId = await seedUser()
+  await declareAsset(userId, { name: 'SCPI Rivage' })
+  const price = (amount: number, pricedOn: string) =>
+    call(userId, 'manage_assets', { action: 'set_price', name: 'SCPI Rivage', price: amount, pricedOn })
+  const latest = { name: 'SCPI Rivage', price: 210.5, on: '2026-06-30' }
+  assert.deepEqual((await price(210.5, '2026-06-30')).json(), latest)
+  assert.deepEqual((await price(190, '2026-01-31')).json(), latest)
+  const { days } = (await call(userId, 'manage_assets', { action: 'history', name: 'SCPI Rivage' })).json()
+  assert.deepEqual(days, [
+    { day: '2026-01-31', price: '190.00' },
+    { day: '2026-06-30', price: '210.50' },
+  ])
+})
+
 test('search_instruments describes a share, a fund and a coin, each with what its source says', async () => {
   const userId = await seedUser()
   const search = async (query: string) => {
