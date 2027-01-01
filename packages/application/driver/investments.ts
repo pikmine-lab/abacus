@@ -73,25 +73,26 @@ export function investmentsSteps({ user, accountId }: PreparationContext): Parti
     return found.id
   }
 
-  async function record(...operations: DeclaredOperation[]): Promise<void> {
-    const inputs = operations.map(async ({ account, type, asset, quantity, amount, unitPrice, on }) => ({
-      accountId: await accountId(account),
-      assetId: asset ? await assetId(asset) : undefined,
-      type,
-      quantity: quantity === undefined ? undefined : Number(quantity),
-      amount: amount && amountOf(amount),
-      unitPrice: unitPrice && amountOf(unitPrice),
-      operatedOn: on,
-    }))
-    await recordOperations(user.id, await Promise.all(inputs))
+  async function record(operation: DeclaredOperation): Promise<void> {
+    const { account, type, asset, quantity, amount, unitPrice, on } = operation
+    await recordOperations(user.id, [
+      {
+        accountId: await accountId(account),
+        assetId: asset ? await assetId(asset) : undefined,
+        type,
+        quantity: quantity === undefined ? undefined : Number(quantity),
+        amount: amount && amountOf(amount),
+        unitPrice: unitPrice && amountOf(unitPrice),
+        operatedOn: on,
+      },
+    ])
   }
 
   async function correct(ref: OperationRef, changes: OperationChanges): Promise<void> {
-    const { account, amount, unitPrice, quantity, on } = changes
+    const { account, amount, quantity, on } = changes
     await correctOperation(user.id, await operationId(ref), {
       accountId: account && (await accountId(account)),
       amount: amount && amountOf(amount),
-      unitPrice: unitPrice && amountOf(unitPrice),
       quantity: quantity === undefined ? undefined : Number(quantity),
       operatedOn: on,
     })
@@ -155,9 +156,8 @@ export function investmentsSteps({ user, accountId }: PreparationContext): Parti
           return { name: a.name, price: price ? money(price) : null }
         })
     },
-    recordOperation: (operation) => record(operation),
+    recordOperation: record,
     proposeOperation: (operation) => refusalOf(record(operation)),
-    proposeOperations: (operations) => refusalOf(record(...operations)),
     correctOperation: correct,
     proposeCorrection: (ref, changes) => refusalOf(correct(ref, changes)),
     deleteOperation: remove,

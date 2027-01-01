@@ -198,8 +198,7 @@ export function investmentsSteps({ page, visit, pickDate, settle }: WebContext):
   }
 
   async function correct(ref: OperationRef, changes: OperationChanges): Promise<void> {
-    const { account, amount, unitPrice, quantity, on } = changes
-    if (unitPrice) throw new Error('the panel corrects a total, never the price of one unit')
+    const { account, amount, quantity, on } = changes
     await (await operationMenu(ref)).click()
     await page.getByRole('menuitem', { name: 'Corriger' }).click()
     const panel = page.getByRole('dialog', {
