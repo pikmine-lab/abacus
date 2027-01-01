@@ -9,6 +9,7 @@ const nextConfig: NextConfig = {
     '@abacus/commitments',
     '@abacus/core',
     '@abacus/identity',
+    '@abacus/investments',
     '@abacus/kernel',
     '@abacus/ledger',
     '@abacus/market',

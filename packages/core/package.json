@@ -11,6 +11,7 @@
   "dependencies": {
     "@abacus/commitments": "workspace:*",
     "@abacus/identity": "workspace:*",
+    "@abacus/investments": "workspace:*",
     "@abacus/ledger": "workspace:*",
     "@abacus/market": "workspace:*",
     "@abacus/platform": "workspace:*",

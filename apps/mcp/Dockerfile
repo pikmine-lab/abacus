@@ -16,6 +16,7 @@ COPY packages/auth/package.json packages/auth/
 COPY packages/commitments/package.json packages/commitments/
 COPY packages/core/package.json packages/core/
 COPY packages/identity/package.json packages/identity/
+COPY packages/investments/package.json packages/investments/
 COPY packages/kernel/package.json packages/kernel/
 COPY packages/ledger/package.json packages/ledger/
 COPY packages/market/package.json packages/market/
@@ -30,6 +31,7 @@ COPY packages/auth packages/auth
 COPY packages/commitments packages/commitments
 COPY packages/core packages/core
 COPY packages/identity packages/identity
+COPY packages/investments packages/investments
 COPY packages/kernel packages/kernel
 COPY packages/ledger packages/ledger
 COPY packages/market packages/market
