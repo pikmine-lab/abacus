@@ -196,7 +196,12 @@ async function keepingCovered<T>(
   return written
 }
 
-/** Writes them in the order they are given, and gives them back in it. */
+/**
+ * Writes them in the order they are given, and gives them back in it. Each is recorded a
+ * microsecond after the one before: that is all that tells apart a purchase and a sale of
+ * the same day. They count from now, and not from the start of the transaction: with their
+ * assets held, no other batch about one of them then falls among them.
+ */
 async function insert(
   tx: Executor,
   userId: string,
@@ -204,14 +209,19 @@ async function insert(
   movementId: string | null,
 ): Promise<Kept[]> {
   return await tx<Kept[]>`
-    insert into investments.investment_operation
-           (user_id, account_id, asset_id, type, quantity, amount, operated_on, note, movement_id)
-    select ${userId}, line.*, ${movementId}::uuid
-    from unnest(${rows.map((row) => row.accountId)}::uuid[], ${rows.map((row) => row.assetId)}::uuid[],
-                ${rows.map((row) => row.type)}::text[], ${rows.map((row) => row.quantity)}::numeric[],
-                ${rows.map((row) => row.amount)}::numeric[], ${rows.map((row) => row.operatedOn)}::date[],
-                ${rows.map((row) => row.note)}::text[]) as line
-    returning ${columns(tx)}
+    with recorded as (
+      insert into investments.investment_operation
+             (user_id, account_id, asset_id, type, quantity, amount, operated_on, note, movement_id, created_at)
+      select ${userId}, account_id, asset_id, type, quantity, amount, operated_on, note, ${movementId}::uuid,
+             statement_timestamp() + place * interval '1 microsecond'
+      from unnest(${rows.map((row) => row.accountId)}::uuid[], ${rows.map((row) => row.assetId)}::uuid[],
+                  ${rows.map((row) => row.type)}::text[], ${rows.map((row) => row.quantity)}::numeric[],
+                  ${rows.map((row) => row.amount)}::numeric[], ${rows.map((row) => row.operatedOn)}::date[],
+                  ${rows.map((row) => row.note)}::text[])
+           with ordinality as said (account_id, asset_id, type, quantity, amount, operated_on, note, place)
+      returning *
+    )
+    select ${columns(tx)} from recorded order by created_at
   `
 }
 

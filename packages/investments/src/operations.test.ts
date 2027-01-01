@@ -436,6 +436,30 @@ test('in a batch the days count, not the order of the lines', async () => {
   )
 })
 
+test('a batch keeps the order of its lines within a day', async () => {
+  // Left to chance, half the times would go the other way.
+  for (let time = 0; time < 40; time++) {
+    await record(buy('2026-01-05', '10', '1000'), sell('2026-01-05', '5', '700'))
+    assert.equal(await costOf(), '500.00')
+    await db()`delete from investments.investment_operation`
+  }
+  for (const [lines, cost] of [
+    [[sell('2026-02-05', '5', '700'), buy('2026-02-05', '5', '1000')], '1500.00'],
+    [[buy('2026-02-05', '5', '1000'), sell('2026-02-05', '5', '700')], '1333.33'],
+  ] as const)
+    for (let time = 0; time < 10; time++) {
+      await record(buy('2026-01-05', '10', '1000'))
+      await record(...lines)
+      assert.equal(await costOf(), cost)
+      await db()`delete from investments.investment_operation`
+    }
+  // The purchase comes after in the batch, so after the sale.
+  await assert.rejects(
+    record(sell('2026-03-10', '9', '990'), buy('2026-03-10', '9', '900')),
+    refused('oversold'),
+  )
+})
+
 /** What the former version let in: a sale of 5 dated a month before the purchase of 10 that covers it. */
 const soldTooSoon = async () => {
   const [bought, sold] = await record(buy('2026-01-05', '10', '1000'), sell('2026-02-05', '5', '550'))
@@ -648,6 +672,31 @@ test('of two sales of everything at once, the second one is refused', TIMEOUT, a
   await record(buy('2026-01-05', '4', '400'))
   await assert.rejects(meanwhile(both(WORLD, HOUSE), both(HOUSE, WORLD)), refused('oversold'))
   assert.equal((await rows()).length, 6)
+})
+
+test('two batches about one asset sent at once never mix their lines', TIMEOUT, async () => {
+  const batch = (note: string) => (tx: Executor) =>
+    recordIn(
+      tx,
+      Array.from({ length: 200 }, (_, i) => buy('2026-01-05', '1', `${i + 1}`, { note })),
+    )
+  // The second one opened its transaction first, and waited for the first one.
+  const opened = Promise.withResolvers<void>()
+  const late = Promise.withResolvers<void>()
+  const second = inTransaction(async (tx) => {
+    await tx`select now()`
+    opened.resolve()
+    await late.promise
+    return await batch('second')(tx)
+  })
+  await opened.promise
+  await inTransaction(batch('first'))
+  late.resolve()
+  await second
+  assert.deepEqual(
+    (await rows()).map(({ note, amount }) => [note, amount]),
+    ['first', 'second'].flatMap((note) => Array.from({ length: 200 }, (_, i) => [note, `${i + 1}.00`])),
+  )
 })
 
 test('a sale and what would take its shares away at once never both go through', TIMEOUT, async () => {
