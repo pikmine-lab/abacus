@@ -71,9 +71,6 @@ export interface Portfolio {
   since: CalendarDate | null
 }
 
-/** Later than any day that can be declared. */
-const EVER = '9999-12-31' as CalendarDate
-
 /** The most days a history goes through: a century. */
 const MOST_DAYS = 36_525
 
@@ -194,7 +191,7 @@ export async function portfolio(
   const ranks = new Map(assets.map(({ id }, rank) => [id, rank]))
   const rankOf = ({ assetId }: HeldAsset) => ranks.get(assetId)!
 
-  const lines = Map.groupBy(described(holdingsOf(trades, prices, EVER)), ({ accountId }) => accountId)
+  const lines = Map.groupBy(described(holdingsOf(trades, prices, on)), ({ accountId }) => accountId)
   const accounts = held.map(({ id, name, balance }) => {
     const positions = ranked(lines.get(id) ?? [], sort, rankOf)
     return {
@@ -209,7 +206,7 @@ export async function portfolio(
   const whole = holdingsOf(
     trades.map((trade) => ({ ...trade, accountId: '' })),
     prices,
-    EVER,
+    on,
   ).map(({ accountId: _, ...holding }) => holding)
   return {
     accounts,
@@ -298,14 +295,14 @@ export async function valuationHistory(
 export async function holdingsValue(
   sql: Executor,
   userId: string,
-  _on: CalendarDate,
+  on: CalendarDate,
 ): Promise<{ value: string; unpriced: number }> {
   const trades = await tradesOf(sql, userId)
   const { prices } = await pricedAssets(sql, userId)
   const held = holdingsOf(
     trades.map((trade) => ({ ...trade, accountId: '' })),
     prices,
-    EVER,
+    on,
   )
   return {
     value: amountOf(total(held.map(({ value }) => value))),

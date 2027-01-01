@@ -292,6 +292,42 @@ test('a transfer or an opening dated ahead is no money put in before its day', a
   ])
 })
 
+test('a purchase or a sale dated ahead changes nothing of what is held before its day', async () => {
+  const pea = await account('PEA', { openingBalance: '2000', openedOn: '2026-08-01' })
+  const [fund, later] = [await asset('Fund'), await asset('Later')]
+  await typed(fund, '110', '2026-08-01')
+  await typed(later, '50', '2026-08-01')
+  await buy(pea, fund, '2026-08-20', '4', '400')
+  await buy(pea, later, '2026-08-22', '1', '50')
+  await buy(pea, fund, '2026-08-22', '4', '480')
+  await operation('sell', pea, fund, '2026-08-23', { quantity: '2', amount: '220' })
+
+  const heldOn = async (day: string) => {
+    const { totals, assets, accounts } = await portfolio(db(), OWNER, on(day))
+    assert.deepEqual(await holdingsValue(db(), OWNER, on(day)), { value: totals.holdings, unpriced: 0 })
+    // The last day of the curve says the same.
+    const curve = await valuationHistory(db(), OWNER, { to: on(day) })
+    assert.deepEqual(
+      [curve?.history.end.value, curve?.history.end.performance],
+      [totals.value, totals.totalReturn],
+    )
+    assert.deepEqual(
+      accounts[0]!.positions.map(({ accountId: _, ...line }) => line),
+      assets,
+    )
+    return assets.map(({ assetName, quantity, averageCost }) => [assetName, quantity, averageCost])
+  }
+  assert.deepEqual(await heldOn('2026-08-21'), [['Fund', '4.00000000', '100.00000000']])
+  assert.deepEqual(await heldOn('2026-08-22'), [
+    ['Fund', '8.00000000', '110.00000000'],
+    ['Later', '1.00000000', '50.00000000'],
+  ])
+  assert.deepEqual(await heldOn('2026-08-23'), [
+    ['Fund', '6.00000000', '110.00000000'],
+    ['Later', '1.00000000', '50.00000000'],
+  ])
+})
+
 test('the lines of an account gather by nature, each mass with its totals, the one worth the most first', async () => {
   const broker = await account('Broker')
   const fund = await asset('Home fund', { nature: 'fund' })
