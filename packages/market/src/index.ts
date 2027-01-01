@@ -15,6 +15,9 @@
  *   refuses nothing: when the source is down, the stored rate stands.
  * - `refreshQuotes` brings prices up to date, and refuses nothing: when a
  *   source is down, the stored price stands.
+ * - `quotesOf` gives the last stored price of several instruments, `closesOf`
+ *   their closes up to a day, and `priceHistory` the closes of one of them. They
+ *   refuse nothing: what has no price is absent.
  * - `searchInstruments` and `listVenues` ask the sources what can be held, and
  *   store nothing.
  *
@@ -30,6 +33,7 @@ export type { Rate } from '@abacus/kernel'
 export { type Instrument, instruments, type NewInstrument, upsertInstrument } from './instruments.ts'
 export { refreshQuotes } from './quotes.ts'
 export { latestRate, latestRates, rateOn, refreshRates, toEur } from './rates.ts'
+export { closesOf, priceHistory, quotesOf } from './reads.ts'
 export { type InstrumentHit, type InstrumentVenue, listVenues, searchInstruments } from './search.ts'
 export type { Fetcher, HistoricalPrice, HistoryFetcher, Quote } from './sources.ts'
 export {

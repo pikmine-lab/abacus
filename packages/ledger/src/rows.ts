@@ -100,6 +100,31 @@ export async function accountOf(sql: Executor, userId: string, id: string): Prom
   return account
 }
 
+/**
+ * Holds these accounts until the transaction ends, and gives them as they then
+ * stand, each once, by ascending id. A gesture that writes on an account
+ * because of what it is calls this before judging it: until the gesture is
+ * over, `editAccount` waits, and so the behavior read here stays true.
+ *
+ * It keeps nothing else waiting: neither another gesture that holds the same
+ * accounts, nor a movement written on them, nor their closing. An account read
+ * open here may be closed before the gesture ends.
+ *
+ * Refuses with `account_not_found`, which names the first one missing.
+ */
+export async function holdAccounts(tx: Executor, userId: string, ids: readonly string[]): Promise<Account[]> {
+  const held = await tx<Account[]>`
+    select id, user_id, name, institution, behavior, currency, opening_balance, opened_on, closed_on
+    from ledger.account where user_id = ${userId} and id = any(${[...ids]}::uuid[])
+    order by id for key share
+  `
+  const found = new Set(held.map(({ id }) => id))
+  // An id may be written in capitals: the base gives it back in lower case.
+  const missing = ids.find((id) => !found.has(id.toLowerCase()))
+  if (missing !== undefined) throw new Refusal('account_not_found', `No account ${missing} for this user`)
+  return held
+}
+
 /** Refuses with `actor_not_found`. */
 export async function actorOf(sql: Executor, userId: string, id: string): Promise<Actor> {
   const [actor] = await sql<Actor[]>`

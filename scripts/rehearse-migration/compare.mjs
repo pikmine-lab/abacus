@@ -1,8 +1,9 @@
 // What the migration changed on the copy: the figures each code gives before
 // and after it, and every row, link by link.
 //
-// A gap names rows by their identifiers, a month or a day, never by what they
-// hold: the result is pasted in a public pull request.
+// A gap names rows by their identifiers, a month or a day, and which figure of
+// theirs moved, never what they hold: the result is pasted in a public pull
+// request.
 //
 // Three differences are let through, told apart. A monthly figure one cent off,
 // cost or expected back, is a rounding and not a loss. A commitment recorded
@@ -12,11 +13,12 @@
 // contract may see it move from a payment to another, in that order and never in
 // its whole cost. Everything else is a gap.
 //
-// Shares, refunds and repayment plans already over a rule are named beside
-// these, changed or not: they come from before, and stop nothing.
+// Shares, refunds, repayment plans and sales already over a rule are named
+// beside these, changed or not: they come from before, and stop nothing.
 
 import { isDeepStrictEqual } from 'node:util'
 import { servedInTurn } from './in-turn.mjs'
+import { lineName, NOTHING_HELD } from './investments.mjs'
 import { NOTHING_RETURNED } from './recoveries.mjs'
 
 const OUT_OF_ORDER = 'achat payé dans un autre ordre que son contrat'
@@ -34,6 +36,8 @@ const APART = {
   aboveExpense: { label: 'parts au-dessus de leur dépense', one: 'dépense', named: true },
   aboveShare: { label: 'remboursements au-dessus de leur part', one: 'part', named: true },
   offPlan: { label: 'plan qui ne fait pas sa part', one: 'part', named: true },
+  soldFirst: { label: 'ventes avant leur achat', one: 'vente', named: true },
+  belowZero: { label: 'quantités négatives', one: 'ligne', named: true },
 }
 
 /** An amount as Postgres writes it with two decimals, in cents. */
@@ -151,14 +155,124 @@ function compareNets(old, now, on) {
     on.apart('order', `engagement ${id}, ${count(payments.length, 'mouvement')}`)
 }
 
+/** The order rows are shown in, by their names. It says nothing when one is gone or new: that is a gap already. */
+function compareOrder(what, was, is, on) {
+  const there = new Set(is)
+  if (was.length === is.length && was.every((name) => there.has(name)) && !isDeepStrictEqual(was, is))
+    on.gap(`l'ordre des ${what}`)
+}
+
 /** What is still owed, claim by claim, and the order they are shown in. */
 function compareClaims(old, now, on) {
   const [olds, news] = [byId(old.claims), byId(now.claims)]
   const [was, is] = [[...olds.keys()], [...news.keys()]]
   for (const id of union(was, is))
     if (!isDeepStrictEqual(olds.get(id), news.get(id))) on.gap(`advance_share ${id}`)
-  if (was.length === is.length && was.every((id) => news.has(id)) && !isDeepStrictEqual(was, is))
-    on.gap("l'ordre des créances")
+  compareOrder('créances', was, is, on)
+}
+
+const ASSET_FIGURES = {
+  ...{ name: 'nom', nature: 'nature', instrument: 'titre', price: 'dernier cours' },
+  ...{ manualPrice: 'cours à la main', manualPricedOn: 'jour du cours à la main' },
+}
+const LINE_FIGURES = {
+  ...{ name: 'nom', quantity: 'quantité', averageCost: 'coût moyen', costBasis: 'coût' },
+  ...{ price: 'cours', pricedAt: 'date du cours', byHand: 'origine du cours' },
+  ...{ value: 'valeur', gain: 'gain', mass: 'masse' },
+}
+const PORTFOLIO_FIGURES = { value: 'valeur', unpriced: 'lignes sans cours', masses: 'masses' }
+const ACCOUNT_FIGURES = {
+  ...{ cash: 'espèces', value: 'valeur', costBasis: 'coût', contributions: 'apports' },
+  ...{ performance: 'performance', unpriced: 'lignes sans cours', masses: 'masses' },
+}
+const OPERATION_FIGURES = {
+  ...{ accountId: 'compte', assetId: 'actif', type: 'type', quantity: 'quantité', amount: 'montant' },
+  ...{ currency: 'devise', operatedOn: 'jour', note: 'note', movementId: 'mouvement' },
+}
+
+/** Rows by their name. One said twice has a second name, which the other side has not. */
+function byName(rows, nameOf) {
+  const named = new Map()
+  for (const row of rows) {
+    const name = nameOf(row)
+    named.set(named.has(name) ? `${name}, en double` : name, row)
+  }
+  return named
+}
+
+/** Each row that is gone, new, or says something else, with the names of the figures that moved. */
+function compareFigures(old, now, nameOf, figures, on) {
+  const [olds, news] = [byName(old, nameOf), byName(now, nameOf)]
+  for (const name of union([...olds.keys()], [...news.keys()])) {
+    const [was, is] = [olds.get(name), news.get(name)]
+    if (!was || !is) {
+      on.gap(`${name}, ligne ${was ? 'disparue' : 'ajoutée'}`)
+      continue
+    }
+    const changed = Object.keys(figures).filter((figure) => was[figure] !== is[figure])
+    if (changed.length) on.gap(`${name} (${changed.map((figure) => figures[figure]).join(', ')})`)
+  }
+}
+
+const idsOf = (rows) => rows.map(({ id }) => id)
+
+/** Each asset, held or only followed: one without a price shows nowhere else. */
+function compareAssets({ held: old }, { held: now }, on) {
+  compareFigures(old.assets, now.assets, ({ id }) => `actif ${id}`, ASSET_FIGURES, on)
+  compareOrder('actifs', idsOf(old.assets), idsOf(now.assets), on)
+}
+
+function compareLines({ held: old }, { held: now }, on) {
+  compareFigures(old.lines, now.lines, lineName, LINE_FIGURES, on)
+  compareOrder('positions', old.lines.map(lineName), now.lines.map(lineName), on)
+  compareOrder('positions, tous comptes ensemble', old.portfolio.order, now.portfolio.order, on)
+}
+
+/** Each account, then all of them at once. */
+function compareInvestmentAccounts({ held: old }, { held: now }, on) {
+  compareFigures(old.accounts, now.accounts, ({ id }) => `compte ${id}`, ACCOUNT_FIGURES, on)
+  compareOrder('comptes', idsOf(old.accounts), idsOf(now.accounts), on)
+  compareFigures([old.portfolio], [now.portfolio], () => 'tous les comptes', PORTFOLIO_FIGURES, on)
+}
+
+/**
+ * The operations, and the order they are listed in. Several recorded together
+ * for one day come in no order that means anything: only the moment each was
+ * recorded at has to stay in its place.
+ */
+const compareOperations =
+  (recordedAt) =>
+  ({ held: old }, { held: now }, on) => {
+    compareFigures(old.operations, now.operations, ({ id }) => `opération ${id}`, OPERATION_FIGURES, on)
+    const ids = new Set(now.operations.map(({ id }) => id))
+    const same =
+      old.operations.length === now.operations.length && old.operations.every(({ id }) => ids.has(id))
+    if (!same) return
+    const placeOf = ({ id, operatedOn }) => `${operatedOn} ${recordedAt[id]}`
+    const moved = old.operations.find((operation, i) => placeOf(operation) !== placeOf(now.operations[i]))
+    if (moved) on.gap(`l'ordre des opérations à partir du ${moved.operatedOn}`)
+  }
+
+const DAYS = {
+  value: 'valeur du portefeuille',
+  cash: 'espèces du portefeuille',
+  contributions: 'apports du portefeuille',
+  start: "début de l'historique",
+  end: "fin de l'historique",
+  high: 'plus haut',
+  low: 'plus bas',
+  milestones: 'jalons',
+}
+
+/** What is said day by day: the worth of a portfolio, the days picked out of it, and the prices of each asset. */
+function compareDays({ held: old }, { held: now }, on) {
+  const compareSeries = (name, was = {}, is = {}) => {
+    const changed = union(Object.keys(was), Object.keys(is)).filter((day) => was[day] !== is[day])
+    if (changed.length) on.gap(`${name}, ${count(changed.length, 'jour')} à partir du ${changed.sort()[0]}`)
+  }
+  for (const [series, name] of Object.entries(DAYS)) compareSeries(name, old.days[series], now.days[series])
+  for (const id of union(Object.keys(old.prices), Object.keys(now.prices)))
+    compareSeries(`actif ${id}, cours`, old.prices[id], now.prices[id])
 }
 
 /**
@@ -213,7 +327,7 @@ const COMMITMENT_CHECKS = [
 
 const NOBODY = {
   ...{ accounts: [], curve: {}, months: [], commitments: [] },
-  ...{ returned: {}, linked: {}, nets: {}, claims: [] },
+  ...{ returned: {}, linked: {}, nets: {}, claims: [], held: NOTHING_HELD },
 }
 
 /** One check on the figures of every person. */
@@ -286,6 +400,7 @@ function compareRows(before, after) {
 
 export function compare(before, after) {
   const [old, now] = [before.recoveries, after.recoveries]
+  const { soldFirst, belowZero } = after.investments.overRule
   return [
     perPerson('Soldes du jour', before, after, compareBalances),
     perPerson('Courbe des soldes', before, after, compareCurves),
@@ -296,6 +411,14 @@ export function compare(before, after) {
     { ...perPerson('Créances', before, after, compareClaims), apart: now.overRule },
     compareIncomeLinks('Remboursements', old.refunds, now.refunds, 'une autre part'),
     compareIncomeLinks('Réserves', old.fundings, now.fundings, 'un autre engagement'),
+    perPerson('Actifs', before, after, compareAssets),
+    { ...perPerson('Positions', before, after, compareLines), apart: { belowZero } },
+    perPerson('Comptes de placement', before, after, compareInvestmentAccounts),
+    {
+      ...perPerson('Opérations', before, after, compareOperations(before.investments.recordedAt)),
+      apart: { soldFirst },
+    },
+    perPerson('Valeur par jour', before, after, compareDays),
     ...compareRows(before, after),
   ]
 }

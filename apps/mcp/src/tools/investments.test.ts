@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, beforeEach, type TestContext, test } from 'node:test'
-import { contextFor } from '@abacus/application'
+import { contextFor, createAccount } from '@abacus/application'
 import { declareAsset, setManualPrice } from '@abacus/core/services/investments'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { AuthInfo } from '@modelcontextprotocol/server'
@@ -146,6 +146,52 @@ async function marketAnswering(t: TestContext, answers: Record<string, unknown>)
     server.close()
   })
 }
+
+/** An account with 6000 on it, and a fund to trade there. */
+async function holder() {
+  const userId = await seedUser()
+  await createAccount(await contextFor(userId), {
+    name: 'PEA',
+    behavior: 'investment',
+    openingBalance: '6000.00',
+    openedOn: '2026-05-01',
+  })
+  await declareAsset(userId, { name: 'Fonds Monde', nature: 'fund' })
+  return userId
+}
+const trade = { account: 'PEA', asset: 'Fonds Monde' }
+const purchase = { ...trade, type: 'buy', date: '2026-06-01', quantity: 10, amount: 5000 }
+
+test('record_investment_operations records all it is given or, one line refused, nothing at all', async () => {
+  const userId = await holder()
+  const sale = { ...trade, type: 'sell', date: '2026-06-10', amount: 2080 }
+  const state = async () => {
+    const { operations } = (await call(userId, 'list_investment_operations', {})).json()
+    const { accounts } = (await call(userId, 'get_portfolio', {})).json()
+    return [operations.length, accounts[0].cash]
+  }
+  const record = (quantity: number) =>
+    call(userId, 'record_investment_operations', { operations: [purchase, { ...sale, quantity }] })
+  assert.equal((await record(10.5)).isError, true)
+  assert.deepEqual(await state(), [0, 6000])
+  assert.equal((await record(4)).isError, false)
+  assert.deepEqual(await state(), [2, 3080])
+})
+
+test('fix_investment_operation takes the price of one unit, and the total follows to the nearest cent', async () => {
+  const userId = await holder()
+  const recorded = await call(userId, 'record_investment_operations', {
+    operations: [{ ...purchase, quantity: 2.3, amount: 50 }],
+  })
+  const fixed = await call(userId, 'fix_investment_operation', {
+    operationId: recorded.json().operations[0].id,
+    action: 'correct',
+    unitPrice: 22.59,
+  })
+  assert.equal(fixed.isError, false, fixed.text)
+  // 51.957
+  assert.equal(fixed.json().amount, 51.96)
+})
 
 test('search_instruments describes a share, a fund and a coin, each with what its source says', async () => {
   const userId = await seedUser()

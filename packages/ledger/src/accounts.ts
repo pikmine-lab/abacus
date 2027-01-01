@@ -98,7 +98,9 @@ export async function editAccount(
   input: AccountEdit,
 ): Promise<Account> {
   // Held until the transaction ends: the opening and its day are judged
-  // together, and two corrections could each change one of them.
+  // together, and two corrections could each change one of them. In full, which
+  // is what waits for `holdAccounts`: an operation being written on the account
+  // is seen here before its behavior is judged.
   await tx`select from ledger.account where user_id = ${userId} and id = ${id} for update`
   const account = await accountOf(tx, userId, id)
   const behavior = input.behavior ?? account.behavior

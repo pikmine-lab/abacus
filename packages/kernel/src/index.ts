@@ -1,5 +1,6 @@
 /**
- * The values every module reasons with: calendar days, time zones, amounts.
+ * The values every module reasons with: calendar days, time zones, amounts,
+ * quantities.
  * Pure: it imports nothing from the repository and reads neither the clock nor
  * the environment. The only package that handles Temporal and decimal.js: the
  * others see opaque types.
@@ -46,3 +47,14 @@ export {
   type Weekday,
   weekday,
 } from './period.ts'
+export {
+  addQuantities,
+  compareQuantities,
+  perUnit,
+  type Quantity,
+  quantity,
+  quantityText,
+  shareOf,
+  subtractQuantities,
+  times,
+} from './quantity.ts'

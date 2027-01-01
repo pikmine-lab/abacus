@@ -1,7 +1,20 @@
-import { eur, type OperationRef, type OperationType, type Steps } from '@abacus/use-case-language'
-import type { McpContext } from './context.ts'
+import {
+  type DeclaredOperation,
+  eur,
+  type InvestmentRefusal,
+  type Mass,
+  type OperationChanges,
+  type OperationRef,
+  type OperationsRead,
+  type OperationType,
+  type PositionSort,
+  type Steps,
+} from '@abacus/use-case-language'
+import { GUIDANCE } from '../src/refusals.ts'
+import { type McpContext, ToolRefusal } from './context.ts'
 
 const money = (value: number) => eur(value.toFixed(2))
+const moneyOrNull = (value: number | null) => (value === null ? null : money(value))
 // A quantity comes back as a number from the portfolio and as a decimal
 // string from the operations list: both read the same once normalized.
 const decimal = (value: number | string) => String(Number(value))
@@ -36,15 +49,48 @@ interface PortfolioAccount {
   account: string
   cash: number
   value: number
+  totalReturn: number | null
+  masses: {
+    nature: Mass['nature']
+    value: number
+    unrealizedGain: number | null
+    positions: number
+    unpricedPositions?: number
+  }[]
   positions: {
     asset: string
+    nature: Mass['nature']
     quantity: number
     averageCost: number
+    costBasis: number
     price: number | null
     value: number | null
     unrealizedGain: number | null
   }[]
 }
+
+/**
+ * The code a gesture is refused with, null once it is done. These tools refuse
+ * by their text alone: the code is the one that text is written for.
+ */
+async function refusalOf(gesture: Promise<void>): Promise<InvestmentRefusal | null> {
+  try {
+    await gesture
+    return null
+  } catch (error) {
+    const said = (error as Error).message
+    const code = Object.keys(GUIDANCE).find((c) => GUIDANCE[c] === said)
+    if (error instanceof ToolRefusal && code) return code as InvestmentRefusal
+    throw error
+  }
+}
+
+const operationOf = (o: ListedOperation) => ({
+  type: o.type,
+  ...(o.quantity !== undefined ? { quantity: decimal(o.quantity) } : {}),
+  amount: money(o.amount),
+  on: o.date,
+})
 
 export function investmentsSteps({ call }: McpContext): Partial<Steps> {
   // Nothing found is a refusal on this interface, worded for the AI: it is
@@ -58,8 +104,12 @@ export function investmentsSteps({ call }: McpContext): Partial<Steps> {
     }
   }
 
-  async function operations(): Promise<ListedOperation[]> {
-    return (await call<{ operations: ListedOperation[] }>('list_investment_operations', {})).operations
+  async function operations({ sort, limit }: OperationsRead = {}): Promise<ListedOperation[]> {
+    const answer = await call<{ operations: ListedOperation[] }>('list_investment_operations', {
+      sortBy: sort,
+      limit,
+    })
+    return answer.operations
   }
 
   async function operationId(ref: OperationRef): Promise<string> {
@@ -70,8 +120,60 @@ export function investmentsSteps({ call }: McpContext): Partial<Steps> {
     return found.id
   }
 
-  async function portfolio(): Promise<PortfolioAccount[]> {
-    return (await call<{ accounts: PortfolioAccount[] }>('get_portfolio', {})).accounts
+  async function portfolio(sort?: PositionSort): Promise<PortfolioAccount[]> {
+    return (await call<{ accounts: PortfolioAccount[] }>('get_portfolio', { sortBy: sort })).accounts
+  }
+
+  /** The one account of a figure this interface only gives account by account: a driver adds nothing up. */
+  function only(accounts: PortfolioAccount[], figure: string): PortfolioAccount {
+    const [account, other] = accounts
+    if (!account || other) throw new Error(`the ${figure} is given for each of ${accounts.length} accounts`)
+    return account
+  }
+
+  async function history(asset: string): Promise<{ day: string; price: string }[]> {
+    const answer = await call<{ days: { day: string; price: string }[] }>('manage_assets', {
+      action: 'history',
+      name: asset,
+    })
+    return answer.days
+  }
+
+  async function record(operation: DeclaredOperation): Promise<void> {
+    const { account, type, asset, quantity, amount, unitPrice, on } = operation
+    await call('record_investment_operations', {
+      operations: [
+        {
+          date: on,
+          account,
+          type,
+          asset,
+          quantity: quantity === undefined ? undefined : Number(quantity),
+          amount: amount && Number(amount.amount),
+          unitPrice: unitPrice && Number(unitPrice.amount),
+        },
+      ],
+    })
+  }
+
+  async function correct(ref: OperationRef, changes: OperationChanges): Promise<void> {
+    const { account, amount, quantity, on } = changes
+    await call('fix_investment_operation', {
+      operationId: await operationId(ref),
+      action: 'correct',
+      account,
+      amount: amount && Number(amount.amount),
+      quantity: quantity === undefined ? undefined : Number(quantity),
+      date: on,
+    })
+  }
+
+  async function remove(ref: OperationRef): Promise<void> {
+    await call('fix_investment_operation', { operationId: await operationId(ref), action: 'delete' })
+  }
+
+  async function forget(asset: string): Promise<void> {
+    await call('manage_assets', { action: 'unfollow', name: asset })
   }
 
   return {
@@ -109,9 +211,8 @@ export function investmentsSteps({ call }: McpContext): Partial<Steps> {
     async renameAsset({ asset, to }) {
       await call('manage_assets', { action: 'rename', name: asset, newName: to })
     },
-    async stopFollowing(asset) {
-      await call('manage_assets', { action: 'unfollow', name: asset })
-    },
+    stopFollowing: forget,
+    proposeStopFollowing: (asset) => refusalOf(forget(asset)),
     async refreshPrices() {
       // Prices are refreshed as the portfolio is read: there is no other way
       // to ask for it on this interface.
@@ -125,52 +226,65 @@ export function investmentsSteps({ call }: McpContext): Partial<Steps> {
         .filter((a) => a.status === 'followed')
         .map((a) => ({ name: a.name, price: a.price === undefined ? null : money(a.price) }))
     },
-    async recordOperation({ account, type, asset, quantity, amount, on }) {
-      await call('record_investment_operations', {
-        operations: [
-          {
-            date: on,
-            account,
-            type,
-            asset,
-            quantity: quantity === undefined ? undefined : Number(quantity),
-            amount: Number(amount.amount),
-          },
-        ],
-      })
-    },
-    async correctOperation(ref, { amount, quantity, on }) {
-      await call('fix_investment_operation', {
-        operationId: await operationId(ref),
-        action: 'correct',
-        amount: amount ? Number(amount.amount) : undefined,
-        quantity: quantity === undefined ? undefined : Number(quantity),
-        date: on,
-      })
-    },
-    async deleteOperation(ref) {
-      await call('fix_investment_operation', { operationId: await operationId(ref), action: 'delete' })
-    },
-    async readOperations() {
-      return (await operations()).map((o) => ({
-        type: o.type,
+    recordOperation: record,
+    proposeOperation: (operation) => refusalOf(record(operation)),
+    correctOperation: correct,
+    proposeCorrection: (ref, changes) => refusalOf(correct(ref, changes)),
+    deleteOperation: remove,
+    proposeDeletion: (ref) => refusalOf(remove(ref)),
+    async readOperations(read) {
+      return (await operations(read)).map((o) => ({
         ...(o.asset ? { asset: o.asset } : {}),
-        ...(o.quantity !== undefined ? { quantity: decimal(o.quantity) } : {}),
-        amount: money(o.amount),
-        on: o.date,
+        ...operationOf(o),
       }))
     },
-    async readPositions() {
-      return (await portfolio()).flatMap((account) =>
-        account.positions.map((p) => ({
+    async readPositions(sort) {
+      const accounts = await portfolio(sort)
+      const several = accounts.filter((a) => a.positions.length > 0).length > 1
+      return accounts.flatMap(({ account, positions }) =>
+        positions.map((p) => ({
           asset: p.asset,
+          ...(several ? { account } : {}),
           quantity: decimal(p.quantity),
           averageCost: money(p.averageCost),
-          price: p.price === null ? null : money(p.price),
-          value: p.value === null ? null : money(p.value),
-          gain: p.unrealizedGain === null ? null : money(p.unrealizedGain),
+          price: moneyOrNull(p.price),
+          value: moneyOrNull(p.value),
+          gain: moneyOrNull(p.unrealizedGain),
         })),
       )
+    },
+    async readMasses() {
+      const holding = (await portfolio()).filter((a) => a.positions.length > 0)
+      if (holding.length === 0) return []
+      const { masses, positions } = only(holding, 'split by nature')
+      return masses.map((mass) => {
+        const unpriced = mass.unpricedPositions ?? 0
+        return {
+          nature: mass.nature,
+          assets: positions.filter((p) => p.nature === mass.nature).map((p) => p.asset),
+          value: unpriced === mass.positions ? null : money(mass.value),
+          gain: moneyOrNull(mass.unrealizedGain),
+          unpriced,
+        }
+      })
+    },
+    async readPerformance() {
+      return moneyOrNull(only(await portfolio(), 'performance').totalReturn)
+    },
+    async readAsset(asset) {
+      // First, since it is what brings the prices up to date.
+      const holding = (await portfolio()).filter((a) => a.positions.some((p) => p.asset === asset))
+      const position = only(holding, `holding of "${asset}"`).positions.find((p) => p.asset === asset)!
+      const price = (await history(asset)).at(-1)?.price
+      return {
+        quantity: decimal(position.quantity),
+        averageCost: money(position.averageCost),
+        costBasis: money(position.costBasis),
+        price: price === undefined ? null : money(Number(price)),
+        value: moneyOrNull(position.value),
+        gain: moneyOrNull(position.unrealizedGain),
+        operations: (await operations()).filter((o) => o.asset === asset).map(operationOf),
+      }
     },
     async readInvestmentAccounts() {
       return (await portfolio()).map((a) => ({
@@ -190,10 +304,7 @@ export function investmentsSteps({ call }: McpContext): Partial<Steps> {
       return { first: day(start), last: day(end) }
     },
     async readPriceHistory(asset) {
-      const { days } = await call<{ days: { day: string; price: string }[] }>('manage_assets', {
-        action: 'history',
-        name: asset,
-      })
+      const days = await history(asset)
       const point = (p: { day: string; price: string } | undefined) => {
         if (!p) throw new Error(`no price known for "${asset}"`)
         return { on: p.day, price: money(Number(p.price)) }

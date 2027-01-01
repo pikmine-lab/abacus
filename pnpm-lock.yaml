@@ -339,6 +339,9 @@ importers:
       '@abacus/identity':
         specifier: workspace:*
         version: link:../identity
+      '@abacus/investments':
+        specifier: workspace:*
+        version: link:../investments
       '@abacus/ledger':
         specifier: workspace:*
         version: link:../ledger
@@ -420,6 +423,9 @@ importers:
       '@abacus/identity':
         specifier: workspace:*
         version: link:../identity
+      '@abacus/investments':
+        specifier: workspace:*
+        version: link:../investments
       '@abacus/ledger':
         specifier: workspace:*
         version: link:../ledger
@@ -464,6 +470,28 @@ importers:
       '@abacus/kernel':
         specifier: workspace:*
         version: link:../kernel
+      '@abacus/platform':
+        specifier: workspace:*
+        version: link:../platform
+    devDependencies:
+      '@abacus/test-harness':
+        specifier: workspace:*
+        version: link:../test-harness
+
+  packages/investments:
+    dependencies:
+      '@abacus/commitments':
+        specifier: workspace:*
+        version: link:../commitments
+      '@abacus/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@abacus/ledger':
+        specifier: workspace:*
+        version: link:../ledger
+      '@abacus/market':
+        specifier: workspace:*
+        version: link:../market
       '@abacus/platform':
         specifier: workspace:*
         version: link:../platform
