@@ -101,7 +101,7 @@ function purchasesFirstWhenShort(line: readonly Trade[]): Trade[] {
     let short = false
     for (; line[end]?.operatedOn === operatedOn && line[end]?.recordedAt === recordedAt; end++) {
       held = moved(held, line[end]!)
-      if (compareQuantities(held, NONE) < 0) short = true
+      if (line[end]!.type === 'sell' && compareQuantities(held, NONE) < 0) short = true
     }
     const together = line.slice(start, end)
     settled.push(
