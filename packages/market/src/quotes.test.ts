@@ -206,6 +206,24 @@ test('a foreign price without a rate is not stored', async () => {
   assert.deepEqual(await closesOf(acme), [])
 })
 
+test('no history is filled until a quote has said the unit it comes in', async () => {
+  const histories = {
+    ACME: [{ quotedOn: '2026-08-19', price: '200' }],
+    'USDEUR=X': [{ quotedOn: '2026-08-18', price: '0.8' }],
+  }
+  const priced = source({ currency: 'USD', quotedAt: new Date('2026-08-19T15:35:00Z') }, histories)
+  const down: Fetcher = async () => {
+    throw new Error('Yahoo answered 429')
+  }
+  const acme = await upsertInstrument(db(), ACME)
+  await refreshQuotes(db(), [acme.id], { quote: down, history: priced.history })
+  assert.deepEqual(await closesOf(acme), [])
+  assert.deepEqual(priced.asked.histories, [])
+
+  await refreshQuotes(db(), [acme.id], priced)
+  assert.deepEqual(await closesOf(acme), [['2026-08-19', 560]])
+})
+
 test('an instrument takes the kind its source gives, and keeps it when the source says nothing', async () => {
   const acme = await upsertInstrument(db(), ACME)
   const typed = source({ kind: 'equity' })
