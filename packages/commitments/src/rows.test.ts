@@ -9,6 +9,7 @@ import {
   commitmentsOf,
   commitmentsOnCard,
   holdCommitment,
+  plansFeeding,
   reassignActor,
   recordAccountChanged,
   recordCancelled,
@@ -251,6 +252,16 @@ test('the commitments of a card are counted, those cancelled included', async ()
   await db()`update commitments.commitment set card_id = ${CARD}, cancelled_on = '2026-03-01' where id = ${SOFA}`
   assert.equal(await commitmentsOnCard(db(), CARD), 2)
   assert.equal(await commitmentsOnCard(db(), id(99)), 0)
+})
+
+test('the plans that feed an account are counted for their owner, those stopped included', async () => {
+  assert.equal(await plansFeeding(db(), OWNER, BROKER), 1)
+  await db()`update commitments.commitment set cancelled_on = null where id = ${PLAN}`
+  assert.equal(await plansFeeding(db(), OWNER, BROKER), 1)
+  // What a plan leaves is not what it feeds.
+  assert.equal(await plansFeeding(db(), OWNER, CHECKING), 0)
+  assert.equal(await plansFeeding(db(), STRANGER, BROKER), 0)
+  assert.equal(await plansFeeding(db(), OWNER, id(99)), 0)
 })
 
 test('the commitments of an actor pass to another one, and nobody else’s do', async () => {

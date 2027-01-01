@@ -5,14 +5,12 @@ import { db } from '../src/db/client.ts'
 import { DomainError } from '../src/domain/errors.ts'
 import { createActivity } from '../src/services/catalog.ts'
 import { reassignClient } from '../src/services/clientTerms.ts'
-import { recordOperations } from '../src/services/investments.ts'
 import { declareInvoice } from '../src/services/invoices.ts'
 import {
   catchUpLinks,
   linkOthers,
   mirrorRecovery,
   otherLinksOf,
-  releaseOthers,
   relinkOthers,
 } from '../src/services/movementLinks.ts'
 import { createFinancing, createSubscription } from './commitments.ts'
@@ -226,28 +224,6 @@ test('the other links are written and read without a word of the recoveries', as
   assert.deepEqual(await links(), { [cash.id]: { share } })
   await assert.rejects(relinkOthers(db(), 'user-2', movement!, {}), refused('movement_not_found'))
   assert.equal(account.id, movement!.targetAccountId)
-})
-
-test('an operation stands without the movement that paid for it, its owner only', async () => {
-  const { user, expense } = await household()
-  await seedUser('user-2')
-  const broker = await createAccount({ userId: user, name: 'Broker', behavior: 'investment' })
-  const [fee] = await recordOperations(user, [
-    {
-      accountId: broker.id,
-      type: 'fee',
-      amount: 2,
-      operatedOn: '2026-10-05',
-    },
-  ])
-  const paid = await expense(2)
-  await db()`update investment_operation set movement_id = ${paid.id} where id = ${fee!.id}`
-  const paidBy = async () =>
-    (await db()`select movement_id from investment_operation where id = ${fee!.id}`)[0]?.movementId
-  await releaseOthers(db(), 'user-2', paid.id)
-  assert.equal(await paidBy(), paid.id)
-  await releaseOthers(db(), user, paid.id)
-  assert.equal(await paidBy(), null)
 })
 
 test('the invoices of a client go to another one of the same person only', async () => {

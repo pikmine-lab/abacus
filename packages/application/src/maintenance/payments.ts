@@ -1,7 +1,7 @@
 import { recordPayment } from '@abacus/commitments'
 import { unpaidLinks } from '@abacus/core/services/movementLinks'
 import { inTransaction, logEvent } from '@abacus/platform'
-import { catchUpCashEntries } from './cash-entries.ts'
+import { catchUpPlans } from './plans.ts'
 import { catchUpRecoveries } from './recoveries.ts'
 
 /**
@@ -32,7 +32,7 @@ export async function catchUpPayments(): Promise<{ created: number }> {
 
 /** What an interface does before it answers. What fails is thrown: it cannot say it is ready. */
 export async function catchUp(): Promise<void> {
-  await catchUpCashEntries()
   await catchUpPayments()
+  await catchUpPlans()
   await catchUpRecoveries()
 }

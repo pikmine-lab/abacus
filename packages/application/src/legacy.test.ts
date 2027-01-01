@@ -59,29 +59,14 @@ function behindTheEntries(): URL[] {
   return [...reached.values()].filter(({ pathname }) => pathname.includes('/packages/core/'))
 }
 
-/**
- * What no entry can raise yet: it comes from the gestures on assets and
- * operations, which share a file with the asset an investment plan declares.
- */
-const NOT_ENTERED = [
-  'amount_or_unit_price',
-  'asset_has_operations',
-  'asset_has_plans',
-  'asset_is_quoted',
-  'nature_comes_from_source',
-  'needs_asset',
-  'no_operations',
-  'operation_not_found',
-  'oversold',
-  'unexpected_quantity',
-]
-
 test('every code packages/core raises behind an entry is in the register', () => {
   const raised = behindTheEntries().flatMap((file) =>
     [...readFileSync(file, 'utf8').matchAll(/new DomainError\(\s*'(\w+)'/g)].map(([, code = '']) => code),
   )
   assert.ok(raised.includes('invoice_other_client'), 'the links of a movement were not read')
   const registered: readonly string[] = REFUSAL_CODES
-  const missing = new Set(raised.filter((code) => !registered.includes(code)))
-  assert.deepEqual([...missing].sort(), NOT_ENTERED)
+  assert.deepEqual(
+    raised.filter((code) => !registered.includes(code)),
+    [],
+  )
 })

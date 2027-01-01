@@ -3,6 +3,8 @@ import { actorEntries } from './entries/actors.ts'
 import { claimEntries } from './entries/claims.ts'
 import { commitmentReadEntries } from './entries/commitment-reads.ts'
 import { commitmentEntries } from './entries/commitments.ts'
+import { investmentReadEntries } from './entries/investment-reads.ts'
+import { investmentEntries } from './entries/investments.ts'
 import { movementEntries } from './entries/movements.ts'
 import { occurrenceEntries } from './entries/occurrences.ts'
 import { shareEntries } from './entries/shares.ts'
@@ -36,6 +38,8 @@ export * from './entries/actors.ts'
 export * from './entries/claims.ts'
 export * from './entries/commitment-reads.ts'
 export * from './entries/commitments.ts'
+export * from './entries/investment-reads.ts'
+export * from './entries/investments.ts'
 export * from './entries/movements.ts'
 export * from './entries/occurrences.ts'
 export * from './entries/shares.ts'
@@ -48,7 +52,6 @@ export {
   type Scope,
 } from './entry.ts'
 export type { Amount } from './fields.ts'
-export { catchUpCashEntries } from './maintenance/cash-entries.ts'
 export { catchUp } from './maintenance/payments.ts'
 export type { InstrumentVenue } from './queries/instrument.venues.ts'
 export type { InstrumentHit } from './queries/instruments.search.ts'
@@ -79,4 +82,6 @@ export const entries: readonly Entry[] = [
   ...commitmentReadEntries,
   ...shareEntries,
   ...claimEntries,
+  ...investmentEntries,
+  ...investmentReadEntries,
 ]

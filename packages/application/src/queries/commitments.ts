@@ -1,5 +1,6 @@
 import * as module from '@abacus/commitments'
 import { commitmentLinksOf } from '@abacus/core/services/commitmentLinks'
+import { plansOf } from '@abacus/investments'
 import { refreshRates } from '@abacus/market'
 import { Refusal } from '@abacus/platform'
 import * as recoveries from '@abacus/recoveries'
@@ -166,12 +167,17 @@ interface Recovered {
   expected: ReturnType<typeof recoveries.expectedBack>['byId']
   net: recoveries.Net
 }
-type Links = Awaited<ReturnType<typeof commitmentLinksOf>>
+
+/** What the other modules tie to a commitment, each by commitment. */
+interface Tied {
+  links: Awaited<ReturnType<typeof commitmentLinksOf>>
+  plans: Awaited<ReturnType<typeof plansOf>>
+}
 
 function readOf(
   c: module.ListedCommitment,
   { shares, expected, net }: Recovered,
-  links: Links,
+  { links, plans }: Tied,
 ): z.input<typeof commitmentRead> {
   const inItsCurrency = (amount: string) => ({ amount, currency: c.currency })
   const reserve = net.reserves.get(c.id)
@@ -182,9 +188,9 @@ function readOf(
   })
   return {
     ...c,
-    // Declared since the links were read: it has none here yet.
+    // Declared since these were read: it has none here yet.
     activityId: links.get(c.id)?.activityId ?? null,
-    assetId: links.get(c.id)?.assetId ?? null,
+    assetId: plans.get(c.id) ?? null,
     amount: inItsCurrency(c.amount),
     amountEur: eurosOrNull(c.amountEur),
     monthlyEur: eurosOrNull(c.monthlyEur),
@@ -262,9 +268,10 @@ export const commitments = defineEntry({
     const selection = { on: today, activeOnly, ...stated({ cardId }) }
     await refreshRates(sql, await module.currenciesOf(sql, userId, selection), today)
 
-    const [listed, links, due] = await Promise.all([
+    const [listed, links, plans, due] = await Promise.all([
       module.listWithProgress(sql, userId, selection),
       throughLegacy(() => commitmentLinksOf(sql, userId)),
+      plansOf(sql, userId),
       module.pendingOccurrences(sql, userId, { today, until }),
     ])
     const commitmentIds = listed.map((c) => c.id)
@@ -278,7 +285,7 @@ export const commitments = defineEntry({
       expected: expected.byId,
       net,
     }
-    const reads = new Map(listed.map((c) => [c.id, readOf(c, recovered, links)]))
+    const reads = new Map(listed.map((c) => [c.id, readOf(c, recovered, { links, plans })]))
     const shown = (lines: readonly module.ListedCommitment[]) => lines.map((c) => reads.get(c.id)!)
 
     const kinds = {
@@ -342,9 +349,7 @@ export const commitments = defineEntry({
           periodUnit: commitment.periodUnit,
           amount: { amount, currency },
           placement:
-            targetAccountId === null
-              ? null
-              : { targetAccountId, assetId: links.get(commitment.id)?.assetId ?? null },
+            targetAccountId === null ? null : { targetAccountId, assetId: plans.get(commitment.id) ?? null },
         })),
     }
   },

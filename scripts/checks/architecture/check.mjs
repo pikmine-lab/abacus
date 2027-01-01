@@ -20,8 +20,7 @@
 //   legacy_dropped_early, against the base of the pull request, or main outside
 //   of one;
 // - outbound.mjs: outbound_call_outside_market;
-// - interface-amounts.mjs: interface_invents_data, legacy_list_outdated;
-// - retired-views.mjs: retired_view_read.
+// - interface-amounts.mjs: interface_invents_data, legacy_list_outdated.
 //
 // Usage: node scripts/checks/architecture/check.mjs [root]
 
@@ -32,7 +31,6 @@ import { checkInterfaceAmounts } from './interface-amounts.mjs'
 import { checkLegacy } from './legacy.mjs'
 import { checkModuleSql } from './module-sql.mjs'
 import { checkOutbound } from './outbound.mjs'
-import { checkRetiredViews } from './retired-views.mjs'
 
 const root = process.argv[2] ?? fileURLToPath(new URL('../../..', import.meta.url))
 
@@ -52,7 +50,6 @@ if (!findings.length)
     ...checkLegacy(root, `origin/${process.env.GITHUB_BASE_REF || 'main'}`),
     ...checkOutbound(root),
     ...checkInterfaceAmounts(root),
-    ...checkRetiredViews(root),
   )
 
 for (const { code, file, line, message } of findings)

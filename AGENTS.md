@@ -13,8 +13,9 @@ durable : ce projet est fait pour tenir, pas pour démontrer.
 - **Le modèle de domaine se lit dans le code** : les migrations (`migrations/*.sql`) pour
   ce que le schéma garantit, le module qui porte le geste pour ce qu'il fait et refuse
   (`packages/identity`, `packages/market`, `packages/ledger`, `packages/commitments`,
-  `packages/recoveries`, ou `packages/core/src/services/` pour ce qui n'est pas encore
-  migré). Avant de toucher un geste, lire l'en-tête du module ou du service.
+  `packages/recoveries`, `packages/investments`, ou `packages/core/src/services/` pour ce
+  qui n'est pas encore migré). Avant de toucher un geste, lire l'en-tête du module ou du
+  service.
 - **L'interface** : `DESIGN.md` pour l'apparence, `PRODUCT.md` pour la direction,
   `apps/web/AGENTS.md` pour le code du front. Un écran se compose avec la skill
   Impeccable, depuis son brief dans `apps/web/.impeccable/surfaces/`.
@@ -91,8 +92,9 @@ Spec Kit est versionné : un clone n'a rien à installer. Ce qu'abacus y ajoute
 - **Monorepo pnpm** : `apps/web` et `apps/mcp` (`apps/mcp/AGENTS.md`) appellent
   `packages/application`, une entrée par geste ou lecture, qui appelle les modules
   (`packages/identity`, `packages/market`, `packages/ledger`, `packages/commitments`,
-  `packages/recoveries`). `packages/core` garde ce qui n'est pas encore migré et ne reçoit
-  aucun nouveau geste. Qui peut importer quoi : `architecture/graph.json`.
+  `packages/recoveries`, `packages/investments`). `packages/core` garde ce qui n'est pas
+  encore migré et ne reçoit aucun nouveau geste. Qui peut importer quoi :
+  `architecture/graph.json`.
 
 ## Développement local
 

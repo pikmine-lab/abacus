@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict'
 import { after, afterEach, beforeEach, mock, test } from 'node:test'
+import { declareAsset } from '@abacus/core/services/investments'
 import { flowTotals } from '@abacus/core/services/reports'
 import * as ledger from '@abacus/ledger'
 import { type CalendarDate, closeDb, db, inTransaction, parseCalendarDate } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
+  cancelCommitment,
   closeAccount,
   contextFor,
   createAccount,
+  createInvestmentPlan,
   editAccount,
+  editCommitment,
   Refusal,
   type RefusalCode,
   reopenAccount,
@@ -27,7 +31,8 @@ const empty = () =>
 beforeEach(async () => {
   await empty()
   await db()`
-    insert into auth_user (id, name, email, "emailVerified") values ('first', 'first', 'first@test.local', true)
+    insert into auth_user (id, name, email, "emailVerified") values
+      ('first', 'first', 'first@test.local', true), ('second', 'second', 'second@test.local', true)
   `
 })
 afterEach(() => mock.timers.reset())
@@ -103,6 +108,37 @@ test('a correction leaves what it does not name, and null clears', async () => {
   assert.deepEqual(renamed.openingBalance, { amount: '-12.50', currency: 'EUR' })
   const cleared = await editAccount(me, { id, institution: null, openingBalance: '0', openedOn: null })
   assert.deepEqual([cleared.institution, cleared.openedOn, cleared.name], [null, null, 'Household'])
+})
+
+test('an account that a placement feeds, stopped or not, changes in everything but its nature', async () => {
+  const me = await contextFor('first')
+  const checking = await createAccount(me, { name: 'Checking', behavior: 'payment' })
+  const broker = await createAccount(me, { name: 'Broker', behavior: 'investment' })
+  const fund = await declareAsset('first', { name: 'Fund' })
+  const { commitment } = await createInvestmentPlan(me, {
+    label: 'Monthly fund',
+    accountId: checking.id,
+    targetAccountId: broker.id,
+    asset: { id: fund.id },
+    amount: '100',
+    periodUnit: 'month',
+    firstDueOn: '2026-02-02',
+  })
+  const turned = () => editAccount(me, { id: broker.id, name: 'Turned', behavior: 'savings' })
+  await assert.rejects(turned(), refusal('account_has_plans'))
+  await cancelCommitment(me, { id: commitment.id })
+  await assert.rejects(turned(), refusal('account_has_plans'))
+  await assert.rejects(
+    editAccount(await contextFor('second'), { id: broker.id, behavior: 'savings' }),
+    refusal('account_not_found'),
+  )
+  const renamed = await editAccount(me, { id: broker.id, name: 'Shares', behavior: 'investment' })
+  assert.deepEqual([renamed.name, renamed.behavior], ['Shares', 'investment'])
+  // The account it leaves feeds on nothing, and a plan gone elsewhere holds its former one no more.
+  assert.equal((await editAccount(me, { id: checking.id, behavior: 'savings' })).behavior, 'savings')
+  const other = await createAccount(me, { name: 'Other', behavior: 'investment' })
+  await editCommitment(me, { id: commitment.id, targetAccountId: other.id })
+  assert.equal((await turned()).behavior, 'savings')
 })
 
 test('an account closed without a day closes on the day of the person', async () => {

@@ -57,6 +57,12 @@ function dayOf(text: string): string {
   return `20${year}-${month}-${day}`
 }
 
+/** Whether a day written YYYY-MM-DD exists. */
+function isDay(day: string): boolean {
+  const date = new Date(`${day}T00:00:00Z`)
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(day)
+}
+
 /** A day as the journal writes it. */
 function shortDay(day: string): string {
   const [year, month, date] = day.split('-')
@@ -104,13 +110,13 @@ export function investmentsSteps({ page, visit, pickDate, settle }: WebContext):
     return page.getByRole('dialog', { name: 'Suivre un actif' })
   }
 
+  const menusOf = (ref: OperationRef) =>
+    page.getByRole('button', { name: `Actions sur ${TYPES[ref.type]} du ${shortDay(ref.on)}`, exact: true })
+
   /** The menu button of an operation's row, told apart from its neighbours of the same day by its asset. */
   async function operationMenu(ref: OperationRef): Promise<Locator> {
     await visit('/investments')
-    const buttons = page.getByRole('button', {
-      name: `Actions sur ${TYPES[ref.type]} du ${shortDay(ref.on)}`,
-      exact: true,
-    })
+    const buttons = menusOf(ref)
     const subject = ref.asset ?? 'frais de compte'
     for (const button of await buttons.all()) {
       const row = button.locator('xpath=ancestor::div[contains(concat(" ", @class, " "), " grid ")][1]')
@@ -165,6 +171,21 @@ export function investmentsSteps({ page, visit, pickDate, settle }: WebContext):
     throw new Error(`the panel does not offer "${account}", which is not closed`)
   }
 
+  /**
+   * Whether the calendar of the panel has that day: one that does not exist cannot
+   * be picked there. Opened again, it shows the month of the day just picked.
+   */
+  async function isOnTheCalendar(day: string): Promise<boolean> {
+    const panel = await openOperation()
+    await pickDate(panel, 'Date', `${day.slice(0, 7)}-01`)
+    await panel.getByRole('button', { name: 'Date' }).click()
+    const calendar = page.locator('[data-slot="calendar"]')
+    await calendar.waitFor()
+    const [year, month, date] = day.split('-').map(Number) as [number, number, number]
+    const named = new RegExp(`\\b${date} ${MONTHS[month - 1]} ${year}`)
+    return (await calendar.getByRole('button', { name: named }).count()) > 0
+  }
+
   async function declare(operation: DeclaredOperation): Promise<void> {
     const { account, type, asset, quantity, amount, unitPrice, on } = operation
     const panel = await openOperation()
@@ -197,16 +218,32 @@ export function investmentsSteps({ page, visit, pickDate, settle }: WebContext):
     await settle(panel)
   }
 
+  /** The panel that corrects an operation, opened from the row that menu button is on. */
+  async function openCorrection(ref: OperationRef, menu: Locator): Promise<Locator> {
+    await menu.click()
+    await page.getByRole('menuitem', { name: 'Corriger' }).click()
+    return page.getByRole('dialog', { name: `${TYPES[ref.type]} · ${ref.asset ?? 'frais de compte'}` })
+  }
+
+  /** Moves the operation a panel corrects to an account, when the panel offers it. */
+  async function moveTo(panel: Locator, account: string): Promise<boolean> {
+    await panel.getByRole('combobox', { name: 'Compte' }).click()
+    await page.getByRole('option').first().waitFor()
+    const option = page.getByRole('option', { name: account, exact: true })
+    if (!(await option.count())) return false
+    await option.click()
+    return true
+  }
+
   async function correct(ref: OperationRef, changes: OperationChanges): Promise<void> {
     const { account, amount, quantity, on } = changes
-    await (await operationMenu(ref)).click()
-    await page.getByRole('menuitem', { name: 'Corriger' }).click()
-    const panel = page.getByRole('dialog', {
-      name: `${TYPES[ref.type]} · ${ref.asset ?? 'frais de compte'}`,
-    })
-    if (account) {
-      await panel.getByRole('combobox', { name: 'Compte' }).click()
-      await page.getByRole('option', { name: account, exact: true }).click()
+    let panel = await openCorrection(ref, await operationMenu(ref))
+    if (account && !(await moveTo(panel, account))) {
+      // The journal offers the accounts still open, the page of an asset the closed ones too.
+      if (!ref.asset) throw new Error(`the panel does not offer "${account}"`)
+      await openAssetPage(ref.asset)
+      panel = await openCorrection(ref, menusOf(ref).first())
+      if (!(await moveTo(panel, account))) throw new Error(`no panel offers "${account}"`)
     }
     if (on) await pickDate(panel, 'Date', on)
     if (quantity !== undefined)
@@ -303,6 +340,7 @@ export function investmentsSteps({ page, visit, pickDate, settle }: WebContext):
     recordOperation: declare,
     async proposeOperation(operation) {
       if (await isClosedToOperations(operation.account)) return 'account_closed'
+      if (!isDay(operation.on) && !(await isOnTheCalendar(operation.on))) return 'bad_day'
       return await refusalOf(declare(operation))
     },
     correctOperation: correct,
@@ -394,8 +432,7 @@ export function investmentsSteps({ page, visit, pickDate, settle }: WebContext):
       const lines = page
         .locator('a[href^="/investments/"]')
         .filter({ has: page.getByText(asset, { exact: true }) })
-      const held = await lines.count()
-      if (held !== 1) throw new Error(`"${asset}" is held on ${held} accounts, not on one`)
+      if (!(await lines.count())) throw new Error(`no account holds "${asset}"`)
       await openAssetPage(asset)
       await page.getByRole('heading', { level: 1, name: asset, exact: true }).waitFor()
       // "↑ 74 € de plus-value latente…" when it has a price, then "5 × 154,80 €".

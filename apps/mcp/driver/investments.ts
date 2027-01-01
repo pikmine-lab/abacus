@@ -1,7 +1,6 @@
 import {
   type DeclaredOperation,
   eur,
-  type InvestmentRefusal,
   type Mass,
   type OperationChanges,
   type OperationRef,
@@ -10,8 +9,7 @@ import {
   type PositionSort,
   type Steps,
 } from '@abacus/use-case-language'
-import { GUIDANCE } from '../src/refusals.ts'
-import { type McpContext, ToolRefusal } from './context.ts'
+import { type McpContext, refusalOf } from './context.ts'
 
 const money = (value: number) => eur(value.toFixed(2))
 const moneyOrNull = (value: number | null) => (value === null ? null : money(value))
@@ -67,22 +65,6 @@ interface PortfolioAccount {
     value: number | null
     unrealizedGain: number | null
   }[]
-}
-
-/**
- * The code a gesture is refused with, null once it is done. These tools refuse
- * by their text alone: the code is the one that text is written for.
- */
-async function refusalOf(gesture: Promise<void>): Promise<InvestmentRefusal | null> {
-  try {
-    await gesture
-    return null
-  } catch (error) {
-    const said = (error as Error).message
-    const code = Object.keys(GUIDANCE).find((c) => GUIDANCE[c] === said)
-    if (error instanceof ToolRefusal && code) return code as InvestmentRefusal
-    throw error
-  }
 }
 
 const operationOf = (o: ListedOperation) => ({
@@ -193,7 +175,6 @@ export function investmentsSteps({ call }: McpContext): Partial<Steps> {
         source: hit.source,
         reference: hit.reference,
         kind: hit.kind,
-        description: hit.name,
         isin: hit.isin,
       })
     },

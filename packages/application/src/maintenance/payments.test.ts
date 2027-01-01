@@ -307,16 +307,13 @@ test('the log names each person concerned once, and never an amount', async () =
   assert.deepEqual(lines, [{ event: 'payments_caught_up', userId: 'second' }])
 })
 
-test('a start catches up the entries of the operations, then the payments', async () => {
-  const { context, rent } = await person('first')
+test('a start catches up the payments, then what the placements buy', async () => {
+  const { context, rent, house } = await person('first')
   await paidAlone(context, rent.id)
-  await db()`
-    insert into investment_operation (user_id, account_id, type, amount, operated_on)
-    select user_id, id, 'fee', 2, '2026-03-02' from ledger.account where user_id = 'first' and name = 'Broker'
-  `
+  await db()`delete from investments.plan where commitment_id = ${house.id}`
   assert.deepEqual(await logged(catchUp), [
-    { event: 'cash_entries_caught_up', userId: 'first' },
     { event: 'payments_caught_up', userId: 'first' },
+    { event: 'plans_caught_up', userId: 'first' },
   ])
   assert.equal((await payments()).length, 1)
 })

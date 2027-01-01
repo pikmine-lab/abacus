@@ -13,10 +13,15 @@
 // contract may see it move from a payment to another, in that order and never in
 // its whole cost. Everything else is a gap.
 //
+// The investments are counted otherwise on a few points, on purpose:
+// `expected.mjs` works out what the new version should read, which is then
+// compared with no tolerance, and names what each point changes.
+//
 // Shares, refunds, repayment plans and sales already over a rule are named
 // beside these, changed or not: they come from before, and stop nothing.
 
 import { isDeepStrictEqual } from 'node:util'
+import { expectedOf } from './expected.mjs'
 import { servedInTurn } from './in-turn.mjs'
 import { lineName, NOTHING_HELD } from './investments.mjs'
 import { NOTHING_RETURNED } from './recoveries.mjs'
@@ -38,6 +43,28 @@ const APART = {
   offPlan: { label: 'plan qui ne fait pas sa part', one: 'part', named: true },
   soldFirst: { label: 'ventes avant leur achat', one: 'vente', named: true },
   belowZero: { label: 'quantités négatives', one: 'ligne', named: true },
+  isin: { label: "ISIN sans la forme d'un ISIN, qui ne se rend plus", one: 'actif', named: true },
+  toCome: { label: 'achats et ventes à venir, qui comptent le jour venu', one: 'opération', named: true },
+  turned: { label: 'achat compté avant la vente enregistrée avec lui', one: 'ligne', named: true },
+  together: {
+    label: 'achat et vente enregistrés ensemble, dans un ordre possible',
+    one: 'ligne',
+    named: true,
+  },
+  halfway: { label: 'coût qui tombe sur une moitié, arrondi au-dessus', one: 'ligne', named: true },
+  sharedCost: { label: 'actif sur plusieurs comptes, au coût de chacun', one: 'actif', named: true },
+  shared: { label: 'actif sur plusieurs comptes, arrondi compte par compte', one: 'actif', named: true },
+  borrowed: {
+    label: "vendu avant l'achat qui le couvre, ne se prend plus sur un autre compte",
+    ...{ one: 'ligne', named: true },
+  },
+  transferToCome: { label: 'virements à venir, qui comptent le jour venu', one: 'mouvement', named: true },
+  toItself: {
+    label: "virements d'un compte vers lui-même, qui n'apportent rien",
+    ...{ one: 'mouvement', named: true },
+  },
+  undebited: { label: 'achats en attente de débit, qui sortent ce jour-là', one: 'mouvement', named: true },
+  beyond: { label: 'datées après le dernier jour comparé', one: 'opération', named: true },
 }
 
 /** An amount as Postgres writes it with two decimals, in cents. */
@@ -172,7 +199,7 @@ function compareClaims(old, now, on) {
 }
 
 const ASSET_FIGURES = {
-  ...{ name: 'nom', nature: 'nature', instrument: 'titre', price: 'dernier cours' },
+  ...{ name: 'nom', nature: 'nature', held: 'détenu', instrument: 'titre', price: 'dernier cours' },
   ...{ manualPrice: 'cours à la main', manualPricedOn: 'jour du cours à la main' },
 }
 const LINE_FIGURES = {
@@ -216,20 +243,38 @@ function compareFigures(old, now, nameOf, figures, on) {
 
 const idsOf = (rows) => rows.map(({ id }) => id)
 
+/** What the new version counts otherwise on purpose: `expected.mjs` already put it in what is compared. */
+const tell = (rows = [], on) => {
+  for (const [rule, what] of rows) on.apart(rule, what)
+}
+
 /** Each asset, held or only followed: one without a price shows nowhere else. */
-function compareAssets({ held: old }, { held: now }, on) {
+function compareAssets({ held: old, told }, { held: now }, on) {
+  tell(told?.assets, on)
   compareFigures(old.assets, now.assets, ({ id }) => `actif ${id}`, ASSET_FIGURES, on)
   compareOrder('actifs', idsOf(old.assets), idsOf(now.assets), on)
 }
 
-function compareLines({ held: old }, { held: now }, on) {
+function compareLines({ held: old, told, uncovered = [] }, { held: now }, on) {
+  tell(told?.lines, on)
+  for (const line of uncovered)
+    on.gap(`${line}, vendu sans aucun achat qui le couvre, et l'actif est aussi sur un autre compte`)
   compareFigures(old.lines, now.lines, lineName, LINE_FIGURES, on)
   compareOrder('positions', old.lines.map(lineName), now.lines.map(lineName), on)
   compareOrder('positions, tous comptes ensemble', old.portfolio.order, now.portfolio.order, on)
 }
 
+/** Each asset over all its accounts, as its own page says it. */
+function compareWholes({ held: old, told }, { held: now }, on) {
+  tell(told?.wholes, on)
+  const nameOf = ({ assetId }) => `actif ${assetId}`
+  compareFigures(old.wholes, now.wholes, nameOf, LINE_FIGURES, on)
+  compareOrder('actifs détenus', old.wholes.map(nameOf), now.wholes.map(nameOf), on)
+}
+
 /** Each account, then all of them at once. */
-function compareInvestmentAccounts({ held: old }, { held: now }, on) {
+function compareInvestmentAccounts({ held: old, told }, { held: now }, on) {
+  tell(told?.accounts, on)
   compareFigures(old.accounts, now.accounts, ({ id }) => `compte ${id}`, ACCOUNT_FIGURES, on)
   compareOrder('comptes', idsOf(old.accounts), idsOf(now.accounts), on)
   compareFigures([old.portfolio], [now.portfolio], () => 'tous les comptes', PORTFOLIO_FIGURES, on)
@@ -265,7 +310,8 @@ const DAYS = {
 }
 
 /** What is said day by day: the worth of a portfolio, the days picked out of it, and the prices of each asset. */
-function compareDays({ held: old }, { held: now }, on) {
+function compareDays({ held: old, told }, { held: now }, on) {
+  tell(told?.days, on)
   const compareSeries = (name, was = {}, is = {}) => {
     const changed = union(Object.keys(was), Object.keys(is)).filter((day) => was[day] !== is[day])
     if (changed.length) on.gap(`${name}, ${count(changed.length, 'jour')} à partir du ${changed.sort()[0]}`)
@@ -348,12 +394,12 @@ function perPerson(title, before, after, comparePerson) {
   return check
 }
 
-/** The links of the movements that are gone, new, or lead elsewhere, by the id of the movement. */
-const changedLinks = (old, now, elsewhere) =>
+/** The links that are gone, new, or lead elsewhere, by the id of the row they start from: a movement, unless told. */
+const changedLinks = (old, now, elsewhere, from = 'movement') =>
   union(Object.keys(old), Object.keys(now)).flatMap((id) => {
     const [was, is] = [old[id], now[id]]
     if (was === is) return []
-    return [`movement ${id}, lien ${!is ? 'perdu' : was ? `vers ${elsewhere}` : 'ajouté'}`]
+    return [`${from} ${id}, lien ${!is ? 'perdu' : was ? `vers ${elsewhere}` : 'ajouté'}`]
   })
 
 /** Which commitment each movement pays, and whether each paid line is settled by a movement that pays its own. */
@@ -370,6 +416,15 @@ const compareIncomeLinks = (title, old, now, elsewhere) => ({
   gaps: [
     ...changedLinks(old.targets, now.targets, elsewhere),
     ...now.astray.map((id) => `movement ${id}, lié à un autre utilisateur`),
+  ],
+})
+
+/** What each scheduled placement buys, wherever each version of the schema keeps it. */
+const comparePlans = (old, now) => ({
+  title: 'Actif des versements',
+  gaps: [
+    ...changedLinks(old.targets, now.targets, 'un autre actif', 'engagement'),
+    ...now.astray.map((id) => `engagement ${id}, lié à un autre utilisateur`),
   ],
 })
 
@@ -398,9 +453,32 @@ function compareRows(before, after) {
   ]
 }
 
-export function compare(before, after) {
+/**
+ * What was read before, with the investments as the new version should count
+ * them. Two versions that read them the same way have nothing to work out.
+ */
+function asExpected(before, after, options) {
+  const now = new Map(after.people.map((person) => [person.userId, person]))
+  const people = before.people.map((person) =>
+    !person.held.byEntries && now.get(person.userId)?.held.byEntries
+      ? { ...person, ...expectedOf(person, before.investments, options) }
+      : person,
+  )
+  return { ...before, people }
+}
+
+/**
+ * Every check of the rehearsal. `amounts` has the lines of an asset on several
+ * accounts say how many euros they move: an output to publish goes without.
+ */
+export function compare(before, after, { amounts = false } = {}) {
   const [old, now] = [before.recoveries, after.recoveries]
   const { soldFirst, belowZero } = after.investments.overRule
+  const expected = asExpected(before, after, { amounts })
+  const held = (title, comparison, overRule) => {
+    const check = perPerson(title, expected, after, comparison)
+    return { ...check, apart: { ...overRule, ...check.apart } }
+  }
   return [
     perPerson('Soldes du jour', before, after, compareBalances),
     perPerson('Courbe des soldes', before, after, compareCurves),
@@ -411,14 +489,13 @@ export function compare(before, after) {
     { ...perPerson('Créances', before, after, compareClaims), apart: now.overRule },
     compareIncomeLinks('Remboursements', old.refunds, now.refunds, 'une autre part'),
     compareIncomeLinks('Réserves', old.fundings, now.fundings, 'un autre engagement'),
-    perPerson('Actifs', before, after, compareAssets),
-    { ...perPerson('Positions', before, after, compareLines), apart: { belowZero } },
-    perPerson('Comptes de placement', before, after, compareInvestmentAccounts),
-    {
-      ...perPerson('Opérations', before, after, compareOperations(before.investments.recordedAt)),
-      apart: { soldFirst },
-    },
-    perPerson('Valeur par jour', before, after, compareDays),
+    comparePlans(before.investments.plans, after.investments.plans),
+    held('Actifs', compareAssets),
+    held('Positions', compareLines, { belowZero }),
+    held('Actifs, tous comptes ensemble', compareWholes),
+    held('Comptes de placement', compareInvestmentAccounts),
+    held('Opérations', compareOperations(before.investments.recordedAt), { soldFirst }),
+    held('Valeur par jour', compareDays),
     ...compareRows(before, after),
   ]
 }

@@ -108,14 +108,6 @@ export async function roundedToCents(tx: Executor, amount: string): Promise<stri
   return row.cents
 }
 
-/** The investment operation a movement paid for stands without it. */
-export async function detachOperation(tx: Executor, userId: string, movementId: string): Promise<void> {
-  await tx`
-    update investment_operation set movement_id = null, updated_at = now()
-    where user_id = ${userId} and movement_id = ${movementId}
-  `
-}
-
 /** What the columns of a movement say an income is tied to, where the tables of the recoveries say something else. */
 export interface RecoveryGap {
   userId: string

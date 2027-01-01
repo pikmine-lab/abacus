@@ -1,8 +1,9 @@
 import * as commitments from '@abacus/commitments'
-import { commitmentLinksOf } from '@abacus/core/services/commitmentLinks'
-import { recordOperationIn } from '@abacus/core/services/investments'
+import { commitmentLinksOf, planLinks } from '@abacus/core/services/commitmentLinks'
 import { linkOthers } from '@abacus/core/services/movementLinks'
+import { alignPlans, plansOf, recordPlanOperation } from '@abacus/investments'
 import * as ledger from '@abacus/ledger'
+import type { Executor } from '@abacus/platform'
 import { createShares } from '@abacus/recoveries'
 import * as z from 'zod'
 import { amountOutput, dayOutput } from '../account-output.ts'
@@ -10,6 +11,7 @@ import { defineGestureAtRates, refusedWith } from '../entry.ts'
 import { amount, day, id } from '../fields.ts'
 import { stated } from '../stated.ts'
 import { movementOutput, NO_RECOVERY, shown } from './movement.shared.ts'
+import { settleCash } from './operation.shared.ts'
 
 /** Twelve digits before the point, what the column holds, and as many decimals as an amount may have. */
 const QUANTITY = /^\d{1,12}(\.\d{1,324})?$/
@@ -28,6 +30,16 @@ const invested = amount.refine(
   (value) => Number(value) >= 0.005 && Number(value) < 9_999_999_999.995,
   refusedWith('bad_amount', 'An amount is at least a cent, once rounded, and has ten digits at most'),
 )
+
+/**
+ * What a placement buys, once brought to what an image that knows only the column
+ * of the commitment wrote there. The gesture holds the commitment.
+ */
+async function assetBought(sql: Executor, userId: string, commitmentId: string): Promise<string | undefined> {
+  const commitmentIds = [commitmentId]
+  await alignPlans(sql, await planLinks(sql, { userId, commitmentIds }))
+  return (await plansOf(sql, userId, commitmentIds)).get(commitmentId)
+}
 
 /**
  * Turns the next occurrence of a commitment into the movement that paid it,
@@ -83,7 +95,9 @@ export const confirmOccurrence = defineGestureAtRates({
   async run({ sql, context: { userId, today }, rates }, { id, ...said }) {
     const occurrence = await commitments.occurrenceToConfirm(sql, userId, id, said, today)
     const { commitment } = occurrence
-    const carried = (await commitmentLinksOf(sql, userId, [id])).get(id)
+    const carried = (await commitmentLinksOf(sql, userId, [commitment.id])).get(commitment.id)
+    const placement = commitment.kind === 'investment_plan'
+    const assetId = placement ? await assetBought(sql, userId, commitment.id) : undefined
     const movement = await ledger.declareMovement(sql, userId, occurrence.movement, rates)
     const links = await linkOthers(sql, userId, movement, {
       // None is said as such: left out, it would be inherited from the account or the actor.
@@ -91,22 +105,22 @@ export const confirmOccurrence = defineGestureAtRates({
       commitmentId: id,
     })
     await createShares(sql, userId, id, movement)
-    const operation =
-      commitment.kind === 'investment_plan'
-        ? await recordOperationIn(
-            sql,
-            userId,
-            stated({
-              accountId: commitment.targetAccountId!,
-              assetId: carried?.assetId ?? undefined,
-              type: 'buy' as const,
-              quantity: Number(said.quantity),
-              amount: Number(said.investedAmount ?? movement.amount),
-              operatedOn: movement.happenedOn,
-            }),
-            { movementId: movement.id },
-          )
-        : null
+    const bought = placement
+      ? await recordPlanOperation(
+          sql,
+          userId,
+          stated({
+            accountId: commitment.targetAccountId!,
+            assetId,
+            type: 'buy' as const,
+            quantity: said.quantity,
+            amount: said.investedAmount ?? movement.amount,
+            operatedOn: movement.happenedOn,
+            movementId: movement.id,
+          }),
+        )
+      : null
+    if (bought) await settleCash(sql, userId, [bought.cash])
     const { nextDueOn, ...settled } = await commitments.recordOccurrence(
       sql,
       userId,
@@ -118,9 +132,9 @@ export const confirmOccurrence = defineGestureAtRates({
     const billed = (amount: string) => ({ amount, currency: commitment.currency })
     return {
       movement: shown(movement, { ...links, ...NO_RECOVERY }),
-      operation: operation && {
-        quantity: operation.quantity!,
-        amount: { amount: operation.amount, currency: operation.currency },
+      operation: bought && {
+        quantity: bought.operation.quantity!,
+        amount: { amount: bought.operation.amount, currency: bought.operation.currency },
       },
       settled: {
         ...settled,

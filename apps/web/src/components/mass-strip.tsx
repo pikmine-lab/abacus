@@ -63,7 +63,16 @@ interface Hovered {
   y: number
 }
 
-export function MassStrip({ parts, label }: { parts: StripPart[]; label: string }) {
+export function MassStrip({
+  parts,
+  label,
+  total,
+}: {
+  parts: StripPart[]
+  label: string
+  /** What the parts are worth together. */
+  total: number
+}) {
   const format = useFormat()
   const share = useShare()
   const { lit: pointedInList } = useContext(FocusContext)
@@ -81,7 +90,6 @@ export function MassStrip({ parts, label }: { parts: StripPart[]; label: string 
     return () => ro.disconnect()
   }, [])
 
-  const total = parts.reduce((sum, p) => sum + p.amount, 0)
   const lit = hovered?.part.id ?? pointedInList
   const room = width - (parts.length - 1) * 2
   const track = (part: StripPart) => (e: PointerEvent) => {

@@ -1,6 +1,23 @@
 import type { InstrumentKind, PriceSource } from '@abacus/application/vocabulary'
-import { declareAsset } from '@abacus/core/services/investments'
-import { opt, str } from '@/lib/actions/shared'
+import { type FieldRule, type FormState, opt, refused, str } from '@/lib/actions/shared'
+
+/**
+ * The instrument a panel looked up on a market, as the gestures take it, or
+ * undefined when it looked none up. Its name is its reference: what it is
+ * officially called is for its source to say, not for the form.
+ */
+export function instrumentOf(formData: FormData) {
+  const source = opt(formData, 'source')
+  if (source === undefined) return undefined
+  const reference = str(formData, 'reference')
+  return {
+    kind: str(formData, 'kind') as Exclude<InstrumentKind, 'currency'>,
+    priceSource: source as PriceSource,
+    priceSourceRef: reference,
+    name: reference,
+    isin: opt(formData, 'isin') ?? null,
+  }
+}
 
 /**
  * The asset a panel is about, as a gesture takes it: by id, picked from what is
@@ -9,31 +26,22 @@ import { opt, str } from '@/lib/actions/shared'
  * it the same way. Undefined when the panel names none.
  */
 export function assetOf(formData: FormData) {
-  const reference = opt(formData, 'reference')
-  if (!reference) {
-    const id = opt(formData, 'assetId')
-    return id === undefined ? undefined : { id }
-  }
-  const name = str(formData, 'assetName')
-  return {
-    name,
-    instrument: {
-      kind: str(formData, 'kind') as InstrumentKind,
-      priceSource: str(formData, 'source') as PriceSource,
-      priceSourceRef: reference,
-      name: opt(formData, 'description') ?? name,
-      isin: opt(formData, 'isin') ?? null,
-    },
-  }
+  const instrument = instrumentOf(formData)
+  if (instrument) return { name: str(formData, 'assetName'), instrument }
+  const id = opt(formData, 'assetId')
+  return id === undefined ? undefined : { id }
 }
 
-/**
- * The same as an id, the instrument declared first when it has to be. Declaring
- * is idempotent, so a rejected submit can be corrected and sent again without
- * tripping over the asset it already created.
- */
-export async function assetIdFrom(userId: string, formData: FormData): Promise<string | undefined> {
-  const asset = assetOf(formData)
-  if (!asset || 'id' in asset) return asset?.id
-  return (await declareAsset(userId, asset)).id
+/** What a panel needs of its asset: one already known, or the name to give the one looked up. */
+export function assetRule(formData: FormData): FieldRule {
+  return { name: instrumentOf(formData) ? 'assetName' : 'assetId' }
+}
+
+/** The refusals the choice of the asset alone answers for. */
+const ABOUT_THE_CHOICE = ['asset_exists', 'asset_not_found', 'needs_asset']
+
+/** What a refused gesture says in a panel that names its asset: under that choice when it is about it. */
+export async function refusedWithAsset(e: unknown): Promise<FormState> {
+  const { code, message } = await refused(e)
+  return ABOUT_THE_CHOICE.includes(code) ? { fields: { assetId: message } } : { error: message }
 }

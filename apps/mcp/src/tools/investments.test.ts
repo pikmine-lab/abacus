@@ -2,13 +2,20 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, beforeEach, type TestContext, test } from 'node:test'
-import { contextFor, createAccount } from '@abacus/application'
-import { declareAsset, setManualPrice } from '@abacus/core/services/investments'
+import {
+  contextFor,
+  createAccount,
+  declareAsset as declare,
+  recordOperations,
+  setAssetPrice,
+} from '@abacus/application'
+import { db } from '@abacus/core/db'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { AuthInfo } from '@modelcontextprotocol/server'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { seedUser, setupDb, teardownDb, truncateAll } from '../../../../packages/core/test/helpers.ts'
 import { userIdOf } from '../auth.ts'
+import { REFUSALS } from '../refusals.ts'
 import { buildServer } from '../server.ts'
 
 before(setupDb)
@@ -34,11 +41,20 @@ async function call(userId: string, tool: string, args: Record<string, unknown>)
   return { isError: reply.isError ?? false, text, json: () => JSON.parse(text) }
 }
 
+/** An asset of this person, as another call would have left it. */
+async function declareAsset(userId: string, said: Parameters<typeof declare>[1]) {
+  return (await declare(await contextFor(userId), said)).asset
+}
+
+async function setManualPrice(userId: string, id: string, price: string, on: string) {
+  await setAssetPrice(await contextFor(userId), { id, price, on })
+}
+
 test('manage_assets history: the price of an asset day by day, as decimals with their currency', async () => {
   const userId = await seedUser()
   const asset = await declareAsset(userId, { name: 'SCPI Rivage', nature: 'real_estate' })
-  await setManualPrice(userId, asset.id, 200, '2026-01-31')
-  await setManualPrice(userId, asset.id, 210.5, '2026-06-30')
+  await setManualPrice(userId, asset.id, '200', '2026-01-31')
+  await setManualPrice(userId, asset.id, '210.5', '2026-06-30')
   const reply = await call(userId, 'manage_assets', { action: 'history', name: 'SCPI Rivage' })
   assert.equal(reply.isError, false, reply.text)
   assert.deepEqual(reply.json(), {
@@ -54,7 +70,7 @@ test('manage_assets history: the price of an asset day by day, as decimals with 
 test('manage_assets history keeps the decimals a price carries beyond the cent', async () => {
   const userId = await seedUser()
   const asset = await declareAsset(userId, { name: 'Parts', nature: 'other' })
-  await setManualPrice(userId, asset.id, 0.12345678, '2026-02-01')
+  await setManualPrice(userId, asset.id, '0.12345678', '2026-02-01')
   const { days } = (await call(userId, 'manage_assets', { action: 'history', name: 'Parts' })).json() as {
     days: { price: string }[]
   }
@@ -73,9 +89,9 @@ test('manage_assets history needs an asset the user holds or follows', async () 
 test('manage_assets history answers the window it is given', async () => {
   const userId = await seedUser()
   const asset = await declareAsset(userId, { name: 'SCPI Rivage', nature: 'real_estate' })
-  await setManualPrice(userId, asset.id, 190, '2025-12-31')
-  await setManualPrice(userId, asset.id, 200, '2026-01-31')
-  await setManualPrice(userId, asset.id, 210.5, '2026-06-30')
+  await setManualPrice(userId, asset.id, '190', '2025-12-31')
+  await setManualPrice(userId, asset.id, '200', '2026-01-31')
+  await setManualPrice(userId, asset.id, '210.5', '2026-06-30')
   const reply = await call(userId, 'manage_assets', {
     action: 'history',
     name: 'SCPI Rivage',
@@ -89,9 +105,9 @@ test('manage_assets history answers the window it is given', async () => {
 test('manage_assets history, without a window, answers the 366 days that end on the latest price', async () => {
   const userId = await seedUser()
   const asset = await declareAsset(userId, { name: 'SCPI Rivage', nature: 'real_estate' })
-  await setManualPrice(userId, asset.id, 180, '2025-06-29')
-  await setManualPrice(userId, asset.id, 190, '2025-06-30')
-  await setManualPrice(userId, asset.id, 210.5, '2026-06-30')
+  await setManualPrice(userId, asset.id, '180', '2025-06-29')
+  await setManualPrice(userId, asset.id, '190', '2025-06-30')
+  await setManualPrice(userId, asset.id, '210.5', '2026-06-30')
   const { days } = (
     await call(userId, 'manage_assets', { action: 'history', name: 'SCPI Rivage' })
   ).json() as {
@@ -191,6 +207,280 @@ test('fix_investment_operation takes the price of one unit, and the total follow
   assert.equal(fixed.isError, false, fixed.text)
   // 51.957
   assert.equal(fixed.json().amount, 51.96)
+})
+
+const batch = (userId: string, operations: object[]) =>
+  call(userId, 'record_investment_operations', { operations })
+
+test('manage_assets list says of each asset its nature, its price and where that price comes from', async () => {
+  const userId = await seedUser()
+  const manage = async (args: Record<string, unknown>) => {
+    const reply = await call(userId, 'manage_assets', args)
+    assert.equal(reply.isError, false, reply.text)
+    return reply.json()
+  }
+  await manage({ action: 'create', name: 'Forêt' })
+  await manage({ action: 'create', name: 'SCPI Rivage', nature: 'real_estate' })
+  await manage({ action: 'set_price', name: 'SCPI Rivage', price: 210.5, pricedOn: '2026-06-30' })
+  assert.deepEqual(await manage({ action: 'list' }), [
+    { name: 'Forêt', status: 'followed', nature: 'other', pricing: 'priced by hand, no price given yet' },
+    {
+      name: 'SCPI Rivage',
+      status: 'followed',
+      nature: 'real_estate',
+      price: 210.5,
+      pricing: 'priced by hand: 210.50000000 on 2026-06-30',
+    },
+  ])
+})
+
+test('get_portfolio keeps the account asked for, its positions in the order asked for', async () => {
+  const userId = await holder()
+  await createAccount(await contextFor(userId), { name: 'CTO', behavior: 'investment' })
+  const bond = await declareAsset(userId, { name: 'Obligation', nature: 'bond' })
+  await setManualPrice(userId, bond.id, '110', '2026-06-30')
+  const buy = { type: 'buy', date: '2026-06-01', account: 'CTO' }
+  await batch(userId, [
+    purchase,
+    { ...buy, asset: 'Obligation', quantity: 3, amount: 300 },
+    { ...buy, asset: 'Fonds Monde', quantity: 2, amount: 900 },
+  ])
+  const read = async (args: Record<string, unknown>) => {
+    const reply = await call(userId, 'get_portfolio', args)
+    assert.equal(reply.isError, false, reply.text)
+    return reply.json()
+  }
+  assert.deepEqual(await read({ account: 'cto', sortBy: 'name' }), {
+    positionOrder: 'name asc',
+    accounts: [
+      {
+        account: 'CTO',
+        cash: -1200,
+        value: -870,
+        costBasis: 1200,
+        netContributions: 0,
+        totalReturn: null,
+        unpricedPositions: 1,
+        masses: [
+          { nature: 'bond', value: 330, costBasis: 300, unrealizedGain: 30, positions: 1 },
+          {
+            nature: 'fund',
+            value: 0,
+            costBasis: 900,
+            unrealizedGain: null,
+            positions: 1,
+            unpricedPositions: 1,
+          },
+        ],
+        positions: [
+          {
+            asset: 'Fonds Monde',
+            nature: 'fund',
+            quantity: 2,
+            averageCost: 450,
+            costBasis: 900,
+            price: null,
+            pricedAt: null,
+            value: null,
+            unrealizedGain: null,
+          },
+          {
+            asset: 'Obligation',
+            nature: 'bond',
+            quantity: 3,
+            averageCost: 100,
+            costBasis: 300,
+            price: 110,
+            pricedAt: '2026-06-30T00:00:00.000Z',
+            pricedByHand: true,
+            value: 330,
+            unrealizedGain: 30,
+          },
+        ],
+      },
+    ],
+  })
+  const all = (await read({})) as { accounts: { account: string }[] }
+  assert.deepEqual(
+    all.accounts.map(({ account }) => account),
+    ['CTO', 'PEA'],
+  )
+})
+
+test('fix_investment_operation corrects the day, the account and the note, which "none" clears', async () => {
+  const userId = await holder()
+  await createAccount(await contextFor(userId), { name: 'CTO', behavior: 'investment' })
+  const [operation] = (await batch(userId, [{ ...purchase, note: 'premier ordre' }])).json().operations
+  const shown = async (account: string) =>
+    (await call(userId, 'list_investment_operations', { account })).json().operations
+  const asRecorded = {
+    ...{ id: operation.id, date: '2026-06-01', type: 'buy', asset: 'Fonds Monde' },
+    ...{ quantity: '10.00000000', amount: 5000 },
+  }
+  assert.deepEqual(await shown('PEA'), [{ ...asRecorded, note: 'premier ordre' }])
+  const fix = (args: Record<string, unknown>) =>
+    call(userId, 'fix_investment_operation', { operationId: operation.id, action: 'correct', ...args })
+  const fixed = await fix({ date: '2026-06-03', account: 'CTO', note: 'None' })
+  assert.equal(fixed.isError, false, fixed.text)
+  assert.deepEqual(await shown('PEA'), [])
+  assert.deepEqual(await shown('CTO'), [{ ...asRecorded, date: '2026-06-03' }])
+})
+
+async function costOf(userId: string, asset: string): Promise<number> {
+  const { accounts } = (await call(userId, 'get_portfolio', {})).json() as {
+    accounts: { positions: { asset: string; costBasis: number }[] }[]
+  }
+  return accounts.flatMap((a) => a.positions).find((p) => p.asset === asset)!.costBasis
+}
+
+test('the lines of a batch dated the same day count in the order they are given', async () => {
+  const userId = await holder()
+  const names = ['Nord', 'Sud', 'Est', 'Ouest', 'Centre', 'Large']
+  for (const name of names) await declareAsset(userId, { name })
+  const on = { account: 'PEA', date: '2026-06-01' }
+  const bought = await batch(
+    userId,
+    names.flatMap((asset) => [
+      { ...on, asset, type: 'buy', quantity: 10, amount: 1000 },
+      { ...on, asset, type: 'sell', quantity: 5, amount: 600 },
+    ]),
+  )
+  assert.equal(bought.isError, false, bought.text)
+  for (const asset of names) assert.equal(await costOf(userId, asset), 500, asset)
+
+  // Ten held at 100 each: selling five and buying five at 200 is not buying, then selling.
+  await batch(userId, [{ ...purchase, amount: 1000 }])
+  const swapped = await batch(userId, [
+    { ...trade, type: 'sell', date: '2026-06-02', quantity: 5, amount: 900 },
+    { ...trade, type: 'buy', date: '2026-06-02', quantity: 5, amount: 1000 },
+  ])
+  assert.equal(swapped.isError, false, swapped.text)
+  assert.equal(await costOf(userId, 'Fonds Monde'), 1500)
+})
+
+test('in a batch, a sale needs its purchase on an earlier date, and not on an earlier line', async () => {
+  const userId = await holder()
+  const sale = { ...trade, type: 'sell', quantity: 4, amount: 2080 }
+  const early = await batch(userId, [purchase, { ...sale, date: '2026-05-31' }])
+  assert.deepEqual([early.isError, early.text], [true, REFUSALS.oversold])
+  const late = await batch(userId, [{ ...sale, date: '2026-06-10' }, purchase])
+  assert.equal(late.isError, false, late.text)
+})
+
+test('an operation with neither an amount nor a unit price is told what it lacks', async () => {
+  const { amount: _, ...unsaid } = purchase
+  const reply = await batch(await holder(), [unsaid])
+  assert.equal(reply.isError, true)
+  assert.match(reply.text, /states its amount, or a unit price with its quantity/)
+})
+
+test('a batch takes 500 operations, and one of more records nothing', async () => {
+  const userId = await holder()
+  const fee = { account: 'PEA', type: 'fee', date: '2026-06-01', amount: 1 }
+  const more = await batch(
+    userId,
+    Array.from({ length: 501 }, () => fee),
+  )
+  assert.equal(more.isError, true)
+  assert.match(more.text, /^At most 500 operations per call/)
+  const { operations } = (await call(userId, 'list_investment_operations', {})).json()
+  assert.deepEqual(operations, [])
+  const most = await batch(
+    userId,
+    Array.from({ length: 500 }, () => fee),
+  )
+  assert.equal(most.json().recorded, 500)
+})
+
+test('list_investment_operations gives every operation without a limit, and as many as a limit says', async () => {
+  const userId = await holder()
+  const context = await contextFor(userId)
+  const { id: accountId } = await createAccount(context, { name: 'CTO', behavior: 'investment' })
+  const fees = (count: number, from: number) => ({
+    operations: Array.from({ length: count }, (_, i) => ({
+      accountId,
+      type: 'fee' as const,
+      amount: String(from + i),
+      operatedOn: '2026-06-01',
+    })),
+  })
+  await recordOperations(context, fees(500, 1))
+  await recordOperations(context, fees(1, 501))
+  await batch(userId, [purchase])
+  const list = async (args: Record<string, unknown>) => {
+    const reply = await call(userId, 'list_investment_operations', { sortBy: 'amount', ...args })
+    assert.equal(reply.isError, false, reply.text)
+    return (reply.json() as { operations: { amount: number }[] }).operations.map(({ amount }) => amount)
+  }
+  const down = Array.from({ length: 501 }, (_, i) => 501 - i)
+  assert.deepEqual(await list({}), [5000, ...down])
+  assert.deepEqual(await list({ account: 'CTO' }), down)
+  assert.deepEqual(await list({ account: 'CTO', direction: 'asc' }), down.toReversed())
+  assert.deepEqual(await list({ limit: 501 }), [5000, ...down.slice(0, 500)])
+  assert.deepEqual(await list({ limit: 2 }), [5000, 501])
+  assert.deepEqual(await list({ limit: 1_000_000 }), [5000, ...down])
+})
+
+test('an asset is named whatever its case and the spaces around, and one of someone else is unknown', async () => {
+  const userId = await holder()
+  await declareAsset(await seedUser('user-2'), { name: 'Fonds Secret' })
+  const named = await batch(userId, [{ ...purchase, asset: ' fonds MONDE ' }])
+  assert.equal(named.isError, false, named.text)
+  for (const asset of ['Fonds Secret', 'Inconnu'])
+    assert.deepEqual(
+      await batch(userId, [{ ...purchase, asset }]).then(({ isError, text }) => [isError, text]),
+      [
+        true,
+        `No asset named "${asset}". Held assets: Fonds Monde. Declare it with manage_assets before recording an operation on it.`,
+      ],
+    )
+})
+
+/** Declares the fund of the local market, and answers what reads how the list shows its source. */
+async function declared(userId: string, said: Record<string, unknown>) {
+  const create = { action: 'create', name: 'Monde', source: 'yahoo', reference: 'WRLD.PA', kind: 'fund' }
+  const reply = await call(userId, 'manage_assets', { ...create, ...said })
+  assert.equal(reply.isError, false, reply.text)
+  return async () => {
+    const [asset] = (await call(userId, 'manage_assets', { action: 'list' })).json()
+    return asset.pricing as { description: string; isin?: string }
+  }
+}
+
+test('the official name of a listed asset comes from its source, whatever description is given', async () => {
+  const userId = await seedUser()
+  const shown = await declared(userId, { description: 'Un texte à moi' })
+  assert.equal((await shown()).description, 'WRLD.PA')
+  await call(userId, 'get_portfolio', {})
+  assert.equal((await shown()).description, 'Amundi MSCI World UCITS ETF Acc')
+})
+
+test('a malformed ISIN refuses nothing and is not kept, and one already recorded is not shown', async () => {
+  const userId = await seedUser()
+  const shown = await declared(userId, { isin: 'pas un ISIN' })
+  assert.equal('isin' in (await shown()), false)
+  await db()`update instrument set isin = 'pas un ISIN'`
+  assert.equal('isin' in (await shown()), false)
+})
+
+test('a well-formed ISIN is kept and shown', async () => {
+  const shown = await declared(await seedUser(), { isin: 'LU1681043599' })
+  assert.equal((await shown()).isin, 'LU1681043599')
+})
+
+test('set_price with an older price leaves the current one, which the answer gives', async () => {
+  const userId = await seedUser()
+  await declareAsset(userId, { name: 'SCPI Rivage' })
+  const price = (amount: number, pricedOn: string) =>
+    call(userId, 'manage_assets', { action: 'set_price', name: 'SCPI Rivage', price: amount, pricedOn })
+  const latest = { name: 'SCPI Rivage', price: 210.5, on: '2026-06-30' }
+  assert.deepEqual((await price(210.5, '2026-06-30')).json(), latest)
+  assert.deepEqual((await price(190, '2026-01-31')).json(), latest)
+  const { days } = (await call(userId, 'manage_assets', { action: 'history', name: 'SCPI Rivage' })).json()
+  assert.deepEqual(days, [
+    { day: '2026-01-31', price: '190.00' },
+    { day: '2026-06-30', price: '210.50' },
+  ])
 })
 
 test('search_instruments describes a share, a fund and a coin, each with what its source says', async () => {

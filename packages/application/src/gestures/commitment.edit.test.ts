@@ -3,6 +3,7 @@ import { after, beforeEach, test } from 'node:test'
 import { createActivity, setActivityAccounts } from '@abacus/core/services/catalog'
 import { commitmentLinksOf } from '@abacus/core/services/commitmentLinks'
 import { declareAsset, listOperations } from '@abacus/core/services/investments'
+import { assetsOf, plansOf } from '@abacus/investments'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import * as recoveries from '@abacus/recoveries'
 import { assertTestDatabase } from '@abacus/test-harness/database'
@@ -30,9 +31,9 @@ assertTestDatabase(process.env.DATABASE_URL ?? 'postgresql://unset/')
 
 const empty = () =>
   inTransaction(async (tx) => {
-    // Emptying auth_user names every table it empties.
+    // Emptying auth_user names every table it empties. An instrument belongs to nobody.
     await tx`set local client_min_messages = warning`
-    await tx`truncate auth_user cascade`
+    await tx`truncate auth_user, market.instrument cascade`
   })
 
 let person: Context
@@ -110,6 +111,18 @@ async function engaged() {
   }
 }
 
+/** Found on a market, and followed by nobody yet. */
+const WORLD = {
+  name: 'World fund',
+  instrument: {
+    kind: 'security',
+    priceSource: 'yahoo',
+    priceSourceRef: 'WRLD.PA',
+    name: 'Amundi MSCI World',
+    isin: 'LU1681043599',
+  },
+} as const
+
 type Edit = Omit<Parameters<typeof editCommitment>[1], 'id'>
 
 const edited = async (id: string, edit: Edit) => (await editCommitment(person, { id, ...edit })).commitment
@@ -145,6 +158,9 @@ async function stored(): Promise<string[]> {
     union all select i::text from commitments.financing_installment i
     union all select s::text from advance_share s
     union all select a::text from ledger.actor a
+    union all select h::text from investments.asset h
+    union all select p::text from investments.plan p
+    union all select q::text from market.instrument q
     order by 1
   `
   return rows.map(({ row }) => row)
@@ -231,7 +247,7 @@ test('a plan corrected to feed another account and buy another asset does so fro
   const savings = await createAccount(person, { name: 'Savings', behavior: 'investment' })
   const bonds = await declareAsset(person.userId, { name: 'Bond fund' })
 
-  await edited(plan.id, { targetAccountId: savings.id, assetId: bonds.id })
+  await edited(plan.id, { targetAccountId: savings.id, asset: { id: bonds.id } })
   const { pending } = await commitments(person, { until: '2026-06-01' })
   const due = pending.find(({ commitmentId }) => commitmentId === plan.id)
   assert.deepEqual(due?.placement, { targetAccountId: savings.id, assetId: bonds.id })
@@ -247,6 +263,59 @@ test('a plan corrected to feed another account and buy another asset does so fro
       [broker.id, fund.id],
       [savings.id, bonds.id],
     ],
+  )
+})
+
+test('a plan corrected to buy an asset never followed declares it, once', async () => {
+  const { plan, fund } = await engaged()
+  const bought = async () => (await plansOf(db(), person.userId)).get(plan.id)
+  await edited(plan.id, { asset: WORLD })
+  const world = (await assetsOf(db(), person.userId)).find(({ name }) => name === 'World fund')
+  assert.ok(world?.instrumentId)
+  assert.equal(await bought(), world.id)
+
+  // Held from now on, whatever it is called the next time.
+  await edited(plan.id, { asset: { id: fund.id } })
+  await edited(plan.id, { asset: { ...WORLD, name: 'Another name' } })
+  assert.equal(await bought(), world.id)
+  assert.equal((await assetsOf(db(), person.userId)).length, 2)
+  assert.equal((await commitmentLinksOf(db(), person.userId)).get(plan.id)?.assetId, world.id)
+})
+
+test('a plan whose correction is refused leaves no asset behind', async () => {
+  const { plan, checking, fund } = await engaged()
+  const before = await stored()
+  const refused: [RefusalCode, Edit][] = [
+    ['asset_exists', { asset: { ...WORLD, name: fund.name } }],
+    ['bad_label', { label: 'x'.repeat(201) }],
+    ['not_an_investment_account', { targetAccountId: checking.id }],
+    ['account_not_found', { targetAccountId: MISSING }],
+    ['activity_not_found', { activityId: MISSING }],
+    ['advance_is_expense', { refundShares: [owes('Lea', '10')] }],
+  ]
+  for (const [code, edit] of refused)
+    await assert.rejects(edited(plan.id, { asset: WORLD, ...edit }), refusal(code), code)
+  assert.deepEqual(await stored(), before)
+})
+
+test('a correction that says nothing of the asset writes neither of its two places', async () => {
+  const { plan, fund } = await engaged()
+  const bonds = await declareAsset(person.userId, { name: 'Bond fund' })
+  const places = async () => [
+    (await plansOf(db(), person.userId)).get(plan.id),
+    (await commitmentLinksOf(db(), person.userId)).get(plan.id)?.assetId,
+  ]
+  // As an image that knows only the column leaves them.
+  await db()`update commitments.commitment set asset_id = ${bonds.id} where id = ${plan.id}`
+  await edited(plan.id, { label: 'Renamed' })
+  assert.deepEqual(await places(), [fund.id, bonds.id])
+  await edited(plan.id, { asset: { id: fund.id } })
+  assert.deepEqual(await places(), [fund.id, fund.id])
+  await edited(plan.id, { asset: { id: bonds.id } })
+  assert.deepEqual(await places(), [bonds.id, bonds.id])
+  await assert.rejects(
+    edited(plan.id, { activityId: MISSING, asset: { id: MISSING } }),
+    refusal('activity_not_found'),
   )
 })
 
@@ -308,7 +377,7 @@ test('what a correction names has to exist and be of the person', async () => {
       theirs.shop.id,
     ],
     ['account_not_found', plan.id, (targetAccountId) => ({ targetAccountId }), theirs.broker.id],
-    ['asset_not_found', plan.id, (assetId) => ({ assetId }), theirs.fund.id],
+    ['asset_not_found', plan.id, (id) => ({ asset: { id } }), theirs.fund.id],
     ['activity_not_found', plan.id, (activityId) => ({ activityId }), theirs.activity.id],
   ]
   const before = await stored()
@@ -334,12 +403,17 @@ test('a refused correction changes nothing, and leaves neither payee nor debtor'
     ['claim_needs_financing', subscription.id, { refundShares: [owes('Employer', '40', false)] }],
     ['advance_is_expense', salary.id, { refundShares: [owes('Employer', '10')] }],
     ['financing_has_no_lock_in', financing.id, { engagedUntil: '2027-01-01' }],
+    ['financing_has_no_lock_in', financing.id, { engagedUntil: '2027-01-01', targetAccountId: MISSING }],
     // Only a plan feeds an account and buys an asset, and it pays nobody.
     ...[subscription.id, financing.id].flatMap((id): [RefusalCode, string, Edit][] => [
       ['not_a_placement', id, { targetAccountId: broker.id }],
-      ['not_a_placement', id, { assetId: fund.id }],
+      ['not_a_placement', id, { asset: { id: fund.id } }],
+      ['not_a_placement', id, { asset: WORLD }],
+      // Said before any other fault of the correction.
+      ['not_a_placement', id, { asset: { id: fund.id }, categoryId: MISSING }],
     ]),
     ['placement_has_no_actor', plan.id, {}],
+    ['placement_has_no_actor', plan.id, { asset: WORLD }],
   ]
   for (const [code, id, edit] of refused)
     await assert.rejects(

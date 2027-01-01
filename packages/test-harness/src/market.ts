@@ -110,6 +110,8 @@ function yahooChart(symbol: string): Answer {
               currency: security.currency,
               symbol,
               instrumentType: security.quoteType,
+              longName: security.longname,
+              shortName: security.shortname,
               regularMarketPrice: security.price,
               regularMarketTime: Math.floor(Date.now() / 1000),
             },

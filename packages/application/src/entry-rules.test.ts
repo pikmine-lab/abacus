@@ -121,6 +121,10 @@ const WITHOUT_PAGES: Readonly<Record<string, string>> = {
   'commitment.names': 'the person declares each commitment themselves',
   'financing.schedule': 'one contract, 1,600 lines at most',
   'claims.open': 'what is still owed: each leaves the list once it is paid back or written off',
+  assets: 'the person follows each asset themselves',
+  portfolio: 'one line per asset held and per account',
+  'portfolio.history': 'one point per day, within the window it is asked for',
+  'asset.price-history': 'one point per day, within the window it is asked for',
 }
 
 /** The gestures and queries packages/core still serves: an entry to come is known by its name there. */

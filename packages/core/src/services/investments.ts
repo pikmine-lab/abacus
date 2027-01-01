@@ -1,3 +1,4 @@
+import { holdingsValue as valueOfHoldings } from '@abacus/investments'
 import { correctCashEntry, deleteCashEntry, listAccounts, recordCashEntry } from '@abacus/ledger'
 import {
   type Fetcher,
@@ -15,7 +16,6 @@ import {
   assetHistory as assetHistoryDs,
   assetPrices as assetPricesDs,
   cashEntryOf,
-  cashGaps,
   countOperationsForAsset,
   deleteAssetRow,
   deleteOperationRow,
@@ -26,7 +26,6 @@ import {
   type HistoryWindow,
   heldInstrumentIds,
   heldQuantity,
-  holdOperations,
   insertAsset,
   insertOperation,
   keepCashEntry,
@@ -304,12 +303,6 @@ export async function recordOperationIn(
  * operation now stands: buying and paying fees take money out, selling and
  * dividends put it back. The entry is read off the stored row rather than off
  * what was typed, so both hold the same amount to the cent.
- *
- * An operation may have no entry yet, when an image that knew nothing of the
- * ledger recorded it: correcting it writes the one it lacks.
- *
- * To call once the transaction has written the operation, or holds the table:
- * two of them reading that an operation has no entry would each write one.
  */
 async function settleCash(tx: Executor, operation: InvestmentOperation): Promise<void> {
   const { id, userId, accountId, type, amount } = operation
@@ -323,13 +316,6 @@ async function settleCash(tx: Executor, operation: InvestmentOperation): Promise
     if (entryId) await correctCashEntry(tx, userId, entryId, entry)
     else await keepCashEntry(tx, id, await recordCashEntry(tx, userId, entry))
   })
-}
-
-export { cashGaps, holdOperations }
-
-/** Brings the entry of an operation in line with it. `cashGaps` says which need it. */
-export async function closeCashGap(tx: Executor, userId: string, operationId: string): Promise<void> {
-  await settleCash(tx, await requireOperation(tx, userId, operationId))
 }
 
 /**
@@ -706,11 +692,8 @@ export async function positions(
  * is partial rather than passing it off as whole.
  */
 export async function holdingsValue(userId: string): Promise<{ value: number; unpriced: number }> {
-  const held = await positionsDs(db(), userId)
-  return {
-    value: held.reduce((sum, p) => sum + Number(p.value ?? 0), 0),
-    unpriced: held.filter((p) => p.value === null).length,
-  }
+  const held = await valueOfHoldings(db(), userId, await currentDayOf(userId))
+  return { value: Number(held.value), unpriced: held.unpriced }
 }
 
 export interface CorrectOperationInput {

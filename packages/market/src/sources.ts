@@ -16,6 +16,8 @@ export interface Quote {
   marketOpen: boolean
   /** What the source says it is, when it says: absent leaves the stored kind. */
   kind?: InstrumentKind | undefined
+  /** What the source calls it, when it says. */
+  name?: string | undefined
 }
 
 /**
@@ -89,6 +91,11 @@ async function getJson(url: string): Promise<unknown> {
   return await response.json()
 }
 
+/** The first of these that holds a name, without the spaces around it. */
+function firstName(...given: unknown[]): string | undefined {
+  return given.map((name) => (typeof name === 'string' ? name.trim() : '')).find((name) => name !== '')
+}
+
 /**
  * Yahoo Finance, through the chart endpoint. It is the one that needs no
  * authentication: the quote endpoint, which would take a batch of symbols,
@@ -118,6 +125,7 @@ export function parseYahoo(payload: unknown): Quote {
     // The price call states what it is pricing, so the nature travels with the
     // price and nobody has to classify a holding by hand.
     kind: kindOfYahooType(typeof meta?.instrumentType === 'string' ? meta.instrumentType : undefined),
+    name: firstName(meta?.longName, meta?.shortName),
   }
 }
 
@@ -126,7 +134,7 @@ export async function fetchYahoo(reference: string): Promise<Quote> {
   return parseYahoo(await getJson(url))
 }
 
-/** CoinGecko, which answers in euros directly and needs no key. */
+/** CoinGecko, which answers in euros directly, needs no key, and names nothing. */
 export function parseCoinGecko(payload: unknown, reference: string): Quote {
   const row = (payload as Record<string, { eur?: number; last_updated_at?: number }>)?.[reference]
   if (typeof row?.eur !== 'number') throw new Error('CoinGecko answered without a usable quote')

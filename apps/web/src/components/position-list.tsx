@@ -1,4 +1,5 @@
-import type { HeldPosition, PositionMass, PositionSortField } from '@abacus/core/services/investments'
+import type { Amount, MassRead, PositionRead } from '@abacus/application'
+import type { PositionSortField } from '@abacus/application/vocabulary'
 import { ChevronRightIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
@@ -38,10 +39,10 @@ function priceStamp(at: Date | null, manual: boolean, format: Format, enteredOn:
 }
 
 /** The direction in an arrow and a sign, the colour only reinforcing them. */
-function Gain({ value, strong }: { value: string | null; strong?: boolean }) {
+function Gain({ value, strong }: { value: Amount | null; strong?: boolean }) {
   const format = useFormat()
   if (value === null) return <span className="text-faint">—</span>
-  const gain = Number(value)
+  const gain = Number(value.amount)
   return (
     <span className={cn(gain >= 0 ? 'text-good' : 'text-destructive', strong && 'font-semibold')}>
       {gain >= 0 ? '↑' : '↓'} {format.eurSigned(gain, 2)}
@@ -51,20 +52,22 @@ function Gain({ value, strong }: { value: string | null; strong?: boolean }) {
 
 export function PositionList({
   masses,
+  total,
   sorter,
-  showAccount,
+  accountNames,
 }: {
-  masses: PositionMass<HeldPosition>[]
+  masses: MassRead[]
+  /** What they are worth together, which each one is a share of. */
+  total: number
   sorter: Sorter<PositionSortField>
-  /** Whether a line names its account: not when a single account holds them all. */
-  showAccount: boolean
+  /** What a line names its account by. Null when a single account holds them all: no line names it. */
+  accountNames: ReadonlyMap<string, string> | null
 }) {
   const t = useTranslations('investments')
   const words = useTranslations('analysis.words')
   // A mass with nothing priced has no length to draw: it stays in the list,
   // where its dash and its note say why.
-  const drawn = masses.filter((m) => Number(m.value) > 0)
-  const total = drawn.reduce((sum, m) => sum + Number(m.value), 0)
+  const drawn = masses.filter((m) => Number(m.value.amount) > 0)
   // The same share as under the strip: a sliver is said to be one, not zero.
   const share = (part: number) => {
     const pct = total > 0 ? (part / total) * 100 : 0
@@ -83,10 +86,11 @@ export function PositionList({
       {drawn.length > 1 && (
         <MassStrip
           label={t('page.strip')}
+          total={total}
           parts={drawn.map((m) => ({
             id: m.nature,
             label: t(`natures.${m.nature}`),
-            amount: Number(m.value),
+            amount: Number(m.value.amount),
             href: `#mass-${m.nature}`,
           }))}
         />
@@ -129,7 +133,7 @@ export function PositionList({
         </div>
         {masses.map((mass) => (
           <MassLight key={mass.nature} id={mass.nature}>
-            <Mass mass={mass} share={share(Number(mass.value))} showAccount={showAccount} />
+            <Mass mass={mass} share={share(Number(mass.value.amount))} accountNames={accountNames} />
           </MassLight>
         ))}
       </div>
@@ -148,11 +152,11 @@ export function PositionList({
 function Mass({
   mass,
   share,
-  showAccount,
+  accountNames,
 }: {
-  mass: PositionMass<HeldPosition>
+  mass: MassRead
   share: string
-  showAccount: boolean
+  accountNames: ReadonlyMap<string, string> | null
 }) {
   const t = useTranslations('investments')
   const format = useFormat()
@@ -179,7 +183,7 @@ function Mass({
         {/* A mass of one line carries no totals: they would repeat that line. */}
         {mass.positions.length > 1 ? (
           <span className={cn(FIGURES_CELL, 'font-mono text-[13px] font-semibold tabular')}>
-            <span className="text-right">{blind ? '—' : format.eur(mass.value, 2)}</span>
+            <span className="text-right">{blind ? '—' : format.eur(mass.value.amount, 2)}</span>
             <span className="text-right">
               <Gain value={mass.gain} strong />
             </span>
@@ -199,7 +203,7 @@ function Mass({
           <PositionLine
             key={`${position.accountId}-${position.assetId}`}
             position={position}
-            showAccount={showAccount}
+            accountName={accountNames?.get(position.accountId)}
           />
         ))}
       </div>
@@ -212,10 +216,16 @@ function Mass({
  * made. The average cost and the hour of its price ride under the name, so the
  * two numbers one comes for are the ones that always fit.
  */
-function PositionLine({ position: p, showAccount }: { position: HeldPosition; showAccount: boolean }) {
+function PositionLine({
+  position: p,
+  accountName,
+}: {
+  position: PositionRead
+  accountName: string | undefined
+}) {
   const t = useTranslations('investments')
   const format = useFormat()
-  const price = p.price === null ? null : format.eur(p.price, 2)
+  const price = p.price === null ? null : format.eur(p.price.amount, 2)
   const quantity = format.number(p.quantity, 8)
   const stamp = priceStamp(p.pricedAt, p.manualPrice, format, (day) => t('page.manualStamp', { day }))
   return (
@@ -226,12 +236,12 @@ function PositionLine({ position: p, showAccount }: { position: HeldPosition; sh
       >
         <span className="text-[13px] group-hover:text-primary">{p.assetName}</span>
         <span className="flex flex-wrap gap-x-1.5 text-[11.5px] text-faint">
-          {showAccount && <span className="text-muted-foreground">{p.accountName}</span>}
+          {accountName && <span className="text-muted-foreground">{accountName}</span>}
           {/* Narrow, the quantity and the price live here, the price with its hour. */}
           <span className="@2xl:hidden">
             {quantity} × {price ?? '—'}
           </span>
-          <span>{t('words.averageCost', { amount: format.eur(p.averageCost, 2) })}</span>
+          <span>{t('words.averageCost', { amount: format.eur(p.averageCost.amount, 2) })}</span>
           <span>{stamp ?? t('page.noPrice')}</span>
         </span>
       </Link>
@@ -240,7 +250,7 @@ function PositionLine({ position: p, showAccount }: { position: HeldPosition; sh
         {price ?? '—'}
       </span>
       <span className={cn(FIGURES_CELL, 'font-mono text-[12.5px] tabular')}>
-        <span className="text-right">{p.value === null ? '—' : format.eur(p.value, 2)}</span>
+        <span className="text-right">{p.value === null ? '—' : format.eur(p.value.amount, 2)}</span>
         <span className="text-right">
           <Gain value={p.gain} />
         </span>

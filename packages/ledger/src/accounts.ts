@@ -86,16 +86,21 @@ export async function createAccount(tx: Executor, userId: string, input: NewAcco
  * Corrects what an account says about itself, its opening included: every
  * balance of the account descends from it, and it is easily read from the wrong
  * statement. The behavior no longer moves once money moved inside the account,
- * which only an investment one can hold.
+ * which only an investment one can hold, nor while plans feed it, as `facts` says.
+ *
+ * `plans` is asked only when the behavior moves, and once the account is held: a
+ * plan that was being declared on it is then counted. It must hold nothing itself,
+ * since what it counts is held before an account.
  *
  * Refuses with `account_not_found`, `account_exists`, `account_has_operations`,
- * `opening_needs_its_day` and `invalid_input`.
+ * `account_has_plans`, `opening_needs_its_day` and `invalid_input`.
  */
 export async function editAccount(
   tx: Executor,
   userId: string,
   id: string,
   input: AccountEdit,
+  facts?: { plans: () => Promise<number> },
 ): Promise<Account> {
   // Held until the transaction ends: the opening and its day are judged
   // together, and two corrections could each change one of them. In full, which
@@ -111,6 +116,11 @@ export async function editAccount(
       throw new Refusal(
         'account_has_operations',
         `Account "${account.name}" carries investment operations: its behavior cannot change`,
+      )
+    if (facts && (await facts.plans()) > 0)
+      throw new Refusal(
+        'account_has_plans',
+        `Scheduled placements feed "${account.name}": its behavior cannot change`,
       )
   }
   const openedOn = input.openedOn === undefined ? account.openedOn : input.openedOn

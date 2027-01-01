@@ -3,7 +3,7 @@ import { after, before, beforeEach, test } from 'node:test'
 import { db } from '../src/db/client.ts'
 import type { DomainError } from '../src/domain/errors.ts'
 import { closeActivity, createActivity } from '../src/services/catalog.ts'
-import { commitmentLinksOf, linkCommitment } from '../src/services/commitmentLinks.ts'
+import { commitmentLinksOf, linkCommitment, mirrorPlan } from '../src/services/commitmentLinks.ts'
 import { declareAsset } from '../src/services/investments.ts'
 import { createFinancing, createPlan, createSubscription } from './commitments.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
@@ -55,7 +55,7 @@ test('a commitment takes an activity and an asset, and keeps what is not said', 
   await linkCommitment(db(), f.user, f.plan.id, { activityId: f.activity.id })
   assert.deepEqual(await linksOf(f.plan.id), { activityId: f.activity.id, assetId: f.asset.id })
   const other = await declareAsset(f.user, { name: 'Forest share' })
-  await linkCommitment(db(), f.user, f.plan.id, { assetId: other.id })
+  await mirrorPlan(db(), f.user, f.plan.id, other.id)
   assert.deepEqual(await linksOf(f.plan.id), { activityId: f.activity.id, assetId: other.id })
   await linkCommitment(db(), f.user, f.plan.id, {})
   await linkCommitment(db(), f.user, f.plan.id, { activityId: null })
@@ -72,7 +72,7 @@ test('what belongs to someone else is tied to nothing, and refused as what does 
       refused('activity_not_found'),
     )
   for (const assetId of [s.asset.id, missing])
-    await assert.rejects(linkCommitment(db(), f.user, f.plan.id, { assetId }), refused('asset_not_found'))
+    await assert.rejects(mirrorPlan(db(), f.user, f.plan.id, assetId), refused('asset_not_found'))
   for (const id of [s.subscription.id, missing])
     await assert.rejects(
       linkCommitment(db(), f.user, id, { activityId: f.activity.id }),

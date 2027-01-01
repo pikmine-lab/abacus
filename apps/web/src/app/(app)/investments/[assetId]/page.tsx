@@ -1,13 +1,13 @@
-import { accounts as accountsOf } from '@abacus/application'
 import {
-  assetHistory,
-  DEFAULT_OPERATION_SORT,
-  listAssets,
-  listOperations,
-  OPERATION_SORTS,
-  positions,
-  refreshQuotes,
-} from '@abacus/core/services/investments'
+  accounts as accountsOf,
+  assetPriceHistory,
+  assets as assetsOf,
+  type Context,
+  type OperationRead,
+  operations as operationsOf,
+  portfolio,
+} from '@abacus/application'
+import { DEFAULT_OPERATION_SORT, OPERATION_SORTS, type OperationSort } from '@abacus/application/vocabulary'
 import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { BalanceChart } from '@/components/balance-chart'
@@ -23,6 +23,22 @@ import { sorter } from '@/lib/sort'
 
 export const dynamic = 'force-dynamic'
 
+/** Every operation on an asset, in that order: its page cuts nothing. */
+async function operationsOn(
+  context: Context,
+  assetId: string,
+  sort: OperationSort,
+): Promise<OperationRead[]> {
+  const found: OperationRead[] = []
+  let after: string | null | undefined
+  while (after !== null) {
+    const page = await operationsOf(context, { assetId, sort, limit: 500, after })
+    found.push(...page.operations)
+    after = page.next
+  }
+  return found
+}
+
 /** One holding, and the two things one wants of it: its curve and its history. */
 export default async function AssetPage({
   params,
@@ -32,13 +48,13 @@ export default async function AssetPage({
   searchParams: Promise<Record<string, string | undefined>>
 }) {
   const context = await requestContext()
-  const { userId, today } = context
+  const { today } = context
   const t = await getTranslations('investments')
   const format = await getFormat()
   const { assetId } = await params
   const query = await searchParams
 
-  const assets = await listAssets(userId)
+  const { assets } = await assetsOf(context, {})
   const asset = assets.find((a) => a.id === assetId)
   // An id that designates nothing for this user is a 404, never someone else's
   // holding: the lookup is scoped to them before anything is read.
@@ -46,24 +62,21 @@ export default async function AssetPage({
 
   const operationSort = sorter('operations', OPERATION_SORTS, DEFAULT_OPERATION_SORT, query)
 
-  await refreshQuotes(userId)
-  const [held, history, operations, accounts] = await Promise.all([
-    positions(userId),
-    assetHistory(userId, assetId),
-    // Ordered whole, then narrowed to this asset: nothing is cut here, so the
-    // order the SQL settled survives the filter.
-    listOperations(userId, { sort: operationSort.current }),
+  // Before the rest, which reads the prices it brings up to date.
+  const held = await portfolio(context, {})
+  const [{ days: history }, operations, accounts] = await Promise.all([
+    assetPriceHistory(context, { id: assetId }),
+    operationsOn(context, assetId, operationSort.current),
     accountsOf(context, {}),
   ])
-  const position = held.find((p) => p.assetId === assetId) ?? null
-  const mine = operations.filter((o) => o.assetId === assetId)
+  const position = held.assets.find((p) => p.assetId === assetId) ?? null
   const accountNames = new Map(accounts.map((a) => [a.id, a.name]))
-  const gain = position?.gain === null || position === null ? null : Number(position.gain)
-  const lastPrice = history.length > 0 ? Number(history[history.length - 1]!.price) : null
+  const gain = position?.gain ? Number(position.gain.amount) : null
+  const lastPrice = history.length > 0 ? Number(history[history.length - 1]!.price.amount) : null
   // The window is cut here rather than in SQL: a year of closes is 256 points,
   // which the page already holds to say how many sessions are known.
-  const from = history[0] ? resolveChartWindow(query, today, history[0].quotedOn).from : null
-  const shown = from === null ? [] : history.filter((point) => point.quotedOn >= from)
+  const from = history[0] ? resolveChartWindow(query, today, history[0].day).from : null
+  const shown = from === null ? [] : history.filter((point) => point.day >= from)
 
   return (
     <>
@@ -76,7 +89,7 @@ export default async function AssetPage({
         }
       >
         {/* Only what no source quotes takes a price by hand: a quoted one has its answer. */}
-        {!asset.instrumentId && <HandPriceEntry assetId={asset.id} name={asset.name} today={today} />}
+        {!asset.instrument && <HandPriceEntry assetId={asset.id} name={asset.name} today={today} />}
       </PageHeader>
       <PageBody className="@container gap-10">
         {/* The figure that dominates beside what explains it: a holding's worth
@@ -87,20 +100,20 @@ export default async function AssetPage({
               <Figure
                 hero
                 label={t('words.value')}
-                value={position.value === null ? null : Number(position.value)}
+                value={position.value && Number(position.value.amount)}
                 // The limit of the gain is said with it: dividends and fees went
                 // through the account's cash, not through this line.
                 delta={gain === null ? undefined : { value: gain, label: t('detail.unrealized') }}
                 note={`${format.number(position.quantity, 8)} × ${
-                  position.price === null ? '—' : format.eur(position.price, 2)
+                  position.price === null ? '—' : format.eur(position.price.amount, 2)
                 }`}
               />
               <FigureRow compact>
                 <Figure
                   compact
                   label={t('detail.costBasis')}
-                  value={Number(position.costBasis)}
-                  note={t('detail.costBasisHint', { amount: format.eur(position.averageCost, 2) })}
+                  value={Number(position.costBasis.amount)}
+                  note={t('detail.costBasisHint', { amount: format.eur(position.averageCost.amount, 2) })}
                 />
               </FigureRow>
             </div>
@@ -128,9 +141,9 @@ export default async function AssetPage({
               <BalanceChart
                 lines={[{ id: 'price', name: t('words.price') }]}
                 rows={shown.map((point) => ({
-                  day: point.quotedOn,
+                  day: point.day,
                   lineId: 'price',
-                  balance: Number(point.price),
+                  balance: Number(point.price.amount),
                 }))}
                 today={today}
                 // A price is not read against zero: forcing it in draws a share
@@ -143,19 +156,19 @@ export default async function AssetPage({
         </div>
 
         {/* A followed asset has none, which its figure already says. */}
-        {mine.length > 0 && (
+        {operations.length > 0 && (
           <Block label={t('words.operations')} className="gap-2">
             <OperationRows
               today={today}
               sorter={operationSort}
               showAsset={false}
               split
-              operations={mine.map((o) => ({
+              operations={operations.map((o) => ({
                 id: o.id,
                 type: o.type,
                 operatedOn: o.operatedOn,
                 quantity: o.quantity,
-                amount: o.amount,
+                amount: o.amount.amount,
                 note: o.note,
                 accountId: o.accountId,
                 accountName: accountNames.get(o.accountId) ?? '',

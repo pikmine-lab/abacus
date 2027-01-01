@@ -98,6 +98,8 @@ export interface ValuationDay {
   day: CalendarDate
   /** Cash and holdings. */
   value: string
+  /** Without the cash. Zero while nothing held has a price: what has none counts for nothing. */
+  holdings: string
   /** What had been put in by then, net of what was taken out. */
   contributions: string
   /** The value less the contributions: dividends and fees are in it, they went through the cash. */

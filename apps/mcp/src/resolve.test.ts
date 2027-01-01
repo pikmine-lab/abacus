@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import {
   accounts,
+  assets,
   type Context,
   cancelCommitment,
   cards,
@@ -16,6 +17,7 @@ import {
   createCategory,
   createFinancing,
   createSubscription,
+  declareAsset,
   editCommitment,
   financingSchedule,
   movements,
@@ -63,7 +65,10 @@ async function sentBy(work: () => Promise<unknown>): Promise<string[]> {
   const { options } = db()
   const { debug } = options
   const sent: string[] = []
-  options.debug = (_connection, query) => void sent.push(query)
+  options.debug = (_connection, query) => {
+    // The driver reads the types of the base on each connection it opens: no entry asks for that.
+    if (!query.includes('pg_catalog.pg_type')) sent.push(query)
+  }
   try {
     await work()
   } finally {
@@ -137,6 +142,23 @@ test('a call reads the accounts, the cards and the categories once, however many
   const expense = await reads('fix_movement', { ...correct, type: 'expense', actor: 'Quincaillerie' })
   const transfer = { ...correct, type: 'transfer', toAccount: 'Livret', category: 'none', card: 'none' }
   assert.equal(await reads('fix_movement', transfer), expense, 'fix_movement')
+})
+
+test('a batch of operations reads the assets once, however many lines name one', async () => {
+  const person = await someone()
+  for (const name of ['Monde', 'Or']) await declareAsset(person, { name })
+  const list = new Set(await sentBy(() => assets(person, {})))
+  assert.ok(list.size > 0)
+  const buy = { account: 'PEA', type: 'buy', date: '2026-03-03', quantity: 1, amount: 2 }
+  const reads = async (count: number) => {
+    const operations = Array.from({ length: count }, (_, i) => ({ ...buy, asset: i % 2 ? 'Monde' : ' or ' }))
+    const sent = await sentBy(() => call(person.userId, 'record_investment_operations', { operations }))
+    return sent.filter((query) => list.has(query)).length
+  }
+  const few = await reads(20)
+  assert.ok(few > 0, 'the names are looked up in this list')
+  assert.equal(few, list.size)
+  assert.equal(await reads(200), few)
 })
 
 test('a batch still refuses each unknown name on its line, and finds the actor an earlier line created', async () => {

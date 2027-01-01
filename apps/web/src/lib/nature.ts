@@ -1,4 +1,4 @@
-import type { AssetNature } from '@abacus/core/domain'
+import type { AssetNature } from '@abacus/application/vocabulary'
 
 /*
  * The masses' names, in the words a holder uses for them, live in the catalog

@@ -1,15 +1,22 @@
 'use client'
 
 import type { InstrumentHit, InstrumentVenue } from '@abacus/application'
-import type { AssetNature } from '@abacus/core/domain'
-import type { OperationSortField } from '@abacus/core/services/investments'
+import type { AssetNature, OperationSortField, OperationType } from '@abacus/application/vocabulary'
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, PencilIcon, Trash2Icon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useId, useState } from 'react'
 import { AmountInput } from '@/components/amount-input'
 import { useEntryPanel } from '@/components/entry-dock'
 import { EntrySheet } from '@/components/entry-sheet'
-import { ActionForm, DateField, Field, FormSelect, SubmitButton, TextField } from '@/components/forms'
+import {
+  ActionForm,
+  DateField,
+  Field,
+  FieldErrors,
+  FormSelect,
+  SubmitButton,
+  TextField,
+} from '@/components/forms'
 import { MassFold } from '@/components/mass-fold'
 import { Rows } from '@/components/page-shell'
 import { RowMenu } from '@/components/row-menu'
@@ -68,14 +75,11 @@ export interface AssetEntry {
 }
 
 /** The operation types, in the order the panel's tabs offer them. */
-const TYPES = ['buy', 'sell', 'dividend', 'fee'] as const
-
-type OperationType = (typeof TYPES)[number]
+const TYPES: OperationType[] = ['buy', 'sell', 'dividend', 'fee']
 
 /**
  * A price or an amount in its unit. Euros take the language's own place for the
- * sign; any other unit keeps its code after the number, since a quote may be
- * in a sub-unit (GBp) that no currency format knows.
+ * sign; any other unit keeps its code after the number.
  */
 function amount(format: Format, value: string, currency: string | null): string {
   if (currency === '€') return format.money(value, 'EUR', 2)
@@ -376,14 +380,12 @@ function Picked({ hit, onChange }: { hit: InstrumentHit; onChange: () => void })
 }
 
 /** The hidden fields that carry a freshly picked instrument to the server. */
-function PickedFields({ hit, name }: { hit: InstrumentHit; name: string }) {
+function PickedFields({ hit }: { hit: InstrumentHit }) {
   return (
     <>
       <input type="hidden" name="source" value={hit.source} />
       <input type="hidden" name="reference" value={hit.reference} />
       <input type="hidden" name="kind" value={hit.kind} />
-      <input type="hidden" name="description" value={hit.name} />
-      <input type="hidden" name="assetName" value={name} />
       {hit.isin && <input type="hidden" name="isin" value={hit.isin} />}
     </>
   )
@@ -396,7 +398,8 @@ function PickedFields({ hit, name }: { hit: InstrumentHit; name: string }) {
  * second copy of this would drift from the search it wraps.
  *
  * `onChosen` reports whether something is selected, so the form that owns the
- * submit button can refuse to send an asset-less declaration.
+ * submit button can refuse to send an asset-less declaration. What is refused of
+ * the choice itself is said under it, as under a field.
  */
 export function AssetPicker({
   known: assets,
@@ -410,10 +413,18 @@ export function AssetPicker({
   const [picked, setPicked] = useState<InstrumentHit | null>(null)
   const [name, setName] = useState('')
   const [choosing, setChoosing] = useState(assets.length === 0)
+  const error = useContext(FieldErrors)?.assetId
+  const label = useId()
 
   return (
-    <div className="flex flex-col gap-2">
-      <span className="text-xs text-muted-foreground">{t('words.asset')}</span>
+    <fieldset aria-labelledby={label} className="flex min-w-0 flex-col gap-2">
+      <span
+        id={label}
+        data-invalid={error ? '' : undefined}
+        className="text-xs text-muted-foreground data-invalid:text-destructive"
+      >
+        {t('words.asset')}
+      </span>
       {choosing ? (
         <InstrumentSearch
           known={assets}
@@ -440,9 +451,9 @@ export function AssetPicker({
               onChosen?.(false)
             }}
           />
-          <PickedFields hit={picked} name={name} />
-          <Field label={t('forms.trackAs')}>
-            <Input value={name} onChange={(e) => setName(e.target.value)} />
+          <PickedFields hit={picked} />
+          <Field label={t('forms.trackAs')} name="assetName">
+            <Input name="assetName" value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
         </>
       ) : (
@@ -468,7 +479,8 @@ export function AssetPicker({
           </div>
         )
       )}
-    </div>
+      {error && <span className="text-[11px] text-destructive">{error}</span>}
+    </fieldset>
   )
 }
 
@@ -628,11 +640,7 @@ export function FollowForm() {
               setByHand(false)
             }}
           />
-          <input type="hidden" name="source" value={picked.source} />
-          <input type="hidden" name="reference" value={picked.reference} />
-          <input type="hidden" name="kind" value={picked.kind} />
-          <input type="hidden" name="description" value={picked.name} />
-          {picked.isin && <input type="hidden" name="isin" value={picked.isin} />}
+          <PickedFields hit={picked} />
         </>
       )}
       <TextField
@@ -918,19 +926,20 @@ function OperationRow({
                   <DateField name="operatedOn" today={today} defaultValue={operation.operatedOn} />
                 </Field>
                 {trade && (
-                  <Field label={t('words.quantity')} name="quantity">
-                    <Input
-                      name="quantity"
-                      inputMode="decimal"
-                      defaultValue={operation.quantity ?? ''}
-                      autoComplete="off"
-                    />
-                  </Field>
+                  <TextField
+                    name="quantity"
+                    label={t('words.quantity')}
+                    inputMode="decimal"
+                    defaultValue={operation.quantity ?? ''}
+                    autoComplete="off"
+                  />
                 )}
               </div>
               <Field label={t('words.amount')} name="amount">
                 <AmountInput name="amount" defaultValue={operation.amount} />
               </Field>
+              {/* What it held when the panel opened: a note left alone is not sent back. */}
+              <input type="hidden" name="shown.note" value={operation.note ?? ''} />
               <TextField name="note" label={t('words.note')} defaultValue={operation.note ?? ''} />
               <SubmitButton className="self-start">{t('words.save')}</SubmitButton>
             </ActionForm>

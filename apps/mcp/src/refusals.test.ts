@@ -57,7 +57,7 @@ test('a refusal of packages/core answers as before, without a code', async () =>
     content: [
       {
         type: 'text',
-        text: 'A scheduled placement buys this asset, so forgetting it would leave the plan with nothing to buy. Cancel the placement first (manage_investment_plan), or keep the asset.',
+        text: 'A scheduled placement buys this asset and keeps it, whether it still runs or was cancelled: the asset is part of its history. Cancelling the placement would not free it, so keep the asset.',
       },
     ],
     isError: true,

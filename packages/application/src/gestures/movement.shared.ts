@@ -6,9 +6,9 @@ import {
   mirrorRecovery,
   type OtherLinks,
   otherLinksOf,
-  releaseOthers,
   relinkOthers,
 } from '@abacus/core/services/movementLinks'
+import * as investments from '@abacus/investments'
 import * as ledger from '@abacus/ledger'
 import { type Executor, monthOf, Refusal } from '@abacus/platform'
 import * as recoveries from '@abacus/recoveries'
@@ -233,7 +233,7 @@ export async function takeRefunds(
 export async function releaseMovement(sql: Executor, userId: string, id: string): Promise<void> {
   await catchUpLinks(sql, userId, { movementIds: [id] })
   await recoveries.releaseMovement(sql, userId, id)
-  await releaseOthers(sql, userId, id)
+  await investments.releaseMovement(sql, userId, id)
   await commitments.releaseMovement(sql, userId, id)
 }
 

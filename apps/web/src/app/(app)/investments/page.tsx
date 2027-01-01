@@ -1,20 +1,20 @@
-import { accounts as accountsOf, commitments as commitmentsOf } from '@abacus/application'
-import { COMMITMENT_SORTS, DEFAULT_COMMITMENT_SORT } from '@abacus/application/vocabulary'
-import { listActivities } from '@abacus/core/services/catalog'
 import {
-  assetPrices,
+  accounts as accountsOf,
+  assets as assetsOf,
+  commitments as commitmentsOf,
+  operations as operationsOf,
+  portfolio,
+  portfolioHistory,
+} from '@abacus/application'
+import {
+  COMMITMENT_SORTS,
+  DEFAULT_COMMITMENT_SORT,
   DEFAULT_OPERATION_SORT,
   DEFAULT_POSITION_SORT,
-  firstOperationOn,
-  holdingsByNature,
-  listAssets,
-  listOperations,
   OPERATION_SORTS,
   POSITION_SORTS,
-  portfolio,
-  refreshQuotes,
-  valuation,
-} from '@abacus/core/services/investments'
+} from '@abacus/application/vocabulary'
+import { listActivities } from '@abacus/core/services/catalog'
 import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
 import { BalanceChart } from '@/components/balance-chart'
@@ -68,11 +68,6 @@ export default async function InvestmentsPage({
   const t = await getTranslations('investments')
   const format = await getFormat()
 
-  // Prices come from the read, never from a scheduler: whoever opens this page
-  // gets them as fresh as the sources allow. It never throws, and a source that
-  // is down leaves the stored price in place.
-  await refreshQuotes(userId)
-
   const params = await searchParams
   // The chart opens on what the placements made: their worth is the figure beside it.
   const reading = params.chart === 'value' ? 'value' : 'performance'
@@ -81,58 +76,58 @@ export default async function InvestmentsPage({
   const positionSort = sorter('positions', POSITION_SORTS, DEFAULT_POSITION_SORT, params)
   const operationSort = sorter('operations', OPERATION_SORTS, DEFAULT_OPERATION_SORT, params)
   const planSort = sorter('plans', COMMITMENT_SORTS, DEFAULT_COMMITMENT_SORT, params)
-  // The oldest operation is where the curve can start at all. Asked for on its
-  // own, because the journal below is ordered and cut: its last row is the
-  // last of thirty, not the first one ever declared.
-  const firstOperation = await firstOperationOn(userId)
-  const from = firstOperation ? resolveChartWindow(params, now, firstOperation).from : now
-  const [accounts, held, assets, quotes, series, operations, { commitments, totals, pending }, activities] =
-    await Promise.all([
-      accountsOf(context, {}),
-      portfolio(userId, positionSort.current),
-      listAssets(userId),
-      assetPrices(userId),
-      firstOperation ? valuation(userId, from, now) : Promise.resolve([]),
-      listOperations(userId, { sort: operationSort.current, limit: OPERATION_PAGE }),
-      // Cancelled ones left out: a stopped placement is history, and this page
-      // is read for what is running.
-      commitmentsOf(context, { sort: planSort.current }),
-      listActivities(userId),
-    ])
+  // Read before the rest, which shows the prices it brings up to date: they come
+  // from the read, never from a scheduler, so whoever opens this page gets them as
+  // fresh as the sources allow. A source that is down leaves the stored price in place.
+  const held = await portfolio(context, { sort: positionSort.current })
+  const [
+    accounts,
+    { assets },
+    { days },
+    { operations },
+    { commitments, totals: committed, pending },
+    activities,
+  ] = await Promise.all([
+    accountsOf(context, {}),
+    assetsOf(context, {}),
+    // The first operation is where the curve can start at all.
+    held.since
+      ? portfolioHistory(context, {
+          from: resolveChartWindow(params, now, held.since).from,
+          to: now,
+          days: true,
+          // `portfolio` has just done it.
+          refresh: false,
+        })
+      : { days: null },
+    operationsOf(context, { sort: operationSort.current, limit: OPERATION_PAGE }),
+    // Cancelled ones left out: a stopped placement is history, and this page
+    // is read for what is running.
+    commitmentsOf(context, { sort: planSort.current }),
+    listActivities(userId),
+  ])
   const investmentAccounts = accounts.filter((a) => a.behavior === 'investment' && !a.closedOn)
   const assetNames = new Map(assets.map((a) => [a.id, a.name]))
   const accountNames = new Map(accounts.map((a) => [a.id, a.name]))
 
-  const value = held.reduce((sum, h) => sum + Number(h.value), 0)
-  const cash = held.reduce((sum, h) => sum + Number(h.cash), 0)
-  const costBasis = held.reduce((sum, h) => sum + Number(h.costBasis), 0)
-  const unpriced = held.reduce((sum, h) => sum + h.unpriced, 0)
-  const positionCount = held.reduce((sum, h) => sum + h.positions.length, 0)
-  // Only whole when every position has a price: a partial one would understate
-  // the account, which is worse than saying nothing.
-  const complete = held.every((h) => h.totalReturn !== null)
-  const totalReturn = complete ? held.reduce((sum, h) => sum + Number(h.totalReturn), 0) : null
-  const contributions = held.reduce((sum, h) => sum + Number(h.netContributions), 0)
-  const unrealized = value - cash - costBasis
+  const series = days ?? []
+  const { value, gain, netContributions, totalReturn, unpriced, positionCount } = held.totals
   // The split is read across accounts; a line names its account only when
   // more than one holds something, since otherwise every line would say the same.
-  const masses = holdingsByNature(held, positionSort.current)
-  const holdingAccounts = held.filter((h) => h.positions.length > 0).length
+  const holdingAccounts = held.accounts.filter((a) => a.positionCount > 0).length
 
-  // Followed, not held: an asset with no position is one being watched. That is
-  // the whole mechanism, and it needs no flag of its own.
-  const holdingIds = new Set(held.flatMap((h) => h.positions.map((p) => p.assetId)))
   const assetEntries: AssetEntry[] = assets.map((asset) => ({
     id: asset.id,
     name: asset.name,
     pricing: asset.instrument ? `${asset.instrument.priceSource} · ${asset.instrument.priceSourceRef}` : null,
     isin: asset.instrument?.isin ?? null,
-    followed: !holdingIds.has(asset.id),
+    followed: !asset.held,
     nature: asset.nature,
   }))
+  const prices = new Map(assets.map((a) => [a.id, a.price?.amount ?? null]))
   const followed = assetEntries
     .filter((a) => a.followed)
-    .map((a) => ({ ...a, price: quotes.get(a.id) ?? null }))
+    .map((a) => ({ ...a, price: prices.get(a.id) ?? null }))
 
   // Scheduled placements: declared once here, and each occurrence confirmed
   // here too, because that confirmation buys.
@@ -227,7 +222,7 @@ export default async function InvestmentsPage({
               ),
             })}
           </EmptyLine>
-        ) : firstOperation === null && assets.length === 0 && plans.length === 0 ? (
+        ) : held.since === null && assets.length === 0 && plans.length === 0 ? (
           // One line, and the panels the header already carries: a title, a
           // description and a sentence all saying "nothing yet" said it thrice.
           <EmptyLine>{t('page.firstBuy')}</EmptyLine>
@@ -240,23 +235,33 @@ export default async function InvestmentsPage({
                 <Figure
                   hero
                   label={t('words.value')}
-                  value={value}
-                  delta={positionCount > 0 ? { value: unrealized, label: t('page.unrealized') } : undefined}
-                  note={unpriced > 0 ? t('page.valueHintUnpriced', { count: unpriced }) : t('page.valueHint')}
+                  value={Number(value.amount)}
+                  delta={
+                    positionCount > 0 && gain
+                      ? { value: Number(gain.amount), label: t('page.unrealized') }
+                      : undefined
+                  }
+                  note={
+                    <>
+                      {/* A gain short of a price is not said, and not left out either: a dash. */}
+                      {positionCount > 0 && !gain && <span className="block">— {t('page.unrealized')}</span>}
+                      {unpriced > 0 ? t('page.valueHintUnpriced', { count: unpriced }) : t('page.valueHint')}
+                    </>
+                  }
                 />
                 <FigureRow compact>
                   <Figure
                     compact
                     signed
                     label={t('words.performance')}
-                    value={totalReturn}
+                    value={totalReturn && Number(totalReturn.amount)}
                     // The method is the number: what it includes, and what it is
                     // measured against. Naming the contributions is what makes it
                     // checkable by hand.
                     note={
                       totalReturn === null
                         ? t('page.performanceMissing')
-                        : t('page.performanceHint', { amount: format.eur(contributions) })
+                        : t('page.performanceHint', { amount: format.eur(netContributions.amount) })
                     }
                   />
                   {/* Counted apart, never beside the committed costs: this money
@@ -265,9 +270,11 @@ export default async function InvestmentsPage({
                     <Figure
                       compact
                       label={t('page.scheduled')}
-                      value={Number(totals.monthlyInvested.amount)}
+                      value={Number(committed.monthlyInvested.amount)}
                       per={t('page.perMonth')}
-                      note={t('page.scheduledYearly', { amount: format.eur(totals.yearlyInvested.amount) })}
+                      note={t('page.scheduledYearly', {
+                        amount: format.eur(committed.yearlyInvested.amount),
+                      })}
                     />
                   )}
                 </FigureRow>
@@ -307,7 +314,7 @@ export default async function InvestmentsPage({
               )}
             </div>
 
-            {series.some((p) => Number(p.holdings) > 0) && (
+            {series.some((p) => Number(p.holdings.amount) > 0) && (
               // The selected reading names the block: a title over a tab saying
               // the same word said it twice.
               <section aria-label={t('page.evolution.title')} className="flex min-w-0 flex-col gap-3">
@@ -334,7 +341,7 @@ export default async function InvestmentsPage({
                     rows={series.map((point) => ({
                       day: point.day,
                       lineId: 'performance',
-                      balance: Number(point.cash) + Number(point.holdings) - Number(point.contributions),
+                      balance: Number(point.performance.amount),
                     }))}
                     today={now}
                     baseline={{ value: 0, name: t('words.contributions') }}
@@ -347,12 +354,12 @@ export default async function InvestmentsPage({
                       { id: 'contributions', name: t('words.contributions') },
                     ]}
                     rows={series.flatMap((point) => [
+                      { day: point.day, lineId: 'value', balance: Number(point.value.amount) },
                       {
                         day: point.day,
-                        lineId: 'value',
-                        balance: Number(point.cash) + Number(point.holdings),
+                        lineId: 'contributions',
+                        balance: Number(point.contributions.amount),
                       },
-                      { day: point.day, lineId: 'contributions', balance: Number(point.contributions) },
                     ])}
                     today={now}
                     ariaLabel={t('page.evolution.valueAria')}
@@ -363,7 +370,12 @@ export default async function InvestmentsPage({
 
             {positionCount > 0 && (
               <MassFocus>
-                <PositionList masses={masses} sorter={positionSort} showAccount={holdingAccounts > 1} />
+                <PositionList
+                  masses={held.masses}
+                  total={Number(held.totals.holdings.amount)}
+                  sorter={positionSort}
+                  accountNames={holdingAccounts > 1 ? accountNames : null}
+                />
               </MassFocus>
             )}
 
@@ -371,18 +383,18 @@ export default async function InvestmentsPage({
                 and the cash beside the holdings. */}
             <Block label={t('page.accounts')}>
               <FigureRow compact>
-                {held.map(({ account, positions, cash: accountCash, value: accountValue }) => (
+                {held.accounts.map((account) => (
                   <Figure
                     compact
-                    key={account.id}
+                    key={account.accountId}
                     label={account.name}
-                    value={Number(accountValue)}
+                    value={Number(account.value.amount)}
                     note={
-                      Number(accountCash) < 0
-                        ? t('page.toFund', { cash: format.eur(-Number(accountCash), 2) })
-                        : positions.length === 0
+                      Number(account.cash.amount) < 0
+                        ? t('page.toFund', { cash: format.eur(-Number(account.cash.amount), 2) })
+                        : account.positionCount === 0
                           ? t('page.noPositionShort')
-                          : t('page.inCash', { cash: format.eur(accountCash, 2) })
+                          : t('page.inCash', { cash: format.eur(account.cash.amount, 2) })
                     }
                   />
                 ))}
@@ -455,7 +467,7 @@ export default async function InvestmentsPage({
                     type: operation.type,
                     operatedOn: operation.operatedOn,
                     quantity: operation.quantity,
-                    amount: operation.amount,
+                    amount: operation.amount.amount,
                     note: operation.note,
                     accountId: operation.accountId,
                     accountName: accountNames.get(operation.accountId) ?? '',

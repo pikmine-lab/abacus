@@ -1,7 +1,7 @@
 import { currency, epochMsOf } from '@abacus/kernel'
 import { clock, type Executor } from '@abacus/platform'
-import { hasPriceHistory, insertCloses, refuseNegative } from './closes.ts'
-import type { Instrument } from './instruments.ts'
+import { hasPriceHistory, historyOf, insertCloses, refuseNegative } from './closes.ts'
+import { type Instrument, nameFromReference } from './instruments.ts'
 import { eurRatesFor, inEuros, PIVOT, rateOn, toEurSeries } from './rates.ts'
 import {
   CLOSED_FRESHNESS_MS,
@@ -13,11 +13,16 @@ import {
   type Quote,
 } from './sources.ts'
 
-type RefreshCandidate = Pick<Instrument, 'id' | 'kind' | 'priceSource' | 'priceSourceRef' | 'currency'> & {
+type RefreshCandidate = Pick<
+  Instrument,
+  'id' | 'kind' | 'priceSource' | 'priceSourceRef' | 'name' | 'currency'
+> & {
   /** When we last asked, which is what the freshness bound reads. */
   fetchedAt: Date | null
   /** Null when never fetched; false buys the longer closed-market bound. */
   marketOpen: boolean | null
+  /** Whether its history was there as this refresh started. */
+  hasHistory: boolean
 }
 
 /**
@@ -42,7 +47,8 @@ export async function refreshQuotes(
   if (instrumentIds.length === 0) return
   const { quote = fetchQuote, history = fetchHistory } = sources
   const candidates = await sql<RefreshCandidate[]>`
-    select i.id, i.kind, i.price_source, i.price_source_ref, i.currency, q.fetched_at, q.market_open
+    select i.id, i.kind, i.price_source, i.price_source_ref, i.name, i.currency, q.fetched_at, q.market_open,
+           ${historyOf(sql, sql`i.id`)} as has_history
     from market.instrument i
     left join market.instrument_quote q on q.instrument_id = i.id
     where i.id in ${sql([...instrumentIds])}
@@ -72,14 +78,15 @@ async function refresh(
 
   // The backfill is checked outside the freshness bound: a fresh spot
   // price says nothing about whether the year behind it was ever fetched.
-  // (Today's close cannot fake a backfill: hasPriceHistory looks a month
+  // (Today's close cannot fake a backfill: a history is looked for a month
   // back.) A foreign history converts close by close, each day at its own
   // rate: the whole year at today's rate would draw the currency's curve.
   // It waits for a first quote: until one was read, the instrument's currency
   // is only the default, and dollars would be stored as euros.
+  // One that was missing is looked for again: another read may have just filled it.
   const unitKnown = quote !== null || candidate.fetchedAt !== null
   try {
-    if (unitKnown && !(await hasPriceHistory(sql, candidate.id))) {
+    if (unitKnown && !candidate.hasHistory && !(await hasPriceHistory(sql, candidate.id))) {
       const past = await history(candidate.priceSource, candidate.priceSourceRef)
       const from = currency(quotedIn)
       const stored = from === PIVOT ? past : toEurSeries(past, await eurRatesFor(sql, from, history), from)
@@ -96,6 +103,10 @@ async function refresh(
     // gets typed, and how a source correcting itself is followed.
     if (quote.kind && quote.kind !== candidate.kind)
       await sql`update market.instrument set kind = ${quote.kind} where id = ${candidate.id}`
+    // Its name too, which only its source gives: without one, its reference.
+    const name = quote.name ?? nameFromReference(candidate.priceSourceRef)
+    if (name !== candidate.name)
+      await sql`update market.instrument set name = ${name} where id = ${candidate.id}`
     const day = quote.quotedAt.toISOString().slice(0, 10)
     // Stored prices are EUR counter-values by construction, whatever the
     // venue quotes in: every read of them (positions, curve) stays a plain

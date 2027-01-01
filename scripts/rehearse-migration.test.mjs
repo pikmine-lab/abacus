@@ -87,8 +87,8 @@ function branchWith(name, sql = '') {
 // Left in place, it makes the test runner the script starts skip every test.
 const { NODE_TEST_CONTEXT: _, ...inherited } = process.env
 
-const start = (file, { from = root, over = BEFORE, env = {} } = {}) =>
-  spawn(join(from, SCRIPT), ['--before', over, '--tests', PREVIOUS_TESTS, file], {
+const start = (file, { from = root, over = BEFORE, env = {}, options = [] } = {}) =>
+  spawn(join(from, SCRIPT), ['--before', over, '--tests', PREVIOUS_TESTS, ...options, file], {
     cwd: root,
     // A group of its own, as a terminal gives a command: a signal reaches all of it.
     detached: true,
@@ -96,6 +96,7 @@ const start = (file, { from = root, over = BEFORE, env = {} } = {}) =>
   })
 
 let gitDir
+/** What may be published: an output that was asked for its amounts is not here. */
 const outputs = []
 
 async function finished(child) {
@@ -105,7 +106,7 @@ async function finished(child) {
       output += text
     })
   const [code] = await once(child, 'close')
-  outputs.push(output)
+  if (!child.spawnargs.includes('--amounts')) outputs.push(output)
   return { code, output, last: output.trimEnd().split('\n').at(-1) }
 }
 
@@ -281,8 +282,10 @@ test('the demo goes through, a second run beside it: everything is identical, no
         'Créances : identique',
         'Remboursements : identique',
         'Réserves : identique',
+        'Actif des versements : identique',
         'Actifs : identique',
         'Positions : identique',
+        'Actifs, tous comptes ensemble : identique',
         'Comptes de placement : identique',
         'Opérations : identique',
         'Valeur par jour : identique',
@@ -303,7 +306,10 @@ test('the demo goes through over this very version too: nothing to migrate, and 
   assert.equal(code, 0, output)
   assert.match(output, /^Plus ancienne que la version en service : 0040_recoveries\.sql.* d'abord\.$/m)
   assert.match(output, /^Migration : aucune, cette branche n'en ajoute pas\.$/m)
-  for (const title of ['Totaux mensuels', 'Net par mouvement', 'Créances', 'Remboursements', 'Réserves'])
+  for (const title of [
+    ...['Totaux mensuels', 'Net par mouvement', 'Créances', 'Remboursements', 'Réserves'],
+    ...['Actif des versements', 'Actifs', 'Positions', 'Comptes de placement', 'Valeur par jour'],
+  ])
     assert.match(output, new RegExp(`^${title} : identique\\n(?! )`, 'm'))
 })
 
@@ -526,6 +532,12 @@ async function heldInTheDemo() {
   }
 }
 
+/** The day that many days from today, where the database is. */
+async function dayFromNow(days) {
+  const [{ day }] = await admin`select (current_date + ${days}::int)::text as day`
+  return day
+}
+
 const lineOf = ({ account_id, asset_id }) => `compte ${account_id}, actif ${asset_id}`
 
 test('a quantity, a transfer and a price that change stop the delivery, each under what it makes', async () => {
@@ -543,6 +555,9 @@ test('a quantity, a transfer and a price that change stop the delivery, each und
   assert.equal(code, 1, output)
   assert.match(last, REFUSED)
   assert.deepEqual(gapsUnder(output, 'Positions'), [`${lineOf(bought)} (quantité, coût moyen)`])
+  assert.deepEqual(gapsUnder(output, 'Actifs, tous comptes ensemble'), [
+    `actif ${bought.asset_id} (quantité, coût moyen)`,
+  ])
   assert.deepEqual(gapsUnder(output, 'Comptes de placement'), [
     `compte ${bitcoin.account_id} (espèces, valeur, apports)`,
   ])
@@ -575,18 +590,37 @@ function rewrite(copy, file, changes) {
 /** This version of the repository, computing what is held otherwise: each change is for one check to see. */
 function holdingOtherwise() {
   const copy = branchWith('holding-otherwise')
-  rewrite(copy, 'packages/core/src/db/datasources/investments.ts', [
+  rewrite(copy, 'packages/investments/src/cost.ts', [
     // A sale that leaves its cost behind.
-    ['else w.cost * (1 - t.quantity / w.quantity)', 'else w.cost'],
-    // Contributions that forget what was taken out.
-    ['then m.amount else -m.amount end), 0', 'then m.amount + 1 else -m.amount end), 0'],
+    ['? shareOf(cost, left, held) : NOTHING', '? cost : NOTHING'],
+  ])
+  rewrite(copy, 'packages/ledger/src/contributions.ts', [
+    // Contributions that count a euro nobody put in.
+    ['select account_id, sum(contributed) as', 'select account_id, sum(contributed) + 1 as'],
+  ])
+  rewrite(copy, 'packages/investments/src/operations.ts', [
     // Two operations of one day listed from the first recorded.
-    ['o.operated_on desc, o.created_at desc`', 'o.operated_on desc, o.created_at`'],
+    ['listed.created_at desc, listed.id desc', 'listed.created_at, listed.id'],
+  ])
+  rewrite(copy, 'packages/investments/src/series.ts', [
     // A day valued at the close of the day before.
-    ['and p.quoted_on <= h.day', 'and p.quoted_on < h.day'],
+    ['known.days[close + 1]! <= day', 'known.days[close + 1]! < day'],
   ])
   return copy
 }
+
+/** Gives each operation the entry of the cash it moved, as the gesture that records it does. */
+const WITH_THEIR_CASH = `
+  update ledger.cash_entry e set happened_on = o.operated_on from investment_operation o where o.cash_entry_id = e.id;
+  with entry as materialized (
+    select id as operation_id, gen_random_uuid() as id, user_id, account_id, operated_on,
+           case when type in ('sell', 'dividend') then amount else -amount end as amount
+    from investment_operation where cash_entry_id is null
+  ), recorded as (
+    insert into ledger.cash_entry (id, user_id, account_id, happened_on, amount)
+    select id, user_id, account_id, operated_on, amount from entry
+  )
+  update investment_operation o set cash_entry_id = entry.id from entry where entry.operation_id = o.id`
 
 test('what is held computed otherwise stops the delivery, though no row moves', async () => {
   const { trade, day } = await heldInTheDemo()
@@ -597,6 +631,7 @@ test('what is held computed otherwise stops the delivery, though no row moves', 
      select user_id, account_id, 'fee', 1, '${day}' from investment_operation where id = '${sold.id}'`,
     `insert into investment_operation (user_id, account_id, type, amount, operated_on)
      select user_id, account_id, 'fee', 2, '${day}' from investment_operation where id = '${sold.id}'`,
+    WITH_THEIR_CASH,
   )
   const { code, output, last } = await rehearse(file, { from: holdingOtherwise() })
   assert.equal(code, 1, output)
@@ -615,17 +650,23 @@ test('what is held computed otherwise stops the delivery, though no row moves', 
 /** This version of the repository, losing what it says beside the figures of a line: no row and no amount of a line moves. */
 function sayingLess() {
   const copy = branchWith('saying-less')
-  rewrite(copy, 'packages/core/src/services/investments.ts', [
-    // An asset only followed is forgotten, and the others keep no title.
-    ['return assets.map((a) => {', "return assets.filter((a) => a.name !== 'Air Liquide').map((a) => {"],
-    ['return { ...a, instrument, nature:', 'return { ...a, instrument: null, nature:'],
-    ['return await assetPricesDs(db(), userId)', 'return new Map()'],
-    // The home page adds nothing to the balances.
-    ['value: held.reduce((sum, p) => sum + Number(p.value ?? 0), 0),', 'value: 0,'],
-    ['masses: byNature(held),', 'masses: [],'],
+  rewrite(copy, 'packages/investments/src/assets.ts', [
+    // An asset only followed is forgotten, and the others keep no title and no price.
+    [
+      'return assets.map((asset) => {',
+      "return assets.filter((a) => a.name !== 'Air Liquide').map((asset) => {",
+    ],
+    ['      instrument,\n      mass:', '      instrument: null,\n      mass:'],
+    ['price: (instrumentId && quotes.get(instrumentId)?.price) ?? manualPrice', 'price: null'],
   ])
-  rewrite(copy, 'packages/core/src/db/datasources/investments.ts', [
-    ['coalesce(q.quoted_at, a.manual_priced_on::timestamptz) as priced_at', 'null::timestamptz as priced_at'],
+  rewrite(copy, 'packages/investments/src/portfolio.ts', [
+    // The home page adds nothing to the balances.
+    [
+      'return { value: amountOf(total(lines.map(({ value }) => value))), unpriced',
+      "return { value: '0.00', unpriced",
+    ],
+    ['      masses: massesOf(positions),', '      masses: [],'],
+    ['if (at) pricedAt.set(id, at)', ''],
   ])
   return copy
 }
@@ -667,6 +708,7 @@ test('a sale before its purchase and a quantity below zero, there from before, a
      select user_id, account_id, asset_id, again.type, quantity, amount, operated_on + later
      from investment_operation o cross join (values ('sell', 0), ('buy', 1)) again (type, later)
      where o.id = '${trade('ETF S&P 500', 'buy').id}'`,
+    WITH_THEIR_CASH,
   )
   const { code, output, last } = await rehearse(file)
   assert.equal(code, 0, output)
@@ -678,6 +720,7 @@ test('a sale before its purchase and a quantity below zero, there from before, a
         'Positions : identique',
         ' {2}à part, quantités négatives : 1 ligne',
         ` {4}${lineOf(unlisted)}`,
+        'Actifs, tous comptes ensemble : identique',
         'Comptes de placement : identique',
         'Opérations : identique',
         ' {2}à part, ventes avant leur achat : 1 vente',
@@ -686,6 +729,172 @@ test('a sale before its purchase and a quantity below zero, there from before, a
       ].join('\\n')}$`,
       'm',
     ),
+  )
+})
+
+/** What a check tells apart, by label: the rows it names, without the user they belong to. */
+function apartUnder(output, title) {
+  const [, rows] = new RegExp(`^${title} : .+\\n((?: {2}.*\\n)*)`, 'm').exec(output)
+  const told = {}
+  let label
+  for (const row of rows.split('\n').filter((row) => / {2}à part, | {4}/.test(row)))
+    if (row.startsWith('    ')) told[label].push(row.trim().replace(/, utilisateur \w+$/, ''))
+    else {
+      ;[, label] = /à part, (.+) : \d+ [a-zé]+$/.exec(row)
+      told[label] = []
+    }
+  return told
+}
+
+/** An identifier to tell a row by. Those of one kind come in the order of their numbers. */
+const known = (kind, n) => `${kind}0000000-0000-4000-8000-00000000000${n}`
+const [TURNED, TOGETHER, TO_COME, HALF, SHARED, LENT] = [1, 2, 3, 4, 5, 6].map((n) => known('a', n))
+
+/** Declares these assets at ten euros, and these trades: on the account, the day from today, at the moment when it matters. */
+function traded(trades) {
+  const assets = [...new Set(trades.map(({ asset }) => asset))]
+  return [
+    `insert into asset (id, user_id, name, nature, manual_price, manual_priced_on)
+     select a.id, u.id, 'Valeur ' || right(a.id::text, 1), 'other', 10, current_date - 60
+     from auth_user u, unnest(array['${assets.join("','")}']::uuid[]) a (id)`,
+    ...trades.map(
+      ({ id, asset, account, type, quantity, amount, day, at = '12:00:00' }) => `
+        insert into investment_operation (id, user_id, account_id, asset_id, type, quantity, amount, operated_on, created_at)
+        select '${id}', id, '${account}', '${asset}', '${type}', ${quantity}, ${amount}, current_date + ${day}, '2026-01-01 ${at}+00'
+        from auth_user`,
+    ),
+    WITH_THEIR_CASH,
+  ]
+}
+
+/** One of each thing the new version counts otherwise, each on rows of its own. */
+async function countedOtherwise() {
+  const { trade } = await heldInTheDemo()
+  const [pea, crypto] = ['ETF S&P 500', 'Bitcoin'].map((name) => trade(name, 'buy').account_id)
+  const trades = [
+    // One batch, whose identifiers put the sale first: it covers nothing, then what is held beside it does.
+    { asset: TURNED, type: 'sell', quantity: 5, amount: 611, day: -20, at: '09:00:00' },
+    { asset: TURNED, type: 'buy', quantity: 10, amount: 1013, day: -20, at: '09:00:00' },
+    { asset: TOGETHER, type: 'buy', quantity: 5, amount: 50, day: -30 },
+    { asset: TOGETHER, type: 'sell', quantity: 5, amount: 61, day: -20, at: '09:00:00' },
+    { asset: TOGETHER, type: 'buy', quantity: 5, amount: 70, day: -20, at: '09:00:00' },
+    { asset: TO_COME, type: 'buy', quantity: 3, amount: 33, day: 5 },
+    { asset: TO_COME, type: 'buy', quantity: 1, amount: 11, day: 30_000 },
+    // Two and a half cents are left.
+    { asset: HALF, type: 'buy', quantity: 6, amount: 0.03, day: -20 },
+    { asset: HALF, type: 'sell', quantity: 1, amount: 9, day: -19 },
+    // 3.335 on each account, at another cost.
+    { asset: SHARED, type: 'buy', quantity: 0.667, amount: 2, day: -20 },
+    { asset: SHARED, type: 'buy', quantity: 0.3335, amount: 4, day: -19, account: crypto },
+    { asset: SHARED, type: 'sell', quantity: 0.3335, amount: 3, day: -18 },
+    // Five sold three days before they are bought, which the other account has.
+    { asset: LENT, type: 'buy', quantity: 7, amount: 77, day: -14, account: crypto },
+    { asset: LENT, type: 'sell', quantity: 5, amount: 55, day: -12 },
+    { asset: LENT, type: 'buy', quantity: 5, amount: 56, day: -9 },
+  ].map((trade, n) => ({ account: pea, id: `b0000000-0000-4000-8000-0000000000${10 + n}`, ...trade }))
+  return { pea, crypto, trades, idOf: (asset, n) => trades.filter((trade) => trade.asset === asset)[n].id }
+}
+
+test('what the new version counts otherwise on purpose is named, each under its check, and the delivery goes', async () => {
+  const { pea, trades, idOf } = await countedOtherwise()
+  const [itself, ahead] = [known('c', 1), known('c', 2)]
+  const sql = connect(seeded)
+  const [{ undebited, asset, day }] = await sql`
+    select m.id as undebited, a.id as asset, (current_date - 12)::text as day
+    from ledger.movement m join ledger.card_statement s on s.id = m.card_statement_id, asset a
+    where s.debited_on is null and a.name = 'ETF Monde' limit 1`
+  await sql.end()
+  const file = await backupWith(
+    'otherwise',
+    ...traded(trades),
+    `insert into ledger.movement (id, user_id, happened_on, amount, source_account_id, target_account_id)
+     select '${itself}', id, current_date - 10, 217, '${pea}', '${pea}' from auth_user`,
+    `insert into ledger.movement (id, user_id, happened_on, amount, source_account_id, target_account_id)
+     select '${ahead}', user_id, current_date + 10, 219, id, '${pea}' from ledger.account where name = 'Compte courant'`,
+    // A current account that became an investment one while a purchase waits for its debit.
+    `update ledger.movement set source_account_id = '${pea}' where id = '${undebited}'`,
+    `update market.instrument set isin = 'IE00B4L5Y984' where id = (select instrument_id from asset where id = '${asset}')`,
+  )
+  const { code, output, last } = await rehearse(file)
+  assert.equal(code, 0, output)
+  assert.equal(last, 'Verdict : la livraison peut partir.')
+  const line = (asset, account = pea) => `compte ${account}, actif ${asset}`
+  const twenty = await dayFromNow(-20)
+  assert.deepEqual(apartUnder(output, 'Actifs'), {
+    "ISIN sans la forme d'un ISIN, qui ne se rend plus": [`actif ${asset}`],
+  })
+  const positions = apartUnder(output, 'Positions')
+  for (const rows of Object.values(positions)) rows.sort()
+  assert.deepEqual(positions, {
+    'achat compté avant la vente enregistrée avec lui': [`${line(TURNED)}, le ${twenty}`],
+    'achat et vente enregistrés ensemble, dans un ordre possible': [`${line(TOGETHER)}, le ${twenty}`],
+    'achats et ventes à venir, qui comptent le jour venu': [0, 1].map((n) => `opération ${idOf(TO_COME, n)}`),
+    'coût qui tombe sur une moitié, arrondi au-dessus': [line(HALF)],
+  })
+  const wholes = apartUnder(output, 'Actifs, tous comptes ensemble')
+  assert.deepEqual(wholes['actif sur plusieurs comptes, au coût de chacun'].sort(), [
+    `actif ${SHARED}`,
+    `actif ${LENT}`,
+  ])
+  const notPut = {
+    "virements d'un compte vers lui-même, qui n'apportent rien": [`movement ${itself}`],
+    'achats en attente de débit, qui sortent ce jour-là': [`movement ${undebited}`],
+  }
+  assert.deepEqual(apartUnder(output, 'Comptes de placement'), {
+    ...notPut,
+    'actif sur plusieurs comptes, arrondi compte par compte': [`actif ${SHARED}`],
+    'virements à venir, qui comptent le jour venu': [`movement ${ahead}`],
+  })
+  const { 'actif sur plusieurs comptes, arrondi compte par compte': rounded, ...others } = apartUnder(
+    output,
+    'Valeur par jour',
+  )
+  assert.equal(rounded.length, 1)
+  assert.match(rounded[0], new RegExp(`actif ${SHARED}.*, \\d+ jours à partir du \\d{4}-\\d{2}-\\d{2}$`))
+  assert.deepEqual(others, {
+    ...notPut,
+    'datées après le dernier jour comparé': [`opération ${idOf(TO_COME, 1)}`],
+    "vendu avant l'achat qui le couvre, ne se prend plus sur un autre compte": [
+      `${line(LENT)}, 3 jours à partir du ${day}`,
+    ],
+  })
+})
+
+test('a sale that no purchase covers, of an asset on another account, stops the delivery, and euros show when asked', async () => {
+  const { pea, trades, idOf } = await countedOtherwise()
+  const left = trades.filter(({ asset, id }) => asset === SHARED || (asset === LENT && id !== idOf(LENT, 2)))
+  const file = await backupWith('uncovered', ...traded(left))
+  const { code, output, last } = await rehearse(file, { options: ['--amounts'] })
+  assert.equal(code, 1, output)
+  assert.match(last, REFUSED)
+  assert.deepEqual(gapsUnder(output, 'Positions'), [
+    `compte ${pea}, actif ${LENT}, vendu sans aucun achat qui le couvre, et l'actif est aussi sur un autre compte`,
+  ])
+  for (const title of ['Comptes de placement', 'Valeur par jour', 'Opérations'])
+    assert.match(output, new RegExp(`^${title} : identique$`, 'm'))
+  assert.match(output, /^Cette sortie porte des montants : ne la publie pas\.$/m)
+  const euros = output.split('\n').filter((row) => row.includes('€'))
+  assert.ok(euros.length >= 2, output)
+  for (const row of euros)
+    assert.match(row, new RegExp(`actif ${SHARED}.* : [+-]\\d+\\.\\d{2} €, utilisateur \\w+$`))
+  assertSaysNothing(output.replaceAll(/ : [+-]\d+\.\d{2} €/g, ''))
+})
+
+test('a placement that buys another asset, or none, stops the delivery', async () => {
+  // The column of the commitment keeps saying what it said: only the table of the module is wrong.
+  const from = branchWith(
+    'plans',
+    `update investments.plan p set asset_id = (select id from investments.asset a where a.id <> p.asset_id order by id limit 1)
+     where commitment_id = (select min(commitment_id::text)::uuid from investments.plan);
+     delete from investments.plan where commitment_id = (select max(commitment_id::text)::uuid from investments.plan);`,
+  )
+  const { code, output, last } = await rehearse(backup, { from })
+  assert.equal(code, 1, output)
+  assert.match(last, REFUSED)
+  assert.match(output, /^Liens : identique$/m)
+  assert.match(
+    output,
+    /^Actif des versements : 2 écarts\n {2}engagement [0-9a-f-]{36}, lien vers un autre actif\n {2}engagement [0-9a-f-]{36}, lien perdu$/m,
   )
 })
 
@@ -836,12 +1045,13 @@ test('a day that changes between the two readings asks for another run, and judg
 
 test('a table the migration fills has its statistics when the branch reads it', async () => {
   const from = branchWith('filled', 'create table filled as select n from generate_series(1, 1000) n;')
-  rewrite(from, 'packages/core/src/services/investments.ts', [
+  rewrite(from, 'packages/investments/src/assets.ts', [
     [
-      'const assets = await listAssetsDs(sql, userId)',
-      `const assets = await listAssetsDs(sql, userId)
+      '  const assets = await assetsOf(sql, userId)\n  const quoted',
+      `  const assets = await assetsOf(sql, userId)
        const [filled] = await sql\`select reltuples from pg_class where oid = 'filled'::regclass\`
-       if (filled?.reltuples !== 1000) throw new Error('no statistics')`,
+       if (filled?.reltuples !== 1000) throw new Error('no statistics')
+       const quoted`,
     ],
   ])
   const { code, output } = await rehearse(backup, { from })
@@ -1010,11 +1220,11 @@ test('a backup older than the version in service is brought to it first, one alr
 
   const migrated = await backupWith(
     'migrated',
-    `insert into schema_migrations (name) values ('0040_recoveries.sql')`,
+    `insert into schema_migrations (name) values ('0041_investments.sql')`,
   )
   const refused = await rehearse(migrated)
   assert.equal(refused.code, 2, refused.output)
-  assert.match(refused.output, /^Cette sauvegarde est déjà passée par 0040_recoveries\.sql\.$/m)
+  assert.match(refused.output, /^Cette sauvegarde est déjà passée par 0041_investments\.sql\.$/m)
 })
 
 test('a server that is not the local container is refused before anything is written', async () => {
@@ -1048,7 +1258,7 @@ for (const [signal, code] of [
 
 test('nothing is left, and no output said a name or an amount', async () => {
   assert.deepEqual(await leftovers(), [])
-  assert.ok(outputs.length >= 35)
+  assert.ok(outputs.length >= 37)
   for (const output of outputs) assertSaysNothing(output)
   assert.ok(existsSync(backup), 'the backup is the person’s: it stays')
 })

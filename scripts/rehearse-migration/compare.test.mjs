@@ -164,6 +164,7 @@ const held = () => ({
       id: FUND,
       name: 'Fonds de Nora',
       nature: 'fund',
+      held: true,
       instrument: '["euronext","FR0000000001-XPAR","Fonds de Nora","FR0000000001"]',
       price: '12.00000000',
       manualPrice: null,
@@ -173,6 +174,7 @@ const held = () => ({
       id: HOUSE,
       name: 'Maison de Jules',
       nature: 'real_estate',
+      held: true,
       instrument: null,
       price: null,
       manualPrice: null,
@@ -196,6 +198,34 @@ const held = () => ({
     },
     {
       accountId: SHARES,
+      assetId: HOUSE,
+      name: 'Maison de Jules',
+      quantity: '1.00000000',
+      averageCost: '200.00000000',
+      costBasis: '200.00',
+      price: null,
+      pricedAt: null,
+      byHand: false,
+      value: null,
+      gain: null,
+      mass: 'real_estate',
+    },
+  ],
+  wholes: [
+    {
+      assetId: FUND,
+      name: 'Fonds de Nora',
+      quantity: '5.00000000',
+      averageCost: '10.00000000',
+      costBasis: '50.00',
+      price: '12.00000000',
+      pricedAt: '2026-03-02T16:30:00.000Z',
+      byHand: false,
+      value: '60.00',
+      gain: '10.00',
+      mass: 'fund',
+    },
+    {
       assetId: HOUSE,
       name: 'Maison de Jules',
       quantity: '1.00000000',
@@ -247,6 +277,9 @@ const investments = () => ({
     [SALE]: '2026-03-02 10:00:00+00',
     [FEE]: '2026-03-02 10:00:00+00',
   },
+  pricedAt: { [FUND]: '2026-03-02T16:30:00.000Z', [HOUSE]: null },
+  movements: [],
+  plans: { targets: { [RENT]: FUND }, astray: [] },
   overRule: { soldFirst: [], belowZero: [] },
 })
 
@@ -474,6 +507,25 @@ test('a claim that changes, goes, appears or takes another place is a gap, named
   })
 })
 
+test('what a placement buys lost, moved, added or of another user names its commitment', () => {
+  const changed = after()
+  const { plans } = changed.investments
+  plans.targets = { [RENT]: HOUSE, [SOFA]: FUND }
+  plans.astray = [SOFA]
+  assert.deepEqual(gapsOf(compare(before(), changed)), {
+    'Actif des versements': [
+      `engagement ${RENT}, lien vers un autre actif`,
+      `engagement ${SOFA}, lien ajouté`,
+      `engagement ${SOFA}, lié à un autre utilisateur`,
+    ],
+  })
+  plans.targets = {}
+  plans.astray = []
+  assert.deepEqual(gapsOf(compare(before(), changed)), {
+    'Actif des versements': [`engagement ${RENT}, lien perdu`],
+  })
+})
+
 test('a refund or a funding lost, added, moved to another or to another user names its movement', () => {
   for (const [title, links, elsewhere] of [
     ['Remboursements', 'refunds', 'une autre part'],
@@ -494,33 +546,33 @@ test('a refund or a funding lost, added, moved to another or to another user nam
   }
 })
 
+const HOLDING = {
+  name: ['nom', 'Fonds de Jules'],
+  quantity: ['quantité', '5.00000001'],
+  averageCost: ['coût moyen', '10.00000001'],
+  costBasis: ['coût', '50.01'],
+  price: ['cours', '12.00000001'],
+  pricedAt: ['date du cours', '2026-03-02T16:30:00.001Z'],
+  byHand: ['origine du cours', true],
+  value: ['valeur', '60.01'],
+  gain: ['gain', null],
+  mass: ['masse', 'other'],
+}
 const FIGURES = {
   Actifs: [
     ['assets', `actif ${FUND}`],
     {
       name: ['nom', 'Fonds de Jules'],
       nature: ['nature', 'other'],
+      held: ['détenu', false],
       instrument: ['titre', null],
       price: ['dernier cours', null],
       manualPrice: ['cours à la main', '12.00000000'],
       manualPricedOn: ['jour du cours à la main', '2026-03-02'],
     },
   ],
-  Positions: [
-    ['lines', `compte ${SHARES}, actif ${FUND}`],
-    {
-      name: ['nom', 'Fonds de Jules'],
-      quantity: ['quantité', '5.00000001'],
-      averageCost: ['coût moyen', '10.00000001'],
-      costBasis: ['coût', '50.01'],
-      price: ['cours', '12.00000001'],
-      pricedAt: ['date du cours', '2026-03-02T16:30:00.001Z'],
-      byHand: ['origine du cours', true],
-      value: ['valeur', '60.01'],
-      gain: ['gain', null],
-      mass: ['masse', 'other'],
-    },
-  ],
+  Positions: [['lines', `compte ${SHARES}, actif ${FUND}`], HOLDING],
+  'Actifs, tous comptes ensemble': [['wholes', `actif ${FUND}`], HOLDING],
   'Comptes de placement': [
     ['accounts', `compte ${SHARES}`],
     {
@@ -552,7 +604,7 @@ const SAYS_SOMETHING = /\d[.,]\d{2}|nora|jules|frais|equity|fund|real_estate|USD
 test('a figure of a line, of an account or of an operation that moves is a gap, named without saying it', () => {
   for (const [title, [[rows, name], figures]] of Object.entries(FIGURES)) {
     const [row] = held()[rows]
-    const told = ['id', 'operatedOn', ...(rows === 'lines' ? ['accountId', 'assetId'] : [])]
+    const told = ['id', 'operatedOn', ...(figures === HOLDING ? ['accountId', 'assetId'] : [])]
     assert.deepEqual(
       Object.keys(figures).sort(),
       Object.keys(row)
@@ -629,6 +681,7 @@ test('assets, accounts and lines shown in another order are a gap, unless one is
     ['Actifs', 'actifs', ({ assets }) => assets],
     ['Positions', 'positions', ({ lines }) => lines],
     ['Positions', 'positions, tous comptes ensemble', ({ portfolio }) => portfolio.order],
+    ['Actifs, tous comptes ensemble', 'actifs détenus', ({ wholes }) => wholes],
     ['Comptes de placement', 'comptes', ({ accounts }) => accounts],
   ]) {
     const both = [before(), after()]
@@ -1250,6 +1303,7 @@ test('an account, a curve or a person that is gone, or that appears, is a gap', 
     'Créances',
     'Actifs',
     'Positions',
+    'Actifs, tous comptes ensemble',
     'Comptes de placement',
     'Opérations',
     'Valeur par jour',
