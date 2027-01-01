@@ -357,6 +357,7 @@ function valuationDay({ day: on, cash, holdings, contributions }: ValuationPoint
   return {
     day: day(on),
     value: (value / 100).toFixed(2),
+    holdings: (cents(holdings) / 100).toFixed(2),
     contributions,
     performance: ((value - cents(contributions)) / 100).toFixed(2),
   }
