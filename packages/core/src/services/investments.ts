@@ -1,3 +1,4 @@
+import { holdingsValue as valueOfHoldings } from '@abacus/investments'
 import { correctCashEntry, deleteCashEntry, listAccounts, recordCashEntry } from '@abacus/ledger'
 import {
   type Fetcher,
@@ -691,11 +692,8 @@ export async function positions(
  * is partial rather than passing it off as whole.
  */
 export async function holdingsValue(userId: string): Promise<{ value: number; unpriced: number }> {
-  const held = await positionsDs(db(), userId)
-  return {
-    value: held.reduce((sum, p) => sum + Number(p.value ?? 0), 0),
-    unpriced: held.filter((p) => p.value === null).length,
-  }
+  const held = await valueOfHoldings(db(), userId, await currentDayOf(userId))
+  return { value: Number(held.value), unpriced: held.unpriced }
 }
 
 export interface CorrectOperationInput {
