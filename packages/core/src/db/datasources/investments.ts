@@ -96,7 +96,7 @@ export interface NewOperation {
 export async function insertOperation(tx: Executor, row: NewOperation): Promise<InvestmentOperation> {
   const [operation] = await tx<InvestmentOperation[]>`
     insert into investment_operation ${tx(compact(row))}
-    -- Every column but account_behavior, which only exists to carry a foreign key.
+    -- Every column but account_behavior, which says nothing.
     returning id, user_id, account_id, asset_id, type, quantity, amount, currency, operated_on, note, movement_id
   `
   return operation!
@@ -562,35 +562,6 @@ export async function cashEntryOf(tx: Executor, operationId: string): Promise<st
 
 export async function keepCashEntry(tx: Executor, operationId: string, cashEntryId: string): Promise<void> {
   await tx`update investment_operation set cash_entry_id = ${cashEntryId} where id = ${operationId}`
-}
-
-/**
- * Waits for the gestures that are writing operations, then makes the next ones
- * wait until the transaction ends. Reading stays open to everyone.
- */
-export async function holdOperations(tx: Executor): Promise<void> {
-  await tx`lock table investment_operation in share row exclusive mode`
-}
-
-/** An operation and its entry that say different things, or one without the other. */
-export interface CashGap {
-  userId: string
-  /** Null for an entry whose operation is gone. */
-  operationId: string | null
-  /** Null for an operation without an entry. */
-  cashEntryId: string | null
-}
-
-export async function cashGaps(tx: Executor): Promise<CashGap[]> {
-  return await tx<CashGap[]>`
-    select coalesce(o.user_id, e.user_id) as user_id, o.id as operation_id, e.id as cash_entry_id
-    from investment_operation o
-    full join ledger.cash_entry e on e.id = o.cash_entry_id
-    where (e.user_id, e.account_id, e.happened_on, e.amount) is distinct from
-          (o.user_id, o.account_id, o.operated_on,
-           case when o.type in ('sell', 'dividend') then o.amount else -o.amount end)
-    order by user_id, operation_id, cash_entry_id
-  `
 }
 
 /**

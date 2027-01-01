@@ -1,5 +1,5 @@
 import * as commitments from '@abacus/commitments'
-import { linkCommitment } from '@abacus/core/services/commitmentLinks'
+import { linkCommitment, mirrorPlan } from '@abacus/core/services/commitmentLinks'
 import { catchUpLinks } from '@abacus/core/services/movementLinks'
 import { Refusal } from '@abacus/platform'
 import { setCommitmentShares } from '@abacus/recoveries'
@@ -57,7 +57,8 @@ export const editCommitment = defineEntry({
       throw new Refusal('not_a_placement', 'Only a scheduled placement buys an asset')
     const commitment = await commitments.editCommitment(sql, userId, id, said, today)
     await throughLegacy(async () => {
-      await linkCommitment(sql, userId, id, { activityId, assetId })
+      await linkCommitment(sql, userId, id, { activityId })
+      if (assetId !== undefined) await mirrorPlan(sql, userId, id, assetId)
       if (refundShares === undefined) return
       const owed = await sharesOf(actors, refundShares ?? [])
       await catchUpLinks(sql, userId, { commitmentIds: [id] })

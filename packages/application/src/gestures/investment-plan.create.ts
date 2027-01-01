@@ -1,5 +1,5 @@
 import * as commitments from '@abacus/commitments'
-import { linkCommitment } from '@abacus/core/services/commitmentLinks'
+import { linkCommitment, mirrorPlan } from '@abacus/core/services/commitmentLinks'
 import { declareAssetIn } from '@abacus/core/services/investments'
 import * as z from 'zod'
 import { defineEntry } from '../entry.ts'
@@ -57,7 +57,8 @@ export const createInvestmentPlan = defineEntry({
     throughLegacy(async () => {
       const { id: assetId } = 'id' in asset ? asset : await declareAssetIn(sql, userId, asset)
       const plan = await commitments.createPlan(sql, userId, stated(terms), today)
-      await linkCommitment(sql, userId, plan.id, { activityId, assetId })
+      await linkCommitment(sql, userId, plan.id, { activityId })
+      await mirrorPlan(sql, userId, plan.id, assetId)
       return { commitment: shownCommitment(plan) }
     }),
 })

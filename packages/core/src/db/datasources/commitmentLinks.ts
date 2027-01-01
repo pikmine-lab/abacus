@@ -18,6 +18,26 @@ export async function commitmentLinks(
   `
 }
 
+/** What placements buy, as the column of the commitment says it, each commitment held against changes. */
+export interface PlanLink {
+  userId: string
+  commitmentId: string
+  assetId: string
+}
+
+export async function planLinks(
+  tx: Executor,
+  { userId, commitmentIds }: { userId?: string | undefined; commitmentIds?: readonly string[] | undefined },
+): Promise<PlanLink[]> {
+  return await tx<PlanLink[]>`
+    select user_id, id as commitment_id, asset_id from commitments.commitment
+    where asset_id is not null
+      ${userId === undefined ? tx`` : tx`and user_id = ${userId}`}
+      ${commitmentIds ? tx`and id = any(${[...commitmentIds]}::uuid[])` : tx``}
+    order by id for share
+  `
+}
+
 /** Writes the links given, once checked. False when the commitment is missing or someone else's. */
 export async function writeCommitmentLinks(
   tx: Executor,

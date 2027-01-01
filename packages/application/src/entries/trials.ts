@@ -30,6 +30,8 @@ export interface Owned {
   activity: string
   /** An asset nobody quotes, without any operation. */
   asset: string
+  /** A fee of an investment account of its own, with the cash it moved. */
+  operation: string
 }
 
 /**

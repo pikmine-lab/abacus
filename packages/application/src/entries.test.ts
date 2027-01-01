@@ -9,6 +9,8 @@ import { actorTrials } from './entries/actors.trials.ts'
 import { claimTrials } from './entries/claims.trials.ts'
 import { commitmentReadTrials } from './entries/commitment-reads.trials.ts'
 import { commitmentTrials } from './entries/commitments.trials.ts'
+import { investmentReadTrials } from './entries/investment-reads.trials.ts'
+import { investmentTrials } from './entries/investments.trials.ts'
 import { movementTrials } from './entries/movements.trials.ts'
 import { occurrenceTrials } from './entries/occurrences.trials.ts'
 import { shareTrials } from './entries/shares.trials.ts'
@@ -26,6 +28,8 @@ import {
   type InstrumentHit,
   type InstrumentVenue,
   instrumentVenues,
+  investmentEntries,
+  investmentReadEntries,
   movementEntries,
   occurrenceEntries,
   type Preferences,
@@ -90,6 +94,8 @@ const recordEntries = [
   ...commitmentReadEntries,
   ...shareEntries,
   ...claimEntries,
+  ...investmentEntries,
+  ...investmentReadEntries,
 ]
 const recordTrials: Trials = {
   ...accountTrials,
@@ -100,6 +106,8 @@ const recordTrials: Trials = {
   ...commitmentReadTrials,
   ...shareTrials,
   ...claimTrials,
+  ...investmentTrials,
+  ...investmentReadTrials,
 }
 const gestures = entries.filter((entry) => entry.kind === 'gesture' && !recordEntries.includes(entry))
 
@@ -114,6 +122,8 @@ test('every gesture, and every query on what a person recorded, is tried by the 
   assert.deepEqual(names(commitmentReadEntries), Object.keys(commitmentReadTrials).sort())
   assert.deepEqual(names(shareEntries), Object.keys(shareTrials).sort())
   assert.deepEqual(names(claimEntries), Object.keys(claimTrials).sort())
+  assert.deepEqual(names(investmentEntries), Object.keys(investmentTrials).sort())
+  assert.deepEqual(names(investmentReadEntries), Object.keys(investmentReadTrials).sort())
 })
 
 test('an entry reserved to its owner refuses a call without a person', async () => {
@@ -174,7 +184,13 @@ async function kept(): Promise<string[]> {
     union all
       select q::text from recoveries.advance_share_installment q
       join recoveries.advance_share h on h.id = q.share_id where h.user_id = 'first'
+    union all
+      select x::text from asset_price x
+      join asset t on t.id = x.asset_id where t.user_id = 'first'
     union all select n::text from investment_operation n where user_id = 'first'
+    union all
+      select z::text from investments.plan z
+      join commitments.commitment o on o.id = z.commitment_id where o.user_id = 'first'
     order by 1
   `
   return rows.map(({ row }) => row)
@@ -185,7 +201,8 @@ async function firstRecords(): Promise<Owned> {
   const [owned] = await db()<[Owned]>`
     with accounts as (
       insert into ledger.account (user_id, name, behavior)
-      values ('first', 'Joint', 'payment'), ('first', 'Broker', 'investment') returning id, behavior
+      values ('first', 'Joint', 'payment'), ('first', 'Broker', 'investment'), ('first', 'Savings fund', 'investment')
+      returning id, name, behavior
     ),
     actors as (
       insert into ledger.actor (user_id, name) values ('first', 'Bakery'), ('first', 'Butcher') returning id, name
@@ -229,7 +246,19 @@ async function firstRecords(): Promise<Owned> {
              case when d.kind = 'investment_plan' then t.id end
       from (values ('subscription', 'Bread'), ('financing', 'Oven'), ('investment_plan', 'Savings plan')) d (kind, label),
            accounts a, accounts i, actors b, assets t
-      where a.behavior = 'payment' and i.behavior = 'investment' and b.name = 'Bakery' returning id, kind
+      where a.behavior = 'payment' and i.name = 'Broker' and b.name = 'Bakery' returning id, kind, asset_id
+    ),
+    bought as (
+      insert into investments.plan (commitment_id, asset_id)
+      select id, asset_id from commitments where asset_id is not null
+    ),
+    moved as (
+      insert into ledger.cash_entry (user_id, account_id, happened_on, amount)
+      select 'first', id, '2026-01-15', -2 from accounts where name = 'Savings fund' returning id, account_id
+    ),
+    operations as (
+      insert into investments.investment_operation (user_id, account_id, type, amount, operated_on, cash_entry_id)
+      select 'first', account_id, 'fee', 2, '2026-01-15', id from moved returning id
     ),
     installments as (
       insert into commitments.financing_installment (commitment_id, position, due_on, amount)
@@ -266,7 +295,7 @@ async function firstRecords(): Promise<Owned> {
       select id, reserves_commitment_id from received where reserves_commitment_id is not null
     )
     select (select id from accounts where behavior = 'payment') as account,
-           (select id from accounts where behavior = 'investment') as investment,
+           (select id from accounts where name = 'Broker') as investment,
            (select id from actors where name = 'Bakery') as actor,
            (select id from actors where name = 'Butcher') as other_actor,
            (select id from categories) as category,
@@ -282,7 +311,8 @@ async function firstRecords(): Promise<Owned> {
            (select id from received where refunds_share_id is not null) as refund,
            (select id from received where reserves_commitment_id is not null) as reserve,
            (select id from activities) as activity,
-           (select id from assets) as asset
+           (select id from assets) as asset,
+           (select id from operations) as operation
   `
   return owned
 }

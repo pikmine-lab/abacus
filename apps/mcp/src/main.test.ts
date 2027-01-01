@@ -15,9 +15,9 @@ async function empty(): Promise<void> {
   await db()`update ledger.movement set refunds_share_id = null where user_id = ${PERSON}`
   await db()`delete from recoveries.advance_share where user_id = ${PERSON}`
   await db()`delete from ledger.movement where user_id = ${PERSON}`
+  await db()`delete from investments.plan where asset_id in (select id from asset where user_id = ${PERSON})`
   await db()`delete from commitments.commitment where user_id in (${PERSON}, ${OTHER})`
-  await db()`delete from investment_operation where user_id = ${PERSON}`
-  await db()`delete from ledger.cash_entry where user_id = ${PERSON}`
+  await db()`delete from asset where user_id = ${PERSON}`
   await db()`delete from ledger.account where user_id in (${PERSON}, ${OTHER})`
   await db()`delete from ledger.actor where user_id in (${PERSON}, ${OTHER})`
   await db()`delete from auth_user where id in (${PERSON}, ${OTHER})`
@@ -57,19 +57,31 @@ async function start(
   return { listens, exitCode: server.exitCode, said }
 }
 
-test('the server answers once the operations recorded without an entry have theirs', async () => {
+test('the server answers once the asset a placement buys is known beyond its column', async () => {
   await db()`
-    with broker as (
-      insert into ledger.account (user_id, name, behavior) values (${PERSON}, 'Broker', 'investment') returning id
+    with everyday as (
+      insert into ledger.account (user_id, name, behavior) values (${PERSON}, 'Everyday', 'payment') returning id
+    ), broker as (
+      insert into ledger.account (user_id, name, behavior) values (${PERSON}, 'Broker', 'investment') returning id, behavior
+    ), asset as (
+      insert into asset (user_id, name, nature) values (${PERSON}, 'House share', 'real_estate') returning id
     )
-    insert into investment_operation (user_id, account_id, type, amount, operated_on)
-    select ${PERSON}, id, 'fee', 2, '2026-03-02' from broker
+    insert into commitments.commitment (user_id, kind, label, account_id, target_account_id, target_account_behavior,
+                                        asset_id, amount, period_unit, next_due_on)
+    select ${PERSON}, 'investment_plan', 'House', everyday.id, broker.id, broker.behavior, asset.id, 50, 'month', '2026-04-01'
+    from everyday, broker, asset
   `
+  const plans = async () =>
+    (
+      await db()`
+        select from investments.plan p
+        join commitments.commitment c on c.id = p.commitment_id and c.asset_id = p.asset_id
+        where c.user_id = ${PERSON}
+      `
+    ).length
+  assert.equal(await plans(), 0)
   assert.equal((await start()).listens, true)
-  assert.deepEqual(
-    [...(await db()`select amount from ledger.cash_entry where user_id = ${PERSON}`)],
-    [{ amount: '-2.00' }],
-  )
+  assert.equal(await plans(), 1)
 })
 
 /** A movement tied to a commitment of `owner` on its own row alone, as an image that ignores the payments writes it. */

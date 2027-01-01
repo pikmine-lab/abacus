@@ -582,6 +582,19 @@ function holdingOtherwise() {
   return copy
 }
 
+/** Gives each operation the entry of the cash it moved, as the gesture that records it does. */
+const WITH_THEIR_CASH = `
+  update ledger.cash_entry e set happened_on = o.operated_on from investment_operation o where o.cash_entry_id = e.id;
+  with entry as materialized (
+    select id as operation_id, gen_random_uuid() as id, user_id, account_id, operated_on,
+           case when type in ('sell', 'dividend') then amount else -amount end as amount
+    from investment_operation where cash_entry_id is null
+  ), recorded as (
+    insert into ledger.cash_entry (id, user_id, account_id, happened_on, amount)
+    select id, user_id, account_id, operated_on, amount from entry
+  )
+  update investment_operation o set cash_entry_id = entry.id from entry where entry.operation_id = o.id`
+
 test('what is held computed otherwise stops the delivery, though no row moves', async () => {
   const { trade, day } = await heldInTheDemo()
   const sold = trade('Bitcoin', 'sell')
@@ -591,6 +604,7 @@ test('what is held computed otherwise stops the delivery, though no row moves', 
      select user_id, account_id, 'fee', 1, '${day}' from investment_operation where id = '${sold.id}'`,
     `insert into investment_operation (user_id, account_id, type, amount, operated_on)
      select user_id, account_id, 'fee', 2, '${day}' from investment_operation where id = '${sold.id}'`,
+    WITH_THEIR_CASH,
   )
   const { code, output, last } = await rehearse(file, { from: holdingOtherwise() })
   assert.equal(code, 1, output)
@@ -619,6 +633,7 @@ test('a sale before its purchase and a quantity below zero, there from before, a
      select user_id, account_id, asset_id, again.type, quantity, amount, operated_on + later
      from investment_operation o cross join (values ('sell', 0), ('buy', 1)) again (type, later)
      where o.id = '${trade('ETF S&P 500', 'buy').id}'`,
+    WITH_THEIR_CASH,
   )
   const { code, output, last } = await rehearse(file)
   assert.equal(code, 0, output)

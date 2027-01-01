@@ -3,7 +3,7 @@ import * as ledger from '@abacus/ledger'
 import { type CalendarDate, decimalText } from '@abacus/platform'
 import { createShares, setCommitmentShares } from '@abacus/recoveries'
 import { db, type Executor } from '../src/db/client.ts'
-import { commitmentLinksOf, linkCommitment } from '../src/services/commitmentLinks.ts'
+import { commitmentLinksOf, linkCommitment, mirrorPlan } from '../src/services/commitmentLinks.ts'
 import { currentDayOf } from '../src/services/day.ts'
 import { NO_RATES } from '../src/services/fx.ts'
 import { linkOthers } from '../src/services/movementLinks.ts'
@@ -71,7 +71,7 @@ export async function createPlan(userId: string, input: NewPlan) {
   const today = await currentDayOf(userId)
   return await db().begin(async (tx) => {
     const plan = await commitments.createPlan(tx, userId, said, today)
-    await linkCommitment(tx, userId, plan.id, { assetId })
+    await mirrorPlan(tx, userId, plan.id, assetId)
     return plan
   })
 }
