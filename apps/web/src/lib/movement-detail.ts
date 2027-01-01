@@ -8,7 +8,7 @@ import {
   listActors,
   movements as movementsOf,
 } from '@abacus/application'
-import type { ClaimState, MovementKind, PeriodUnit } from '@abacus/core/domain'
+import type { ClaimState, MovementKind, PeriodUnit } from '@abacus/application/vocabulary'
 import { listActivities } from '@abacus/core/services/catalog'
 import { listInvoices } from '@abacus/core/services/invoices'
 import type { MovementDraft } from '@/components/movement-form'
@@ -152,20 +152,17 @@ export async function movementDetail(
   const accountName = new Map(accounts.map((a) => [a.id, a.name]))
   const actorName = new Map(actors.map((a) => [a.id, a.name]))
   const categoryName = new Map(categories.map((c) => [c.id, c.name]))
-  const [tied, labels, invoice] = await Promise.all([
+  const [commitments, invoice] = await Promise.all([
     // Ended ones included: an old occurrence still belongs to its commitment.
-    commitmentId
-      ? commitmentsOf(context, { activeOnly: false }).then(({ commitments }) =>
-          commitments.find((c) => c.id === commitmentId),
-        )
-      : undefined,
-    refundLabels(context, [m], actorName),
+    commitmentId ? commitmentsOf(context, { activeOnly: false }).then((read) => read.commitments) : [],
     m.invoiceId
       ? listInvoices(userId, { actorId: m.sourceActorId ?? undefined }).then((all) =>
           all.find((i) => i.id === m.invoiceId),
         )
       : undefined,
   ])
+  const tied = commitments.find((c) => c.id === commitmentId)
+  const labels = await refundLabels([m], { expenses: expense ? [expense] : [], commitments }, actorName)
 
   const counterparty = (x: MovementRead) =>
     x.kind === 'transfer'

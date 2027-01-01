@@ -1,6 +1,7 @@
 import { holdPaidBy } from '@abacus/commitments'
-import { linkMovement } from '@abacus/core/services/movementLinks'
 import * as ledger from '@abacus/ledger'
+import { Refusal } from '@abacus/platform'
+import * as recoveries from '@abacus/recoveries'
 import * as z from 'zod'
 import { defineGestureAtRates } from '../entry.ts'
 import { id, month } from '../fields.ts'
@@ -13,6 +14,8 @@ import {
   movementOutput,
   shares,
   shown,
+  takeRefunds,
+  tie,
   vat,
 } from './movement.shared.ts'
 
@@ -20,9 +23,9 @@ const { happenedOn, amount, currency, eurAmount, note, refundedBy } = movementFi
 
 /**
  * Declares a movement of money, from one source to one target, with what it is
- * tied to. The ledger keeps the movement and the actors it creates;
- * packages/core still keeps the links, and refuses what they do not allow.
- * Refused for any reason, nothing of it stays, the actors included.
+ * tied to, who owes what of it, and the incomes that paid it back: declared
+ * before, or written now when every share came back the same day. Refused for any
+ * reason, nothing of it stays, the actors included.
  */
 export const declareMovement = defineGestureAtRates({
   name: 'movement.declare',
@@ -60,8 +63,11 @@ export const declareMovement = defineGestureAtRates({
   needs: async (_, { happenedOn, currency, eurAmount, sourceAccountId, targetAccountId }) =>
     ledger.rateNeedsOf(stated({ happenedOn, currency, eurAmount, sourceAccountId, targetAccountId })),
   async run({ sql, context: { userId, today }, rates }, input) {
+    const { refundsMovementId, refundShares, refundedBy = [] } = input
     // The commitments first: whoever deletes a movement that paid one holds it, then the movement.
-    await holdPaidBy(sql, userId, [input.refundsMovementId, ...(input.refundedBy ?? [])], today)
+    const paidWith = [refundsMovementId, ...refundedBy]
+    await holdPaidBy(sql, userId, paidWith, today, [input.reservesCommitmentId])
+    await ledger.holdMovements(sql, userId, paidWith)
     const actors = actorsNamed(sql, userId)
     const movement = await ledger.declareMovement(
       sql,
@@ -83,23 +89,29 @@ export const declareMovement = defineGestureAtRates({
       }),
       rates,
     )
-    const linked = await linkMovement(
-      sql,
-      userId,
-      movement,
-      {
-        activityId: input.activityId,
-        vatAmount: typeof input.vatAmount === 'string' ? Number(input.vatAmount) : undefined,
-        invoiceId: input.invoiceId,
-        reservesCommitmentId: input.reservesCommitmentId,
-        refundsShareId: input.refundsShareId,
-        refundsMovementId: input.refundsMovementId,
-        refundShares: input.refundShares && (await actors.sharesOf(input.refundShares)),
-        refundedBy: input.refundedBy,
-        refundedNow: input.refundedNow,
-      },
-      rates,
-    )
-    return { movement: shown(movement, linked), createdActors: actors.created }
+    const owed = refundShares && (await actors.sharesOf(refundShares))
+    const links = await tie(sql, userId, movement, {
+      activityId: input.activityId,
+      vatAmount: input.vatAmount === undefined ? undefined : Number(input.vatAmount),
+      invoiceId: input.invoiceId,
+      reservesCommitmentId: input.reservesCommitmentId,
+      refundsShareId: input.refundsShareId,
+      refundsMovementId,
+    })
+    if (owed) await recoveries.setMovementShares(sql, userId, movement, owed)
+    await takeRefunds(sql, userId, movement.id, refundedBy, rates)
+    if (input.refundedNow) {
+      if (!owed?.length)
+        throw new Refusal(
+          'not_an_advance',
+          'Only an advance can be refunded on the spot: state who owes what',
+        )
+      for (const { id } of await recoveries.sharesOn(sql, userId, { movementIds: [movement.id] })) {
+        // No day is said: each refund takes that of the purchase.
+        const said = await recoveries.refundDefaults(sql, userId, id, {}, today)
+        await tie(sql, userId, await ledger.declareMovement(sql, userId, said), { refundsShareId: id })
+      }
+    }
+    return { movement: shown(movement, links), createdActors: actors.created }
   },
 })

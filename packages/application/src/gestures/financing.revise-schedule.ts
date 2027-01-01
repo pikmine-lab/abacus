@@ -1,13 +1,12 @@
 import * as commitments from '@abacus/commitments'
-import { setCommitmentSharesIn } from '@abacus/core/services/advances'
-import { releaseMovement, relinkMovement } from '@abacus/core/services/movementLinks'
 import * as ledger from '@abacus/ledger'
+import * as recoveries from '@abacus/recoveries'
 import * as z from 'zod'
 import { defineGestureAtRates, refusedWith } from '../entry.ts'
 import { amount, day, id } from '../fields.ts'
 import { MAX_INSTALLMENTS } from '../vocabulary.ts'
 import { commitmentAnswer, shownCommitment } from './commitment.shared.ts'
-import { movementBefore } from './movement.shared.ts'
+import { movementBefore, releaseMovement, tie } from './movement.shared.ts'
 
 /**
  * As wide as what may be recorded: a schedule from before they had a bound comes
@@ -50,8 +49,10 @@ export const reviseSchedule = defineGestureAtRates({
     commitments.revisionRateNeeds(sql, userId, id, installments, today),
   async run({ sql, context: { userId, today }, rates }, { id, installments }) {
     const revision = await commitments.planRevision(sql, userId, id, installments, today)
-    // By ascending id, as whoever holds several movements takes them.
-    for (const movementId of revision.removed.toSorted()) {
+    // All the movements it changes at once, by ascending id: those it deletes, and those it corrects.
+    const changed = [...revision.removed, ...revision.corrected.map(({ movementId }) => movementId)]
+    await ledger.holdMovements(sql, userId, changed, { toDelete: true })
+    for (const movementId of revision.removed) {
       await releaseMovement(sql, userId, movementId)
       await ledger.deleteMovement(sql, userId, movementId)
     }
@@ -59,11 +60,15 @@ export const reviseSchedule = defineGestureAtRates({
     for (const { movementId, edit } of revision.corrected) {
       const before = await movementBefore(sql, userId, movementId)
       const after = await ledger.correctMovement(sql, userId, movementId, edit, rates)
-      await relinkMovement(sql, userId, before, after, {}, rates)
+      await tie(sql, userId, after, {}, before)
+      // Not told what the line was: a revision changes what each one is a part of, and
+      // so what others can owe of it, even when the line itself costs the same.
+      await recoveries.setMovementShares(sql, userId, after, undefined)
+      await commitments.realignInstallment(sql, userId, after)
     }
     // Read again: a corrected movement has the last word on the line it paid.
     const financing = await commitments.commitmentOf(sql, userId, id, today)
-    await setCommitmentSharesIn(sql, userId, financing, undefined)
+    await recoveries.setCommitmentShares(sql, userId, financing, undefined, today)
     return { commitment: shownCommitment(financing) }
   },
 })

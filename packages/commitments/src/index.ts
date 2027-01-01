@@ -6,8 +6,9 @@
  *
  * - `commitmentOf` reads one commitment as it stands on a day, and refuses with
  *   `commitment_not_found` what is missing or someone else's. `commitmentsOf`
- *   reads several and leaves those out. `holdCommitment` holds one too, until
- *   the transaction ends.
+ *   reads several and leaves those out. `commitmentIdsOf` names all those of a
+ *   person, ended ones included. `holdCommitment` holds one too, until the
+ *   transaction ends.
  * - `commitmentsOnCard` counts those charged to a card, and `reassignActor`
  *   gives those of an actor to another one.
  * - declare.ts creates them, changes.ts corrects and cancels them.
@@ -38,6 +39,7 @@ export * from './occurrences.ts'
 export * from './payments.ts'
 export {
   type Commitment,
+  commitmentIdsOf,
   commitmentOf,
   commitmentsOf,
   commitmentsOnCard,

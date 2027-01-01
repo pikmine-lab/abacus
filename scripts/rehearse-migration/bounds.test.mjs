@@ -71,7 +71,7 @@ test('an amount, a rate, a day and shares are read as the database gives them', 
   assert.equal(isRefused(application, day, '2026-02-28'), false)
   assert.equal(isRefused(application, day, '20260-02-28'), true)
 
-  const shares = bound('advance_share.amount')
+  const shares = bound('recoveries.advance_share.amount')
   const share = { debtor: { id: 'a0000000-0000-4000-8000-000000000001' }, amount: '10.00' }
   assert.equal(isRefused(application, shares, [share]), false)
   assert.equal(isRefused(application, shares, [{ ...share, amount: '0.00' }]), true)
@@ -92,7 +92,7 @@ test('a commitment is read as the entries that declare one take it', () => {
   assert.equal(isRefused(application, schedule, Array(1601).fill(line)), true)
   assert.equal(isRefused(application, schedule, [{ ...line, dueOn: '20260-02-28' }]), true)
 
-  const shares = BOUNDS.findLast(({ table }) => table === 'advance_share')
+  const shares = BOUNDS.findLast(({ table }) => table === 'recoveries.advance_share')
   const share = {
     debtor: { id: 'a0000000-0000-4000-8000-000000000001' },
     amount: '10.00',
@@ -100,6 +100,28 @@ test('a commitment is read as the entries that declare one take it', () => {
   }
   assert.equal(isRefused(application, shares, [share]), false)
   assert.equal(isRefused(application, shares, [{ ...share, amount: '0.00' }]), true)
+})
+
+test('the plan of a share is read as the entry that states one takes it', () => {
+  const lines = bound('recoveries.advance_share_installment.amount')
+  const line = { dueOn: '2026-02-28', amount: '10.00' }
+  assert.equal(isRefused(application, lines, Array(1600).fill(line)), false)
+  assert.equal(isRefused(application, lines, Array(1601).fill(line)), true)
+  assert.equal(isRefused(application, lines, [{ ...line, amount: '0.00' }]), true)
+  assert.equal(isRefused(application, lines, [{ ...line, dueOn: '20260-02-28' }]), true)
+
+  const count = bound('recoveries.advance_share_installment.position')
+  assert.equal(isRefused(application, count, '1600'), false)
+  assert.equal(isRefused(application, count, '1601'), true)
+  const first = bound('recoveries.advance_share_installment.due_on')
+  assert.equal(isRefused(application, first, '2026-02-28'), false)
+  assert.equal(isRefused(application, first, '20260-02-28'), true)
+
+  // Longer than the bound, it is still read, dropped or stated anew: told apart, unless a payment is wrong too.
+  assert.equal(isLifted(application, lines, Array(1601).fill(line)), true)
+  assert.equal(isLifted(application, count, '1601'), true)
+  assert.equal(isLifted(application, lines, [...Array(1601).fill(line), { ...line, amount: '0.00' }]), false)
+  assert.equal(isLifted(application, count, '0'), false)
 })
 
 test('what a commitment held before the bounds is told apart, as long as a correction takes it back', () => {

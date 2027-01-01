@@ -3,6 +3,7 @@ import {
   cards as cardsOf,
   commitments as commitmentsOf,
   dailyBalance,
+  openClaims,
   wealthChange,
 } from '@abacus/application'
 import type { ThresholdMeasure } from '@abacus/core/domain'
@@ -12,7 +13,6 @@ import {
   isRuleAlert,
   isThresholdAlert,
 } from '@abacus/core/services/activityAlerts'
-import { openClaims } from '@abacus/core/services/advances'
 import { holdingsValue } from '@abacus/core/services/investments'
 import type { BreakdownRow } from '@abacus/core/services/reports'
 import { firstDeclaredDay, flowTotals, monthlyFlows, spendingBreakdown } from '@abacus/core/services/reports'
@@ -76,7 +76,7 @@ export default async function OverviewPage({
     monthly,
     breakdown,
     byGroup,
-    advances,
+    { claims, total: owedBack },
     { commitments: active, totals: committed, pending },
     alerts,
     cards,
@@ -90,7 +90,7 @@ export default async function OverviewPage({
     monthlyFlows(userId, shiftMonths(now, -11), now, reading),
     spendingBreakdown(userId, period.from, period.to, 'category', 'expense', reading),
     spendingBreakdown(userId, period.from, period.to, 'categoryGroup', 'expense', reading),
-    openClaims(userId),
+    openClaims(context, {}),
     commitmentsOf(context, { sort: { field: 'next', direction: 'asc' } }),
     activityAlerts(userId, now),
     cardsOf(context, {}),
@@ -163,14 +163,11 @@ export default async function OverviewPage({
   const expenseGross = Number(totals.expenseGross)
   const income = Number(totals.income)
   const saved = income - expenseNet
-  // What is owed back, not what was spent: an advance covers a share of its
-  // expense, so the claim is that share minus what already came back.
   // A statement whose debit is expected by now waits for its day to be stated,
   // which is done on the card's page: one line per card, leading there.
   const statementsDue = cards
     .map((card) => ({ card, waiting: card.pending.filter((s) => s.toValidate) }))
     .filter(({ waiting }) => waiting.length > 0)
-  const claims = advances.reduce((sum, a) => sum + a.remaining, 0)
 
   const openGap = ({ lastCheck }: (typeof accounts)[number]) => Number(lastCheck?.openGap.amount ?? 0)
   const staleChecks = accounts.filter((a) => !a.closedOn && (a.stale || openGap(a) !== 0))
@@ -291,7 +288,7 @@ export default async function OverviewPage({
 
         {(due.length > 0 ||
           staleChecks.length > 0 ||
-          claims > 0 ||
+          claims.length > 0 ||
           statementsDue.length > 0 ||
           alerts.length > 0) && (
           <ActionCard label={t('todo.label')}>
@@ -344,12 +341,12 @@ export default async function OverviewPage({
                   .join(' · ')}
               />
             )}
-            {claims > 0 && (
+            {claims.length > 0 && (
               <ActionRow
                 href="/movements?advances=open&from=overview"
                 icon={<CircleAlertIcon className="size-4 text-faint" />}
-                title={t('todo.claims', { amount: format.eur(claims, 2) })}
-                detail={t('todo.advances', { count: advances.length })}
+                title={t('todo.claims', { amount: format.eur(owedBack.amount, 2) })}
+                detail={t('todo.advances', { count: claims.length })}
               />
             )}
             {/* Nothing when nothing alerts: a line saying "aucun seuil franchi"

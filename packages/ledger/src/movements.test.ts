@@ -732,3 +732,25 @@ test('movements are held by ascending id, whatever order they are named in, and 
     await inTransaction((other) => other`select from ledger.movement where id = ${low!} for update nowait`)
   })
 })
+
+test('a movement held to be deleted waits for whoever points at it, and keeps anyone else from doing so', async () => {
+  const { id } = await declareMovement(db(), OWNER, expense())
+  const held = (tx: Executor) => holdMovements(tx, OWNER, [id], { toDelete: true })
+  // What a foreign key takes on the movement it points at.
+  const pointed = (tx: Executor) => tx`select from ledger.movement where id = ${id} for key share`
+  for (const [first, second] of [
+    [pointed, held],
+    [held, pointed],
+  ] as const) {
+    const order: string[] = []
+    await meanwhile(
+      first,
+      async (tx) => {
+        await second(tx)
+        return order.push('second')
+      },
+      async () => order.push('first over'),
+    )
+    assert.deepEqual(order, ['first over', 'second'])
+  }
+})

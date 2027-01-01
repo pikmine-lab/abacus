@@ -1,6 +1,7 @@
-import { holdPaidBy } from '@abacus/commitments'
-import { relinkMovement } from '@abacus/core/services/movementLinks'
+import { holdPaidBy, realignInstallment } from '@abacus/commitments'
+import { commitmentFedBy } from '@abacus/core/services/movementLinks'
 import * as ledger from '@abacus/ledger'
+import * as recoveries from '@abacus/recoveries'
 import * as z from 'zod'
 import { defineGestureAtRates } from '../entry.ts'
 import { id, month } from '../fields.ts'
@@ -14,6 +15,8 @@ import {
   movementOutput,
   shares,
   shown,
+  takeRefunds,
+  tie,
   vat,
 } from './movement.shared.ts'
 
@@ -62,9 +65,15 @@ export const correctMovement = defineGestureAtRates({
     return ledger.correctionRateNeeds(sql, userId, input.id, edit)
   },
   async run({ sql, context: { userId, today }, rates }, input) {
-    // The commitments first: a revised schedule holds one, then the movements that paid it.
+    // The commitments first, the one an income is or stays received for included: a revised
+    // schedule holds one, then the movements that paid it.
+    const { reservesCommitmentId: said } = input
+    const fed = said === undefined ? await commitmentFedBy(sql, userId, input.id) : said
     const paidWith = [input.id, input.refundsMovementId, ...(input.refundedBy ?? [])]
-    await holdPaidBy(sql, userId, paidWith, today)
+    await holdPaidBy(sql, userId, paidWith, today, [fed])
+    // Then all the movements at once, before anything of them is read: what an income is
+    // tied to, and what an expense is owed, stay as they are until the end.
+    await ledger.holdMovements(sql, userId, paidWith)
     const before = await movementBefore(sql, userId, input.id)
     const actors = actorsNamed(sql, userId)
     const after = await ledger.correctMovement(
@@ -88,10 +97,10 @@ export const correctMovement = defineGestureAtRates({
       }),
       rates,
     )
-    const linked = await relinkMovement(
+    const owed = input.refundShares && (await actors.sharesOf(input.refundShares))
+    const links = await tie(
       sql,
       userId,
-      before,
       after,
       {
         activityId: input.activityId,
@@ -100,11 +109,12 @@ export const correctMovement = defineGestureAtRates({
         reservesCommitmentId: input.reservesCommitmentId,
         refundsShareId: input.refundsShareId,
         refundsMovementId: input.refundsMovementId,
-        refundShares: input.refundShares && (await actors.sharesOf(input.refundShares)),
-        refundedBy: input.refundedBy,
       },
-      rates,
+      before,
     )
-    return { movement: shown(after, linked), createdActors: actors.created }
+    await recoveries.setMovementShares(sql, userId, after, owed === null ? [] : owed, before)
+    await takeRefunds(sql, userId, after.id, input.refundedBy, rates)
+    await realignInstallment(sql, userId, after)
+    return { movement: shown(after, links), createdActors: actors.created }
   },
 })

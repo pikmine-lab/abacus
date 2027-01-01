@@ -1,133 +1,224 @@
-import * as commitments from '@abacus/commitments'
-import { correctMovement, declareMovement, type LedgerMovement, type RateLookup } from '@abacus/ledger'
-import { type CalendarDate, decimalText } from '@abacus/platform'
+import { holdMovements, type LedgerMovement } from '@abacus/ledger'
+import { decimalText } from '@abacus/platform'
+import * as recoveries from '@abacus/recoveries'
 import type { Executor } from '../db/client.ts'
 import { getActor } from '../db/datasources/actors.ts'
-import { getShareForUpdate, sharesOfMovement, sharesOfMovements } from '../db/datasources/advances.ts'
 import { getActivity, soleActivityOfAccount } from '../db/datasources/catalog.ts'
 import { keepCommitments } from '../db/datasources/commitmentLinks.ts'
 import { getInvoice, paidSoFar } from '../db/datasources/invoices.ts'
 import {
-  detachFromMovement,
-  getMovement,
-  hasRefunds,
-  holdMovement,
+  commitmentFedBy,
+  detachOperation,
   type LinkFilters,
-  type ListedLinks,
-  linkedIds,
-  listedLinks,
-  type MovementLinks,
-  movementLinks,
+  linkedIds as linkedIdsDs,
+  type RecoveryGap,
+  recoveryGapsIn,
   roundedToCents,
+  type StoredLinks,
+  sharesPaidBackBy,
+  storedLinks,
   type UnpaidLink,
   unpaidCommitments,
   unpaidMovements,
   writeLinks,
 } from '../db/datasources/movements.ts'
-import type { ShareInput } from '../domain/advance.ts'
 import { DomainError, throughModule } from '../domain/errors.ts'
-import type { Activity, Invoice, Movement, ShareState } from '../domain/types.ts'
-import { refundShareFor, setMovementSharesIn } from './advances.ts'
-import { currentDayOf } from './day.ts'
-import { NO_RATES } from './fx.ts'
+import type { Activity, Invoice } from '../domain/types.ts'
 
 /**
- * What a movement is tied to and the ledger knows nothing of: the activity it
- * belongs to and the VAT inside it, the invoice it pays, the commitment it is
- * an occurrence of or was received for, the share it refunds and those it
- * carries.
+ * What a movement is tied to that no module owns yet: the activity it belongs to
+ * and the VAT inside it, the invoice it pays, the commitment it is an occurrence
+ * of, on the column that the payments of the module double.
  *
  * The ledger writes the movement first, and its links are checked against it
  * as it then is, in the transaction of the gesture: a refusal leaves neither.
  * So a correction may change both at once in ways either alone would refuse,
  * such as lowering an amount together with the VAT inside it. The database
  * checks none of these rules.
+ *
+ * Who owes what, and what an income pays back or was received for, belong to the
+ * module of the recoveries, which checks and records them. Two columns of the
+ * movement still say the second, for what reads them there: mirrorRecovery writes
+ * them in the same transaction, and catchUpLinks brings the module what an image
+ * that knows only those columns wrote there.
  */
-export interface DeclaredLinks {
-  /** Omitted: inherited (see activityOf). Explicit null: none. */
+export type { LinkFilters, RecoveryGap, StoredLinks }
+
+/** All the columns of a movement say: these links, and those the module of the recoveries records. */
+export type MovementLinks = StoredLinks & recoveries.IncomeLinks
+
+/** What is said of them. Absent on a declaration, the activity is inherited; on a correction, each is kept. */
+export interface OtherLinks {
   activityId?: string | null | undefined
   /** The VAT inside the amount, never on top of it. */
-  vatAmount?: number | undefined
-  invoiceId?: string | undefined
-  commitmentId?: string | undefined
-  reservesCommitmentId?: string | undefined
-  /** The share this income pays back, or the expense whose share it is. */
-  refundsShareId?: string | undefined
-  refundsMovementId?: string | undefined
-  /** Who owes what of this expense. */
-  refundShares?: ShareInput[] | undefined
-  /** The incomes, already declared, that pay this expense back. */
-  refundedBy?: string[] | undefined
-  /** Every share came back the same day: their refunds are written too. */
-  refundedNow?: boolean | undefined
-}
-
-/** What a correction says of the links: absent keeps one as it is, null takes it away. */
-export interface CorrectedLinks {
-  activityId?: string | null | undefined
   vatAmount?: number | null | undefined
   invoiceId?: string | null | undefined
-  reservesCommitmentId?: string | null | undefined
-  refundsShareId?: string | null | undefined
-  refundsMovementId?: string | null | undefined
-  refundShares?: ShareInput[] | null | undefined
-  refundedBy?: string[] | undefined
+  /** The commitment the movement pays: said once, when it is declared. */
+  commitmentId?: string | undefined
 }
-
-/** The links to check on a movement, whole. */
-type Links = Pick<
-  DeclaredLinks,
-  'activityId' | 'vatAmount' | 'invoiceId' | 'reservesCommitmentId' | 'refundsShareId' | 'refundsMovementId'
->
-
-/** The links the ledger's row carries for the modules that will own them. */
-export type { LinkFilters, MovementLinks }
-export { linkedIds }
 
 const isTransfer = (movement: LedgerMovement) => movement.kind === 'transfer'
 
 /**
- * Checks the links of a movement and gives the columns that hold them. What
- * they add up to elsewhere (paid on an invoice, back on a share) is measured
- * without this movement, which may already count there.
+ * Checks these links on a movement and gives the columns that hold them. What
+ * was paid on an invoice is measured without this movement, which may already
+ * count there.
  */
-async function resolveLinks(
-  tx: Executor,
-  userId: string,
-  movement: LedgerMovement,
-  links: Links,
-  /** On a correction: the reserve the movement fed until now. */
-  storedReserve: string | null,
-) {
-  if (movement.cardId && (links.refundsShareId || links.refundsMovementId))
-    throw new DomainError(
-      'refund_has_no_card',
-      'An advance is paid back to the account, never to the card that paid it',
-    )
-  await checkReserve(tx, userId, movement, links, storedReserve)
-  const refundsShareId = await refundShareFor(
-    tx,
-    userId,
-    {
-      sourceActorId: movement.sourceActorId ?? undefined,
-      targetAccountId: movement.targetAccountId ?? undefined,
-      amount: Number(movement.amount),
-    },
-    links,
-    movement.id,
-  )
+async function resolveOthers(tx: Executor, userId: string, movement: LedgerMovement, links: OtherLinks) {
   const invoice = links.invoiceId
     ? await checkInvoiceLink(tx, userId, movement, links.invoiceId, links.activityId)
     : null
   const activity = await activityOf(tx, userId, movement, links.activityId, invoice)
-  const vatAmount = await checkVat(tx, movement, links.vatAmount, activity)
-  return {
-    activityId: activity?.id ?? null,
-    vatAmount,
-    invoiceId: invoice?.id ?? null,
-    reservesCommitmentId: links.reservesCommitmentId ?? null,
-    refundsShareId,
-  }
+  const vatAmount = await checkVat(tx, movement, links.vatAmount ?? undefined, activity)
+  return { activityId: activity?.id ?? null, vatAmount, invoiceId: invoice?.id ?? null }
+}
+
+/** Ties a movement just declared to its activity, its VAT, the invoice and the commitment it pays. */
+export async function linkOthers(
+  tx: Executor,
+  userId: string,
+  movement: LedgerMovement,
+  links: OtherLinks,
+): Promise<StoredLinks> {
+  const columns = await resolveOthers(tx, userId, movement, links)
+  await writeLinks(tx, movement.id, { ...columns, commitmentId: links.commitmentId ?? null })
+  return await othersOf(tx, userId, movement.id)
+}
+
+/**
+ * The same once a movement is corrected. A link the correction does not name is
+ * kept, and checked against what the movement now says; the commitment it is an
+ * occurrence of is never touched. What is recorded is read here, so whoever calls
+ * holds the movement: correcting it did.
+ *
+ * A transfer drops the VAT inherited from the expense it was, and refuses one
+ * given with the correction. The activity is not inherited again from a changed
+ * actor or account: history stays stable unless it is set explicitly.
+ */
+export async function relinkOthers(
+  tx: Executor,
+  userId: string,
+  movement: LedgerMovement,
+  links: OtherLinks,
+): Promise<StoredLinks> {
+  const stored = await othersOf(tx, userId, movement.id)
+  const keptVat = isTransfer(movement) || stored.vatAmount === null ? null : Number(stored.vatAmount)
+  const columns = await resolveOthers(tx, userId, movement, {
+    activityId: links.activityId === undefined ? stored.activityId : links.activityId,
+    vatAmount: links.vatAmount === undefined ? keptVat : links.vatAmount,
+    invoiceId: links.invoiceId === undefined ? stored.invoiceId : links.invoiceId,
+  })
+  await writeLinks(tx, movement.id, columns)
+  return await othersOf(tx, userId, movement.id)
+}
+
+/** The investment operation a movement about to be deleted paid for stands without it. */
+export async function releaseOthers(tx: Executor, userId: string, movementId: string): Promise<void> {
+  await detachOperation(tx, userId, movementId)
+}
+
+/** These links of some movements, by movement; none for one that is missing or someone else's. */
+export async function otherLinksOf(
+  sql: Executor,
+  userId: string,
+  ids: readonly string[],
+): Promise<Map<string, StoredLinks>> {
+  const rows = await storedLinks(sql, userId, ids)
+  return new Map(rows.map(({ id, ...links }) => [id, links]))
+}
+
+async function othersOf(tx: Executor, userId: string, movementId: string): Promise<StoredLinks> {
+  const stored = (await otherLinksOf(tx, userId, [movementId])).get(movementId)
+  if (!stored) throw new DomainError('movement_not_found', `No movement ${movementId} for this user`)
+  return stored
+}
+
+/**
+ * Writes on a movement what the module of the recoveries has just recorded of it,
+ * in the same transaction: for what is still read on its columns, and for an image
+ * that knows nothing else. Called only when a link changed: a gesture that says
+ * nothing of one leaves the column alone, as it does the table. It goes away with
+ * the columns, after step 8 of issue #192.
+ */
+export async function mirrorRecovery(
+  tx: Executor,
+  movementId: string,
+  { refundsShareId, reservesCommitmentId }: recoveries.IncomeLinks,
+): Promise<void> {
+  await writeLinks(tx, movementId, { refundsShareId, reservesCommitmentId })
+}
+
+/**
+ * The commitment an income was received for, for a gesture to hold before the income.
+ * Writing the row of a movement twice in a transaction makes Postgres check that its
+ * commitment is still there, and wait for whoever holds it. It goes away with the
+ * columns, after step 8 of issue #192.
+ */
+export { commitmentFedBy }
+
+/** What a gesture is about to change or to count in the recoveries. */
+interface Concerned {
+  /** Their own links, and what came back on the shares owed on them or paid back by them. */
+  movementIds?: readonly (string | null | undefined)[]
+  commitmentIds?: readonly string[]
+  shareIds?: readonly (string | null | undefined)[]
+}
+
+/**
+ * Brings the module what an image that knows only the columns wrote since the last
+ * catch-up, for what a gesture is about to touch. That image serves beside this one
+ * for the time of a deployment, and the module would otherwise ignore what it
+ * recorded: a share that was paid back would be dropped, lowered or paid back
+ * again, and the first of these fails when the transaction ends, on the column that
+ * still names it.
+ *
+ * Called before the module, in the transaction of the gesture. Nothing is held nor
+ * written when nothing is missing. It goes away with the columns, after step 8 of
+ * issue #192.
+ */
+export async function catchUpLinks(
+  tx: Executor,
+  userId: string,
+  { movementIds = [], commitmentIds = [], shareIds = [] }: Concerned,
+): Promise<void> {
+  const named = (ids: readonly (string | null | undefined)[]) => ids.filter((id) => typeof id === 'string')
+  const concerned = { movementIds: named(movementIds), ids: named(shareIds) }
+  // An income that changes is counted with the other refunds of the share it already pays back.
+  concerned.ids.push(...(await sharesPaidBackBy(tx, concerned.movementIds)))
+  const shares = await recoveries.sharesOn(tx, userId, { ...concerned, commitmentIds })
+  const gaps = await recoveryGapsIn(tx, {
+    movementIds: concerned.movementIds,
+    shareIds: shares.map(({ id }) => id),
+  })
+  const own = gaps.filter((gap) => gap.userId === userId).map(({ movementId }) => movementId)
+  if (own.length === 0) return
+  await holdMovements(tx, userId, own)
+  for (const { movementId, links } of await recoveryGapsIn(tx, { movementIds: own }))
+    await throughModule(() => recoveries.restoreLinks(tx, userId, movementId, links))
+}
+
+/**
+ * The movements that filters on links keep (`among`), or those they leave out
+ * (`except`). What a movement is owed, pays back or was received for is asked to
+ * the module, and crossed here with the activity and the invoice.
+ */
+export async function linkedIds(
+  sql: Executor,
+  userId: string,
+  { advances, refundsShareIds, uncategorised, unlinked, activityId, commitmentId }: LinkFilters,
+): Promise<{ among: string[] } | { except: string[] } | null> {
+  const within = [
+    ...(advances ? [await recoveries.claimsAmong(sql, userId, advances)] : []),
+    ...(refundsShareIds ? [await recoveries.refundsAmong(sql, userId, refundsShareIds)] : []),
+  ]
+  const returned = uncategorised || unlinked ? await recoveries.returnedIncomes(sql, userId) : null
+  return await linkedIdsDs(sql, userId, {
+    within,
+    returned,
+    ...(activityId !== undefined && { activityId }),
+    ...(commitmentId !== undefined && { commitmentId }),
+    ...(unlinked !== undefined && { unlinked }),
+  })
 }
 
 /**
@@ -177,63 +268,6 @@ async function inheritedActivity(
   const actor = await getActor(tx, userId, (movement.targetActorId ?? movement.sourceActorId)!)
   const touched = (movement.sourceAccountId ?? movement.targetAccountId)!
   return actor?.activityId ?? (await soleActivityOfAccount(tx, touched)) ?? null
-}
-
-/**
- * Money received for a commitment feeds its reserve: an income, from
- * someone, into an account, for an outgoing subscription or a financing, the
- * only commitments whose occurrences are expenses to draw on. It is no refund
- * of a share and pays no invoice, each of which would count the money a second
- * time. A commitment already over has nothing left to draw: a new link to it
- * is refused, while an income linked before it ended keeps its link through
- * any correction, since that is what makes its remainder an income.
- */
-async function checkReserve(
-  tx: Executor,
-  userId: string,
-  movement: LedgerMovement,
-  links: Links,
-  stored: string | null,
-): Promise<void> {
-  if (!links.reservesCommitmentId) return
-  if (movement.cardId)
-    throw new DomainError(
-      'reserve_has_no_card',
-      'Money received for a commitment lands on an account, never on a card',
-    )
-  if (movement.kind !== 'income')
-    throw new DomainError(
-      'reserve_is_income',
-      'Only an income is received for a commitment: money coming from someone into one of your accounts',
-    )
-  if (links.refundsShareId || links.refundsMovementId)
-    throw new DomainError(
-      'reserve_or_refund',
-      'An income either pays back a share or feeds a commitment’s reserve, never both',
-    )
-  if (links.invoiceId)
-    throw new DomainError(
-      'reserve_has_no_invoice',
-      'An income paying an invoice is earned: it does not feed a commitment’s reserve',
-    )
-  // The account it hits is not read here, so any day gives the same answer.
-  const { reservesCommitmentId } = links
-  const commitment = await throughModule(() =>
-    commitments.commitmentOf(tx, userId, reservesCommitmentId, movement.happenedOn),
-  )
-  const drawable =
-    commitment.kind === 'financing' ||
-    (commitment.kind === 'subscription' && commitment.direction === 'outgoing')
-  if (!drawable)
-    throw new DomainError(
-      'reserve_needs_expense',
-      'Only an outgoing subscription or a financing has occurrences to draw on a reserve',
-    )
-  if (links.reservesCommitmentId !== stored && (commitment.cancelledOn || commitment.settledOn))
-    throw new DomainError(
-      'commitment_over',
-      `"${commitment.label}" is over since ${commitment.cancelledOn ?? commitment.settledOn}: nothing will draw on this money`,
-    )
 }
 
 /**
@@ -313,128 +347,6 @@ async function checkInvoiceLink(
 }
 
 /**
- * Ties to a movement the ledger has just declared what the person says of it:
- * its columns, then the shares it carries, then the incomes that paid it back,
- * already declared or written now.
- */
-export async function linkMovement(
-  tx: Executor,
-  userId: string,
-  movement: LedgerMovement,
-  links: DeclaredLinks,
-  rates: RateLookup = NO_RATES,
-): Promise<Movement> {
-  const columns = await resolveLinks(tx, userId, movement, links, null)
-  const linked = await writeLinks(tx, movement.id, { ...columns, commitmentId: links.commitmentId ?? null })
-  await setMovementSharesIn(tx, userId, linked, links.refundShares)
-  await takeRefunds(tx, userId, movement.id, links.refundedBy, rates)
-  if (links.refundedNow) {
-    if (!links.refundShares?.length)
-      throw new DomainError(
-        'not_an_advance',
-        'Only an advance can be refunded on the spot: state who owes what',
-      )
-    const today = await currentDayOf(userId, tx)
-    for (const share of await sharesOfMovement(tx, movement.id))
-      await writeRefund(tx, userId, share.id, today, {})
-  }
-  return movement.cardStatementId ? { ...linked, awaitingDebit: movement.awaitingDebit } : linked
-}
-
-/** Makes each of these incomes the refund of its sender's share of an expense. */
-async function takeRefunds(
-  tx: Executor,
-  userId: string,
-  movementId: string,
-  incomes: string[] | undefined,
-  rates: RateLookup,
-): Promise<void> {
-  for (const id of incomes ?? []) {
-    const before = await getMovement(tx, userId, id)
-    // Nothing of the movement changes: its rules are checked again all the same.
-    const after = await throughModule(() => correctMovement(tx, userId, id, {}, rates))
-    await relinkMovement(tx, userId, before!, after, { refundsMovementId: movementId }, rates)
-  }
-}
-
-/**
- * Settles the links of a movement the ledger has just corrected, `before`
- * being what it was. A link the correction does not name is kept, and checked
- * against what the movement now says; the commitment it is an occurrence of is
- * never touched. A transfer drops the VAT inherited from the expense it was,
- * and refuses one given with the correction.
- *
- * The stored activity is not inherited again from a changed actor or account:
- * history stays stable unless the activity is set explicitly.
- */
-export async function relinkMovement(
-  tx: Executor,
-  userId: string,
-  before: Movement,
-  after: LedgerMovement,
-  links: CorrectedLinks,
-  rates: RateLookup = NO_RATES,
-): Promise<Movement> {
-  const keptVat = isTransfer(after) || before.vatAmount === null ? undefined : Number(before.vatAmount)
-  const refund =
-    links.refundsShareId !== undefined || links.refundsMovementId !== undefined
-      ? {
-          refundsShareId: links.refundsShareId ?? undefined,
-          refundsMovementId: links.refundsMovementId ?? undefined,
-        }
-      : { refundsShareId: before.refundsShareId ?? undefined }
-  const keep = (said: string | null | undefined, stored: string | null) =>
-    (said === undefined ? stored : said) ?? undefined
-  const columns = await resolveLinks(
-    tx,
-    userId,
-    after,
-    {
-      // Explicit null keeps "no activity" from being inherited again.
-      activityId: links.activityId === undefined ? before.activityId : links.activityId,
-      vatAmount: links.vatAmount === undefined ? keptVat : (links.vatAmount ?? undefined),
-      invoiceId: keep(links.invoiceId, before.invoiceId),
-      reservesCommitmentId: keep(links.reservesCommitmentId, before.reservesCommitmentId),
-      ...refund,
-    },
-    before.reservesCommitmentId,
-  )
-  const linked = await writeLinks(tx, after.id, columns)
-  await setMovementSharesIn(
-    tx,
-    userId,
-    linked,
-    links.refundShares === null ? [] : (links.refundShares ?? undefined),
-  )
-  await takeRefunds(tx, userId, after.id, links.refundedBy, rates)
-  await throughModule(() => commitments.realignInstallment(tx, userId, after))
-  return linked
-}
-
-/**
- * Frees what is tied to a movement about to be deleted, so that nothing is left
- * to the foreign keys: its shares go with it, the investment operation it paid
- * for stands without it, and the commitment it paid no longer counts it. The
- * caller holds that commitment, and deletes several movements by ascending id.
- *
- * Refused while another movement refunds one of its shares: the refund would be
- * left pointing at nothing, and the person has to decide which of the two is
- * wrong.
- */
-export async function releaseMovement(tx: Executor, userId: string, id: string): Promise<void> {
-  const movement = await getMovement(tx, userId, id)
-  if (!movement) throw new DomainError('movement_not_found', `No movement ${id} for this user`)
-  // The movement before its payment, as the catch-up of the payments takes them.
-  // Only one that paid a commitment: whoever deletes the adjustment of a balance
-  // check holds that check first, and may not hold it yet.
-  if (movement.commitmentId) await holdMovement(tx, id)
-  if (await hasRefunds(tx, id))
-    throw new DomainError('refunded_movement', 'A refund is linked to this movement: delete the refund first')
-  await detachFromMovement(tx, id)
-  await throughModule(() => commitments.releaseMovement(tx, userId, id))
-}
-
-/**
  * The movements tied to a commitment that its module does not know they paid:
  * an image that ignores the table of the payments wrote them. Both are kept
  * until the transaction ends, so that none is deleted before its payment is
@@ -448,78 +360,32 @@ export async function unpaidLinks(tx: Executor): Promise<UnpaidLink[]> {
   return await unpaidMovements(tx, kept)
 }
 
-/** The links of these movements, by movement; none for one that is missing or someone else's. */
-export async function linksOf(
-  sql: Executor,
-  userId: string,
-  ids: readonly string[],
-): Promise<Map<string, MovementLinks>> {
-  const rows = await movementLinks(sql, userId, ids)
-  return new Map(rows.map(({ id, ...links }) => [id, links]))
+/**
+ * The incomes whose columns say something else than the tables of the recoveries:
+ * an image that knows only the columns wrote, changed or took away what they pay
+ * back or were received for.
+ */
+export async function recoveryGaps(sql: Executor): Promise<RecoveryGap[]> {
+  return await recoveryGapsIn(sql)
 }
 
 /**
- * What a page of the list says of each of its movements beside what the ledger
- * keeps: its links, what came back of an advance and who owes what of it, what
- * an occurrence drew from a reserve. Two queries, whatever the page holds.
+ * One of these incomes, held until the transaction ends for the module to be told
+ * (restoreLinks); null once nothing is left to say. The commitment is kept first,
+ * then the movement is held, the order of the gestures. What its columns say is
+ * read again after that: a gesture may have closed the gap, or deleted the
+ * movement, during the wait. A commitment named meanwhile is not kept, so that link
+ * is left out.
+ *
+ * One income a transaction: a gesture that holds one and is about to take another
+ * would wait for whoever holds them all, and be waited for.
  */
-export async function listedLinksOf(
-  sql: Executor,
-  userId: string,
-  ids: readonly string[],
-): Promise<Map<string, ListedLinks & { shares: ShareState[] }>> {
-  const rows = await listedLinks(sql, userId, ids)
-  const shares = await sharesOfMovements(
-    sql,
-    rows.map(({ id }) => id),
-  )
-  const owed = Map.groupBy(shares, ({ movementId }) => movementId)
-  return new Map(rows.map(({ id, ...links }) => [id, { ...links, shares: owed.get(id) ?? [] }]))
-}
-
-/**
- * The income that brings a share back: it lands on the account that paid,
- * comes from the person who owed it, and defaults to what they still owe. One
- * place decides that, because the web panel, the MCP and an advance refunded
- * on the spot must all write the same movement.
- */
-export async function writeRefund(
-  tx: Executor,
-  userId: string,
-  shareId: string,
-  today: CalendarDate,
-  { amount, on }: { amount?: number | undefined; on?: string | undefined },
-): Promise<Movement> {
-  const share = await getShareForUpdate(tx, userId, shareId)
-  if (!share) throw new DomainError('claim_not_found', `No share ${shareId} for this user`)
-  const owed = Number(share.amount) - Number(share.refunded)
-  const received = amount ?? Math.round(owed * 100) / 100
-  if (!(received > 0))
-    throw new DomainError('advance_settled', 'This share has already been refunded in full')
-  const advance = share.movementId ? await getMovement(tx, userId, share.movementId) : undefined
-  const targetAccountId =
-    advance?.sourceAccountId ?? (await accountOfFinancing(tx, userId, share.commitmentId!, today))
-  const income = await throughModule(() =>
-    declareMovement(tx, userId, {
-      // Paid with a deferred card, the advance is dated on its debit: the
-      // person who owed it paid back on the day of the purchase, straight to the
-      // account, never to the card.
-      happenedOn: (on ?? advance?.purchasedOn ?? advance?.happenedOn ?? today) as CalendarDate,
-      amount: decimalText(received),
-      sourceActorId: share.debtorActorId,
-      targetAccountId,
-    }),
-  )
-  return await linkMovement(tx, userId, income, { refundsShareId: share.id })
-}
-
-/** The account a financing hits on a day, which is where what is owed on its total comes back. */
-async function accountOfFinancing(
-  tx: Executor,
-  userId: string,
-  id: string,
-  on: CalendarDate,
-): Promise<string> {
-  const { accountId } = await throughModule(() => commitments.commitmentOf(tx, userId, id, on))
-  return accountId
+export async function heldGap(tx: Executor, found: RecoveryGap): Promise<RecoveryGap | null> {
+  const { userId, movementId } = found
+  const kept = found.links.reservesCommitmentId
+  if (kept) await keepCommitments(tx, [kept])
+  await holdMovements(tx, userId, [movementId])
+  const [gap] = await recoveryGapsIn(tx, { movementIds: [movementId] })
+  const named = gap?.links.reservesCommitmentId
+  return gap && (!named || named === kept) ? gap : null
 }

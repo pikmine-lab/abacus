@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import { commitmentShares } from '@abacus/core/services/advances'
 import { createActivity } from '@abacus/core/services/catalog'
 import { commitmentLinksOf } from '@abacus/core/services/commitmentLinks'
 import { closeDb, db, inTransaction } from '@abacus/platform'
+import * as recoveries from '@abacus/recoveries'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
@@ -177,7 +177,7 @@ test('others pay back a part of each installment, or of the total, or both', asy
   const named = new Map(createdActors.map(({ name, id }) => [name, id]))
   assert.deepEqual([...named.keys()], ['Sofa shop', 'Lea', 'Marc'])
   assert.deepEqual(
-    (await commitmentShares(person.userId, [commitment.id])).map((share) => [
+    (await recoveries.sharesOn(db(), person.userId, { commitmentIds: [commitment.id] })).map((share) => [
       share.debtorActorId,
       share.amount,
       share.perOccurrence,

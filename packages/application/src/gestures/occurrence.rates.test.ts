@@ -190,6 +190,23 @@ test('the share of an occurrence in dollars is the same part of the euros paid',
   )
 })
 
+test('the share of an occurrence in dollars that comes to half a cent is rounded up', async (t) => {
+  const flatmate = await createActor(person, { name: 'Flatmate' })
+  quotingToday(t)
+  const { commitment } = await createSubscription(person, {
+    ...billed,
+    label: 'Cloud',
+    amount: '10',
+    periodUnit: 'month',
+    firstDueOn: MONTHS[0]!,
+    refundShares: [{ debtor: { id: flatmate.id }, amount: '3.35' }],
+  })
+  // At 0.30, 1.005 euros: as numbers of JavaScript, 1.0049999.
+  const { movement } = await confirmOccurrence(person, { id: commitment.id, eurAmount: '3' })
+  const [share] = await db()`select amount from advance_share where movement_id = ${movement.id}`
+  assert.equal(share?.amount, '1.01')
+})
+
 test('no rate for the day refuses the confirmation, which leaves nothing', async (t) => {
   const id = await inDollars(t)
   quoting(t, () => [])

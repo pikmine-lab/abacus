@@ -20,6 +20,12 @@ export interface Owned {
   installment: string
   /** An investment plan from `account` to `investment`, which buys `asset`. */
   plan: string
+  /** What `otherActor` owes of an expense of its own, half of it paid back. */
+  share: string
+  /** The income from `otherActor` that paid back that half. */
+  refund: string
+  /** An income from `actor`, received for `commitment`. */
+  reserve: string
   /** A personal activity, open. */
   activity: string
   /** An asset nobody quotes, without any operation. */
@@ -27,7 +33,7 @@ export interface Owned {
 }
 
 /**
- * For entries.test.ts, which calls every entry of the ledger and of the commitments as someone else:
+ * For entries.test.ts, which calls every entry on what a person recorded as someone else:
  * by the name of an entry, an input it accepts from the person who owns this.
  *
  * An input that names one of these ids has to be refused as something that does

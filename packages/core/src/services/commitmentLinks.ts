@@ -25,7 +25,7 @@ export type { CommitmentLinks }
  * `asset_not_found`, in the same words for someone else's.
  *
  * A closed activity is taken: a commitment may outlive it, and it is each of
- * its occurrences that is refused once later than the closing (linkMovement).
+ * its occurrences that is refused once later than the closing (linkOthers).
  * That only a plan buys an asset is for the caller to refuse.
  */
 export async function linkCommitment(

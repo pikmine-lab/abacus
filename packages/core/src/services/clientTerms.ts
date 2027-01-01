@@ -1,16 +1,13 @@
-import * as commitments from '@abacus/commitments'
-import { actorOf } from '@abacus/ledger'
 import { compact, type Executor } from '../db/client.ts'
 import {
   actorsByIds,
   countInheritingMovements,
   getActor,
-  reassignActorReferences,
+  reassignInvoices,
   updateActorRow,
 } from '../db/datasources/actors.ts'
-import { sharedObjects } from '../db/datasources/advances.ts'
 import { getActivity } from '../db/datasources/catalog.ts'
-import { DomainError, throughModule } from '../domain/errors.ts'
+import { DomainError } from '../domain/errors.ts'
 import type { Actor } from '../domain/types.ts'
 
 /**
@@ -86,32 +83,7 @@ export async function setClientTerms(
   return { ...termsIn(actor), leftBehind }
 }
 
-/**
- * The part of a merge the ledger does not see: the shares the absorbed actor
- * owes, its commitments and its invoices go to the kept one. It comes before
- * the ledger's own merge, which deletes the absorbed actor.
- *
- * Refuses with `actor_not_found` and `merge_shares_overlap`.
- */
-export async function reassignActor(
-  tx: Executor,
-  userId: string,
-  input: { keepId: string; absorbedId: string },
-): Promise<void> {
-  const [keep, absorbed] = await throughModule(async () => [
-    await actorOf(tx, userId, input.keepId),
-    await actorOf(tx, userId, input.absorbedId),
-  ])
-  // Nothing to move: the ledger refuses this merge.
-  if (keep.id === absorbed.id) return
-  // A person owes once on one thing: two shares of the merged pair on the
-  // same expense would become one, and adding up two shares that carry
-  // their own refunds is the person's call, not the merge's.
-  if ((await sharedObjects(tx, absorbed.id, keep.id)) > 0)
-    throw new DomainError(
-      'merge_shares_overlap',
-      `"${absorbed.name}" and "${keep.name}" both owe a share of the same advance: restate it as one share before merging`,
-    )
-  await commitments.reassignActor(tx, userId, absorbed.id, keep.id)
-  await reassignActorReferences(tx, absorbed.id, keep.id)
+/** Gives the invoices issued to one actor to another, when the two turn out to be the same. */
+export async function reassignClient(tx: Executor, userId: string, from: string, to: string): Promise<void> {
+  await reassignInvoices(tx, userId, from, to)
 }

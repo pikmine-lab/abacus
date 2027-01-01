@@ -8,9 +8,8 @@ import { DomainError } from '../src/domain/errors.ts'
 import { createActivity } from '../src/services/catalog.ts'
 import { NO_RATES, readRates } from '../src/services/fx.ts'
 import { declareInvoice, settleInvoice } from '../src/services/invoices.ts'
-import { correctMovement } from '../src/services/movements.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, declareMovement, listMovements } from './ledger.ts'
+import { correctMovement, createAccount, createActor, declareMovement, listMovements } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)

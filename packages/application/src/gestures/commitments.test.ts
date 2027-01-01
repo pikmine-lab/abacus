@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, afterEach, beforeEach, mock, test } from 'node:test'
-import { commitmentShares } from '@abacus/core/services/advances'
 import { declareAsset } from '@abacus/core/services/investments'
 import { closeDb, db, inTransaction } from '@abacus/platform'
+import * as recoveries from '@abacus/recoveries'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
@@ -233,7 +233,7 @@ test('a new price keeps the day of the change, and what others pay back', async 
   assert.deepEqual(await historyOf(subscription.id), [
     { type: 'price_changed', occurredOn: '2026-06-01', amount: '90.01', currency: 'EUR' },
   ])
-  const owed = await commitmentShares(person.userId, [subscription.id])
+  const owed = await recoveries.sharesOn(db(), person.userId, { commitmentIds: [subscription.id] })
   assert.deepEqual(
     owed.map(({ amount }) => amount),
     ['40.00'],

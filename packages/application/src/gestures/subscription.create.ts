@@ -1,6 +1,6 @@
 import * as commitments from '@abacus/commitments'
-import { setCommitmentSharesIn } from '@abacus/core/services/advances'
 import { linkCommitment } from '@abacus/core/services/commitmentLinks'
+import { setCommitmentShares } from '@abacus/recoveries'
 import * as z from 'zod'
 import { defineGestureAtRates } from '../entry.ts'
 import { amount, checkNote, day, id } from '../fields.ts'
@@ -59,7 +59,7 @@ export const createSubscription = defineGestureAtRates({
     if (refundShares) {
       const owed = await actors.sharesOf(refundShares)
       const ofEach = owed.map((share) => ({ ...share, perOccurrence: true }))
-      await setCommitmentSharesIn(sql, userId, subscription, ofEach)
+      await setCommitmentShares(sql, userId, subscription, ofEach, today)
     }
     return { commitment: shownCommitment(subscription), createdActors: actors.created }
   },

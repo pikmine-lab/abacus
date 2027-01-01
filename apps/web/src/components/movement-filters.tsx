@@ -1,6 +1,6 @@
 'use client'
 
-import { ADVANCE_FILTERS } from '@abacus/core/domain/advance'
+import { ADVANCE_FILTERS } from '@abacus/application/vocabulary'
 import { ListFilterIcon, SearchIcon, XIcon } from 'lucide-react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'

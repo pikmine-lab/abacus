@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { test } from 'node:test'
 import { realInterfaces } from '../guards/real-interfaces.ts'
@@ -33,7 +33,7 @@ function teardownOn(records: object[], coverage: string | undefined, files: Reco
       },
     },
   )
-  return { status: run.status, stderr: run.stderr }
+  return { status: run.status, stderr: run.stderr, left: existsSync(folder) }
 }
 
 /** A record of everything the inventory lists and every tool, as a full run leaves it. */
@@ -76,6 +76,11 @@ test('the end of a full run fails when no case said what it entered: nothing was
   const run = teardownOn(await fullRecord(), '1', untraced)
   assert.notEqual(run.status, 0)
   assert.match(run.stderr, /personal_data_in_logs/)
+})
+
+test('the end of a run takes away the folder it was noted in, whatever it found there', () => {
+  for (const files of [LOGS, { ...LOGS, 'web.log': 'Quillembourg\n' }])
+    assert.equal(teardownOn([], undefined, files).left, false)
 })
 
 test('a server the suite serves is cut from the outside network, as the tests are', () => {

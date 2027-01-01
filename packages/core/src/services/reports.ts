@@ -1,4 +1,5 @@
 import { firstDeclaredDay as firstDeclaredDayOf } from '@abacus/ledger'
+import { netOf } from '@abacus/recoveries'
 import { db } from '../db/client.ts'
 import { listCategories as listCategoriesDs } from '../db/datasources/catalog.ts'
 import {
@@ -44,7 +45,18 @@ export async function spendingBreakdown(
   reading: Reading = 'cash',
   scope: FlowScope = {},
 ): Promise<BreakdownRow[]> {
-  return await spendingBreakdownDs(db(), userId, from, to, groupBy, kind, reading, scope)
+  const sql = db()
+  return await spendingBreakdownDs(
+    sql,
+    userId,
+    await netOf(sql, userId),
+    from,
+    to,
+    groupBy,
+    kind,
+    reading,
+    scope,
+  )
 }
 
 /**
@@ -75,9 +87,11 @@ export async function spendingByCategoryGroup(
   reading: Reading = 'cash',
   scope: FlowScope = {},
 ): Promise<BreakdownMass[]> {
+  const sql = db()
+  const cameBack = await netOf(sql, userId)
   const [rows, categories] = await Promise.all([
-    spendingBreakdownDs(db(), userId, from, to, 'category', kind, reading, scope),
-    listCategoriesDs(db(), userId),
+    spendingBreakdownDs(sql, userId, cameBack, from, to, 'category', kind, reading, scope),
+    listCategoriesDs(sql, userId),
   ])
   return foldGroups(rows, new Map(categories.map((c) => [c.id, c.groupLabel])))
 }
@@ -95,9 +109,11 @@ export async function spendingByActor(
   kind: FlowKind = 'expense',
   reading: Reading = 'cash',
 ): Promise<BreakdownMass[]> {
+  const sql = db()
+  const cameBack = await netOf(sql, userId)
   const [actors, rows] = await Promise.all([
-    spendingBreakdownDs(db(), userId, from, to, 'actor', kind, reading),
-    categoriesWithinDs(db(), userId, from, to, 'actor', kind, reading),
+    spendingBreakdownDs(sql, userId, cameBack, from, to, 'actor', kind, reading),
+    categoriesWithinDs(sql, userId, cameBack, from, to, 'actor', kind, reading),
   ])
   const within = byWithin(rows)
   return actors.map((a) => ({ ...a, categories: within.get(a.key) ?? [] }))
@@ -121,10 +137,12 @@ export async function spendingByActivity(
   kind: FlowKind = 'expense',
   reading: Reading = 'cash',
 ): Promise<ActivityMass[]> {
+  const sql = db()
+  const cameBack = await netOf(sql, userId)
   const [activities, rows, categories] = await Promise.all([
-    spendingBreakdownDs(db(), userId, from, to, 'activity', kind, reading),
-    categoriesWithinDs(db(), userId, from, to, 'activity', kind, reading),
-    listCategoriesDs(db(), userId),
+    spendingBreakdownDs(sql, userId, cameBack, from, to, 'activity', kind, reading),
+    categoriesWithinDs(sql, userId, cameBack, from, to, 'activity', kind, reading),
+    listCategoriesDs(sql, userId),
   ])
   const within = byWithin(rows)
   const groupOf = new Map(categories.map((c) => [c.id, c.groupLabel]))
@@ -182,7 +200,19 @@ export async function flowMovements(
   scope: FlowScope,
   limit: number,
 ): Promise<{ movements: FlowMovement[]; rest: FlowRest | null }> {
-  const { movements, rests } = await flowMovementsDs(db(), userId, from, to, kind, reading, scope, limit)
+  const sql = db()
+  const cameBack = await netOf(sql, userId)
+  const { movements, rests } = await flowMovementsDs(
+    sql,
+    userId,
+    cameBack,
+    from,
+    to,
+    kind,
+    reading,
+    scope,
+    limit,
+  )
   // Uncut, every row sits nowhere in particular: the place says nothing.
   const [rest] = rests
   return {
@@ -206,7 +236,8 @@ export async function flowLeaves(
   limit: number,
   per: FlowCut[],
 ): Promise<{ movements: (FlowMovement & FlowPlace)[]; rests: (FlowRest & FlowPlace)[] }> {
-  return await flowMovementsDs(db(), userId, from, to, kind, reading, {}, limit, per)
+  const sql = db()
+  return await flowMovementsDs(sql, userId, await netOf(sql, userId), from, to, kind, reading, {}, limit, per)
 }
 
 export async function flowTotals(
@@ -215,7 +246,8 @@ export async function flowTotals(
   to: string,
   reading: Reading = 'cash',
 ): Promise<FlowTotals> {
-  return await flowTotalsDs(db(), userId, from, to, reading)
+  const sql = db()
+  return await flowTotalsDs(sql, userId, await netOf(sql, userId), from, to, reading)
 }
 
 export async function monthlyFlows(
@@ -224,7 +256,8 @@ export async function monthlyFlows(
   to: string,
   reading: Reading = 'cash',
 ): Promise<MonthlyFlow[]> {
-  return await monthlyFlowsDs(db(), userId, from, to, reading)
+  const sql = db()
+  return await monthlyFlowsDs(sql, userId, await netOf(sql, userId), from, to, reading)
 }
 
 export async function firstDeclaredDay(userId: string): Promise<string | null> {

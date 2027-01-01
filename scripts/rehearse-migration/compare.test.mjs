@@ -160,6 +160,7 @@ function before() {
         ],
         commitments: commitments(),
         returned: returned(),
+        linked: {},
         nets: { [MOVEMENT]: '70.00', [FIRST]: '0.00', [SECOND]: '16.66' },
         claims: claims(),
       },
@@ -276,58 +277,6 @@ test('anything else that moves on a commitment is a gap, named by the commitment
   }
 })
 
-/** The sofa, whose second line is due before the one the contract puts first: what falls next changes. */
-function outOfOrder() {
-  const changed = after()
-  const sofa = changed.people[0].commitments[1]
-  sofa.oldestDue = { dueOn: '2026-02-20', amount: '40.00' }
-  Object.assign(sofa.progress, { nextDueOn: '2026-02-20', amount: '40.00' })
-  sofa.listed.nextDueOn = '2026-02-20'
-  sofa.monthly = '40.00'
-  return { changed, sofa }
-}
-
-test('a schedule out of order falls next on its oldest line: told apart, by the commitment', () => {
-  const { changed } = outOfOrder()
-  const checks = compare(before(), changed)
-  assert.deepEqual(gapsOf(checks), {})
-  assert.equal(isClean(checks), true)
-  for (const title of ['Coût mensuel', 'Avancement des financements', 'Ce que disent les listes'])
-    assert.match(
-      report(checks),
-      new RegExp(
-        `^${title} : identique\\n {2}à part, échéancier en désordre, .+ : 1 engagement\\n {4}engagement ${SOFA}, utilisateur user-1$`,
-        'm',
-      ),
-    )
-  assert.doesNotMatch(report(checks), /40\.00|2026/)
-})
-
-test('beside an out of order schedule, any other change is a gap', () => {
-  const changes = [
-    ['Avancement des financements', (c) => (c.progress.paid = 2)],
-    ['Avancement des financements', (c) => (c.progress.remainingDue = '66.66')],
-    ['Ce que disent les listes', (c) => (c.listed.accountId = SHARES)],
-    ['Coût mensuel', (c) => (c.monthly = '40.05')],
-    ['Réserves et couvertures', (c) => (c.coverage.covered = '33.34')],
-  ]
-  for (const [title, change] of changes) {
-    const { changed, sofa } = outOfOrder()
-    change(sofa)
-    assert.deepEqual(gapsOf(compare(before(), changed)), {
-      [title]: [`engagement ${SOFA}, utilisateur user-1`],
-    })
-  }
-  // What falls next is neither what it was, nor the oldest line.
-  const { changed, sofa } = outOfOrder()
-  sofa.oldestDue = { dueOn: '2026-02-19', amount: '40.00' }
-  assert.deepEqual(Object.keys(gapsOf(compare(before(), changed))), [
-    'Coût mensuel',
-    'Avancement des financements',
-    'Ce que disent les listes',
-  ])
-})
-
 test('a payment lost, moved to another commitment or added names its movement, a line paid by another its own', () => {
   const changes = [
     [{ commitments: {}, astray: [] }, [`movement ${PAYMENT}, lien perdu`]],
@@ -351,6 +300,7 @@ test('what came back on a movement and moves is a gap, named by the movement alo
   const changes = [
     [MOVEMENT, (p) => (p.nets[MOVEMENT] = '70.01')],
     [FIRST, (p) => delete p.nets[FIRST]],
+    [FUNDING, (p) => (p.nets[FUNDING] = '0.01')],
     [MOVEMENT, (p) => (p.returned[MOVEMENT].refunded = '20.01')],
     [FIRST, (p) => (p.returned[FIRST].drawn = '33.32')],
     [MOVEMENT, (p) => (p.returned[MOVEMENT].lastRefundedOn = '2026-03-03')],
@@ -816,14 +766,18 @@ test('the cent left in the reserve of a purchase paid out of order moves the inc
     old.people[0].commitments[1].reserve = reserve
     person.commitments[1].reserve = { ...reserve, drawn: '49.99', remaining: '0.01' }
     person.months[3].income = '5.01'
+    // The income that fed it gets that cent back.
+    person.nets[FUNDING] = '0.01'
     return { old, now, person }
   }
   const { old, now } = settled()
   assert.deepEqual(gapsOf(compare(old, now)), {})
   const further = settled()
   further.person.months[3].income = '5.03'
+  further.person.nets[FUNDING] = '0.03'
   assert.deepEqual(gapsOf(compare(further.old, further.now)), {
     'Totaux mensuels': ['2026-04 (accrual), utilisateur user-1'],
+    'Net par mouvement': [`movement ${FUNDING}, utilisateur user-1`],
   })
 })
 

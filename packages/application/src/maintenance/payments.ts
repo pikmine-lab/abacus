@@ -2,6 +2,7 @@ import { recordPayment } from '@abacus/commitments'
 import { unpaidLinks } from '@abacus/core/services/movementLinks'
 import { inTransaction, logEvent } from '@abacus/platform'
 import { catchUpCashEntries } from './cash-entries.ts'
+import { catchUpRecoveries } from './recoveries.ts'
 
 /**
  * Records which commitment each movement paid, where an image that knows only
@@ -33,4 +34,5 @@ export async function catchUpPayments(): Promise<{ created: number }> {
 export async function catchUp(): Promise<void> {
   await catchUpCashEntries()
   await catchUpPayments()
+  await catchUpRecoveries()
 }

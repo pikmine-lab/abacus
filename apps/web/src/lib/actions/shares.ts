@@ -1,7 +1,13 @@
 'use server'
 
-import { closeShare, removeShare, setShareSchedule } from '@abacus/core/services/advances'
-import { refundShare, correctMovement as unlinkRefund } from '@abacus/core/services/movements'
+import {
+  closeShare,
+  dropSharePlan,
+  planShare,
+  refundShare,
+  removeShare,
+  unlinkRefund,
+} from '@abacus/application'
 import {
   checkFields,
   errorRedirect,
@@ -12,10 +18,10 @@ import {
   period,
   refreshAll,
   refusal,
-  requireUserId,
   scheduleFrom,
   str,
 } from '@/lib/actions/shared'
+import { requestContext } from '@/lib/request-context'
 
 /**
  * Takes an income off the share it paid back, or off the reserve it fed: it
@@ -23,13 +29,9 @@ import {
  * confirmation.
  */
 export async function unlinkRefundAction(movementId: string): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   try {
-    await unlinkRefund(userId, movementId, {
-      refundsMovementId: null,
-      refundsShareId: null,
-      reservesCommitmentId: null,
-    })
+    await unlinkRefund(context, { movementId })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -42,9 +44,9 @@ export async function unlinkRefundAction(movementId: string): Promise<FormState>
  * share's own button calls it, after a confirmation that says so.
  */
 export async function removeShareAction(shareId: string): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   try {
-    await removeShare(userId, shareId)
+    await removeShare(context, { id: shareId })
   } catch (e) {
     return { error: await refusal(e) }
   }
@@ -54,14 +56,16 @@ export async function removeShareAction(shareId: string): Promise<FormState> {
 
 /**
  * "It came back": writes the income that pays a claim back. The amount is
- * editable on the way, because a refund arrives partial as often as whole.
+ * editable on the way, because a refund arrives partial as often as whole;
+ * left empty, it is all that is still owed.
  */
 export async function refundShareAction(formData: FormData): Promise<void> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const n = await numbersOf(formData)
   try {
-    await refundShare(userId, str(formData, 'shareId'), {
-      amount: opt(formData, 'amount') ? n.num('amount') : undefined,
+    await refundShare(context, {
+      id: str(formData, 'shareId'),
+      amount: n.optAmount('amount'),
       on: opt(formData, 'date'),
     })
   } catch (e) {
@@ -71,9 +75,9 @@ export async function refundShareAction(formData: FormData): Promise<void> {
 }
 
 export async function closeShareAction(formData: FormData): Promise<void> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   try {
-    await closeShare(userId, str(formData, 'shareId'))
+    await closeShare(context, { id: str(formData, 'shareId') })
   } catch (e) {
     errorRedirect(formData, await refusal(e))
   }
@@ -85,11 +89,11 @@ export async function closeShareAction(formData: FormData): Promise<void> {
  * period apart, or the lines adjusted one by one. `drop` forgets the plan.
  */
 export async function planShareAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await requireUserId()
+  const context = await requestContext()
   const n = await numbersOf(formData)
-  const shareId = str(formData, 'shareId')
+  const id = str(formData, 'shareId')
   try {
-    if (formData.get('drop') !== null) await setShareSchedule(userId, shareId, null)
+    if (formData.get('drop') !== null) await dropSharePlan(context, { id })
     else {
       const invalid = await checkFields(formData, [
         { name: 'installmentsTotal', kind: 'count' },
@@ -98,13 +102,12 @@ export async function planShareAction(_prev: FormState, formData: FormData): Pro
       if (invalid) return { fields: invalid }
       const every = period(formData)
       if (!every) return { fields: { period: await fieldError('required') } }
-      const lines = scheduleFrom(formData, n)
-      await setShareSchedule(
-        userId,
-        shareId,
+      const lines = scheduleFrom(formData, { parse: n.text })
+      await planShare(
+        context,
         lines
-          ? { lines }
-          : { count: n.num('installmentsTotal'), firstDueOn: str(formData, 'firstDueOn'), ...every },
+          ? { id, lines }
+          : { id, count: n.num('installmentsTotal'), firstDueOn: str(formData, 'firstDueOn'), ...every },
       )
     }
   } catch (e) {

@@ -1,5 +1,5 @@
 import * as commitments from '@abacus/commitments'
-import { checkSharesAfterPrice } from '@abacus/core/services/advances'
+import { checkSharesAfterPrice } from '@abacus/recoveries'
 import * as z from 'zod'
 import { defineGestureAtRates } from '../entry.ts'
 import { amount, day, id } from '../fields.ts'
@@ -28,7 +28,7 @@ export const changeCommitmentPrice = defineGestureAtRates({
   async run({ sql, context: { userId, today }, rates }, { id, effectiveOn = today, ...price }) {
     const said = stated({ ...price, effectiveOn })
     const { before, after } = await commitments.changeAmount(sql, userId, id, said, today, rates)
-    await checkSharesAfterPrice(sql, before, after)
+    await checkSharesAfterPrice(sql, userId, before, after)
     return { commitment: shownCommitment(after) }
   },
 })

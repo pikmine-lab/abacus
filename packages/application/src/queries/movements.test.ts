@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import { closeShare } from '@abacus/core/services/advances'
 import { createActivity } from '@abacus/core/services/catalog'
 import { declareInvoice } from '@abacus/core/services/invoices'
-import { refundShare } from '@abacus/core/services/movements'
+import { monthlyFlows } from '@abacus/core/services/reports'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
+  closeShare,
   confirmOccurrence,
   contextFor,
   correctMovement,
@@ -15,11 +15,13 @@ import {
   createActor,
   createCard,
   createCategory,
+  createFinancing,
   createSubscription,
   declareMovement,
   movements,
   Refusal,
   type RefusalCode,
+  refundShare,
 } from '../index.ts'
 import { assertSameQueryCount } from '../query-count.ts'
 
@@ -114,15 +116,17 @@ async function ledger(person = me) {
   const hosting = await spend('02', 2, { targetActor: { id: host.id }, activityId: freelance.id })
   const open = await spend('03', 4, { categoryId: food.id, refundShares: [owes(friend, 4)] })
   const settled = await spend('04', 8, { categoryId: food.id, refundShares: [owes(friend, 1)] })
-  const settledRefund = await refundShare(userId, await shareOf(person, settled.id), { on: '2026-03-05' })
+  const settledRefund = (
+    await refundShare(person, { id: await shareOf(person, settled.id), on: '2026-03-05' })
+  ).movement
   // Two debtors: one paid back, the other never will.
   const writtenOff = await spend('06', 16, { refundShares: [owes(friend, 2), owes(parent, 3)] }, savings.id)
   const shares = await sharesOf(person, writtenOff.id)
   const owedBy = (debtor: { id: string }) =>
     shares.find((s) => s.debtorActorId === debtor.id)?.id ?? assert.fail('owes nothing')
   const friendShare = owedBy(friend)
-  const writtenOffRefund = await refundShare(userId, friendShare, { on: '2026-03-07' })
-  await closeShare(userId, owedBy(parent))
+  const writtenOffRefund = (await refundShare(person, { id: friendShare, on: '2026-03-07' })).movement
+  await closeShare(person, { id: owedBy(parent) })
 
   const saved = await declared(person, {
     happenedOn: '2026-03-08',
@@ -163,10 +167,10 @@ async function ledger(person = me) {
   })
   const ghostSettled = await spend('14', 200, { ghost: true, refundShares: [owes(friend, 100)] })
   const ghostShare = await shareOf(person, ghostSettled.id)
-  const ghostRefund = await refundShare(userId, ghostShare, { on: '2026-03-15' })
+  const ghostRefund = (await refundShare(person, { id: ghostShare, on: '2026-03-15' })).movement
   await correctMovement(person, { id: ghostRefund.id, ghost: true })
   const ghostWrittenOff = await spend('16', 300, { ghost: true, refundShares: [owes(friend, 50)] })
-  await closeShare(userId, await shareOf(person, ghostWrittenOff.id))
+  await closeShare(person, { id: await shareOf(person, ghostWrittenOff.id) })
   const ghostWindfall = await receive('17', 500, client.id, {
     activityId: freelance.id,
     accrualMonth: '2026-02',
@@ -403,13 +407,170 @@ test('a movement says what it is tied to, what came back of it, and what it pays
   )
   const mission = await read('mission')
   assert.deepEqual([mission.accrualMonth, mission.activityId], ['2026-02', l.freelance.id])
-  assert.equal((await read('occurrence')).commitmentId, l.gym.id)
-  assert.equal((await read('forGym')).reservesCommitmentId, l.gym.id)
+  const occurrence = await read('occurrence')
+  assert.equal(occurrence.commitmentId, l.gym.id)
+  const forGym = await read('forGym')
+  assert.equal(forGym.reservesCommitmentId, l.gym.id)
+  assert.equal((await read('invoicePaid')).invoiceId !== null, true)
+  // Neither is an advance nor pays one back, and the money came after the occurrence.
+  for (const { shares, refunded, lastRefundedOn, drawn, refundsMovementId, refundsCommitmentId } of [
+    occurrence,
+    forGym,
+  ])
+    assert.deepEqual(
+      { shares, refunded, lastRefundedOn, drawn, refundsMovementId, refundsCommitmentId },
+      {
+        ...{ shares: [], refunded: null, lastRefundedOn: null, drawn: null },
+        ...{ refundsMovementId: null, refundsCommitmentId: null },
+      },
+    )
 
   // Received before it is due, the money pays the next occurrence.
   const { movement: next } = await confirmOccurrence(me, { id: l.gym.id })
   const [drawing] = (await movements(me, { ids: [next.id] })).movements
   assert.deepEqual(drawing?.drawn, eur('8.00'))
+})
+
+/** Five advances, one for each way a claim can stand, owed by two people. */
+async function claims() {
+  const account = await createAccount(me, { name: 'Checking', behavior: 'payment' })
+  const restaurant = await createActor(me, { name: 'Restaurant' })
+  const alex = await createActor(me, { name: 'Alex' })
+  const employer = await createActor(me, { name: 'Employer' })
+  const advance = (happenedOn: string, debtor: { id: string }, amount: string) =>
+    declared(me, {
+      ...{ happenedOn, amount: '80', sourceAccountId: account.id, targetActor: { id: restaurant.id } },
+      refundShares: [{ debtor: { id: debtor.id }, amount }],
+    })
+  const back = async (expense: { id: string }, on: string, amount?: number) =>
+    await refundShare(me, {
+      id: await shareOf(me, expense.id),
+      on,
+      ...(amount && { amount: String(amount) }),
+    })
+  const close = async (expense: { id: string }) => await closeShare(me, { id: await shareOf(me, expense.id) })
+
+  const open = await advance('2026-08-01', alex, '60')
+  await back(open, '2026-08-05', 20)
+  // The latest day is told whichever refund was declared last.
+  const settled = await advance('2026-08-10', employer, '40')
+  await back(settled, '2026-09-03', 25)
+  await back(settled, '2026-08-20', 15)
+  const writtenOff = await advance('2026-08-15', alex, '50')
+  await back(writtenOff, '2026-08-16', 10)
+  await close(writtenOff)
+  // Closed after it was back in full: the money came back, so it is settled.
+  const settledThenClosed = await advance('2026-09-01', employer, '30')
+  await back(settledThenClosed, '2026-09-02')
+  await close(settledThenClosed)
+  return { employer, open, settled, writtenOff, settledThenClosed }
+}
+
+const idsOf = (rows: { id: string }[]) => rows.map(({ id }) => id).sort()
+
+test('an advance says where it stands, what came back and when, and is listed with those like it', async () => {
+  const c = await claims()
+  const kept = async (advances: Filters['advances']) => (await movements(me, { advances })).movements
+  assert.deepEqual(idsOf(await kept('open')), [c.open.id])
+  assert.deepEqual(idsOf(await kept('settled')), idsOf([c.settled, c.settledThenClosed]))
+  assert.deepEqual(idsOf(await kept('written_off')), [c.writtenOff.id])
+
+  const said = new Map(
+    (await movements(me, { kind: 'expense' })).movements.map((m) => [
+      m.id,
+      [m.claimState, m.refunded, m.lastRefundedOn],
+    ]),
+  )
+  assert.deepEqual(said.get(c.open.id), ['open', eur('20.00'), '2026-08-05'])
+  assert.deepEqual(said.get(c.settled.id), ['settled', eur('40.00'), '2026-09-03'])
+  assert.deepEqual(said.get(c.writtenOff.id), ['written_off', eur('10.00'), '2026-08-16'])
+  assert.deepEqual(said.get(c.settledThenClosed.id), ['settled', eur('30.00'), '2026-09-02'])
+  // A refund is no advance: nothing came back on it.
+  for (const refund of await kept('refunds'))
+    assert.deepEqual([refund.claimState, refund.refunded, refund.lastRefundedOn], [null, null, null])
+})
+
+test('an advance is selected on the day it was paid, a refund on the day it came back', async () => {
+  const c = await claims()
+  const september = { from: '2026-09-01', to: '2026-09-30' }
+  // The advance of August 10th, back in full on September 3rd, is an August advance.
+  assert.deepEqual(idsOf((await movements(me, { ...september, advances: 'settled' })).movements), [
+    c.settledThenClosed.id,
+  ])
+  // What the employer paid back in September: both refunds landed then.
+  const refunds = await movements(me, {
+    ...{ ...september, advances: 'refunds', actorId: c.employer.id, totals: true },
+  })
+  assert.deepEqual(
+    refunds.movements.map((r) => [r.happenedOn, r.amount, r.refundsMovementId]),
+    [
+      ['2026-09-03', eur('25.00'), c.settled.id],
+      ['2026-09-02', eur('30.00'), c.settledThenClosed.id],
+    ],
+  )
+  assert.deepEqual([refunds.totals?.count, refunds.totals?.income], [2, eur('55.00')])
+})
+
+test('an installment says what came back of its own shares only, and a refund of the total names the purchase', async () => {
+  const checking = await createAccount(me, { name: 'Checking', behavior: 'payment' })
+  const shop = await createActor(me, { name: 'Shop' })
+  const lea = await createActor(me, { name: 'Lea' })
+  const { commitment: sofa } = await createFinancing(me, {
+    ...{ label: 'Sofa', actor: { id: shop.id }, accountId: checking.id },
+    ...{ installmentsTotal: 3, totalAmount: '900', firstDueOn: '2026-01-26' },
+    refundShares: [{ debtor: { id: lea.id }, amount: '300', perOccurrence: false }],
+  })
+  const installment = (await confirmOccurrence(me, { id: sofa.id })).movement
+  const refund = await declared(me, {
+    ...{ happenedOn: '2026-03-10', amount: '60', sourceActor: { id: lea.id } },
+    ...{ targetAccountId: checking.id, refundsMovementId: installment.id },
+  })
+
+  const { movements: read } = await movements(me, { ids: [installment.id, refund.id] })
+  // A part of it is covered, and nobody owes any of it: it is no advance.
+  const paid = read.find(({ id }) => id === installment.id)
+  assert.deepEqual([paid?.refunded, paid?.claimState, paid?.shares], [null, null, []])
+  const named = read.find(({ id }) => id === refund.id)
+  assert.deepEqual([named?.refundsCommitmentId, named?.refundsMovementId], [sofa.id, null])
+})
+
+test('month by month, what the list says expenses cost is the net of the analysis, the ghosts aside', async () => {
+  await ledger()
+  const [checking] = await db()<[{ id: string }]>`select id from ledger.account where name = 'Checking'`
+  const [shop] = await db()<[{ id: string }]>`select id from ledger.actor where name = 'Shop'`
+  const { commitment: oven } = await createFinancing(me, {
+    ...{ label: 'Oven', actor: { id: shop.id }, accountId: checking.id, installmentsTotal: 3 },
+    firstDueOn: '2026-05-20',
+    // The contract writes the second installment to fall first.
+    installments: [
+      { dueOn: '2026-05-20', amount: '60' },
+      { dueOn: '2026-04-20', amount: '60' },
+      { dueOn: '2026-06-20', amount: '60' },
+    ],
+  })
+  await declared(me, {
+    ...{ happenedOn: '2026-04-01', amount: '70', sourceActor: { id: shop.id } },
+    ...{ targetAccountId: checking.id, reservesCommitmentId: oven.id },
+  })
+  for (let line = 0; line < 3; line++) await confirmOccurrence(me, { id: oven.id })
+
+  const cents = (said: { amount: string } | null) => Math.round(Number(said?.amount ?? 0) * 100)
+  const listed = new Map<string, number>()
+  for (const m of (await movements(me, { kind: 'expense', limit: 500 })).movements) {
+    if (m.ghost) continue
+    const month = m.happenedOn.slice(0, 7)
+    listed.set(month, (listed.get(month) ?? 0) + cents(m.amount) - cents(m.refunded) - cents(m.drawn))
+  }
+  assert.deepEqual(
+    [...listed].sort().map(([month, net]) => [month, (net / 100).toFixed(2)]),
+    (await monthlyFlows(me.userId, '2026-03-01', '2026-06-30')).map((m) => [
+      m.month.slice(0, 7),
+      m.expenseNet,
+    ]),
+  )
+  // The money pays April, then the rest of it May: June is paid whole.
+  const drawn = (await movements(me, { commitmentId: oven.id })).movements.map((m) => m.drawn)
+  assert.deepEqual(drawn, [null, eur('10.00'), eur('60.00')])
 })
 
 test('a page at a time gives the whole selection, in its order, whatever filters and sorts it', async () => {
@@ -488,6 +649,8 @@ test('nothing of someone else is listed, counted, or told apart from what does n
     assert.deepEqual(await movements(me, { [field]: unknown, totals: true }), nothing, field)
   }
   assert.deepEqual(await movements(other, { activityId: null, categoryId: null, totals: true }), nothing)
+  for (const advances of ['open', 'settled', 'written_off', 'refunds'] as const)
+    assert.deepEqual(await movements(other, { advances, totals: true }), nothing, advances)
 
   // The place of someone else in their list is only a place in one's own.
   const mine = await movements(me, { limit: 1 })
@@ -587,4 +750,48 @@ test('the movements are read in the same number of queries however many there ar
       `
     },
   )
+
+  // The occurrences of as many commitments, each with money received for it and a refunded share.
+  await assertSameQueryCount(
+    () => movements(me, { limit: 500 }),
+    async (from, to) => {
+      await db()`
+        with numbers as (select n from generate_series(${from}::int, ${to}::int) n),
+        engaged as (
+          insert into commitments.commitment (user_id, kind, label, actor_id, account_id, amount, period_unit, next_due_on)
+          select 'first', 'subscription', 'Subscription ' || n, ${shop.id}, ${checking.id}, 10, 'month', '2026-04-01'
+          from numbers returning id
+        ),
+        paid as (
+          insert into ledger.movement (user_id, happened_on, amount, source_account_id, target_actor_id, commitment_id)
+          select 'first', '2026-03-01', 10, ${checking.id}, ${shop.id}, id from engaged returning id, commitment_id
+        ),
+        payments as (
+          insert into commitments.payment (movement_id, commitment_id) select id, commitment_id from paid
+        ),
+        owed as (
+          insert into recoveries.advance_share (user_id, movement_id, debtor_actor_id, amount)
+          select 'first', id, ${friend.id}, 5 from paid returning id
+        ),
+        received as (
+          insert into ledger.movement (user_id, happened_on, amount, source_actor_id, target_account_id,
+                                       refunds_share_id, reserves_commitment_id)
+          select 'first', '2026-02-01', 3, ${friend.id}, ${checking.id}, t.share_id, t.commitment_id
+          from (select id as share_id, null::uuid as commitment_id from owed
+                union all select null, id from engaged) t
+          returning id, refunds_share_id, reserves_commitment_id
+        ),
+        refunds as (
+          insert into recoveries.refund (movement_id, share_id)
+          select id, refunds_share_id from received where refunds_share_id is not null
+        )
+        insert into recoveries.reserve_funding (movement_id, commitment_id)
+        select id, reserves_commitment_id from received where reserves_commitment_id is not null
+      `
+    },
+  )
+  const [{ amount: _, ...last } = assert.fail('nothing listed')] = (
+    await movements(me, { from: '2026-03-01', to: '2026-03-01', unlinked: true, limit: 500 })
+  ).movements.filter((m) => m.drawn)
+  assert.deepEqual([last.refunded, last.drawn], [eur('3.00'), eur('3.00')])
 })

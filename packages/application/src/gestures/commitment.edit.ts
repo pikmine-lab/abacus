@@ -1,7 +1,8 @@
 import * as commitments from '@abacus/commitments'
-import { setCommitmentSharesIn } from '@abacus/core/services/advances'
 import { linkCommitment } from '@abacus/core/services/commitmentLinks'
+import { catchUpLinks } from '@abacus/core/services/movementLinks'
 import { Refusal } from '@abacus/platform'
+import { setCommitmentShares } from '@abacus/recoveries'
 import * as z from 'zod'
 import { defineEntry } from '../entry.ts'
 import { day, id } from '../fields.ts'
@@ -57,8 +58,10 @@ export const editCommitment = defineEntry({
     const commitment = await commitments.editCommitment(sql, userId, id, said, today)
     await throughLegacy(async () => {
       await linkCommitment(sql, userId, id, { activityId, assetId })
-      if (refundShares !== undefined)
-        await setCommitmentSharesIn(sql, userId, commitment, await sharesOf(actors, refundShares ?? []))
+      if (refundShares === undefined) return
+      const owed = await sharesOf(actors, refundShares ?? [])
+      await catchUpLinks(sql, userId, { commitmentIds: [id] })
+      await setCommitmentShares(sql, userId, commitment, owed, today)
     })
     return { commitment: shownCommitment(commitment), createdActors: actors.created }
   },

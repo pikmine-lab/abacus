@@ -1,4 +1,5 @@
-import type { Steps } from '@abacus/use-case-language'
+import assert from 'node:assert/strict'
+import type { Money, Steps } from '@abacus/use-case-language'
 import type { Locator } from 'playwright'
 import { writeLines } from './commitments.ts'
 import { gestureRefusal, moneyOf, refusalOf, typed, type WebContext } from './context.ts'
@@ -23,7 +24,7 @@ const longDate = (day: string) =>
  * gesture.
  */
 export function advancesSteps(ctx: WebContext): Partial<Steps> {
-  const { page, visit, pickDate, env } = ctx
+  const { page, visit, pickDate, settle, env } = ctx
   const claims = () => page.getByRole('region', { name: 'À récupérer' })
   const menuName = (claim: ClaimRef) =>
     'financing' in claim
@@ -117,16 +118,33 @@ export function advancesSteps(ctx: WebContext): Partial<Steps> {
     return page.getByRole('dialog', { name: 'Corriger le mouvement' })
   }
 
+  /** Fills what came back of a claim, on its line: the button that sends it. */
+  async function refunding({
+    amount,
+    on,
+    ...share
+  }: ClaimRef & { amount: Money; on: string }): Promise<Locator> {
+    const { line, menu } = await claimLine(share)
+    if (on !== env.today) {
+      await menu.click()
+      await page.getByRole('menuitem', { name: 'Revenu à une autre date…' }).click()
+      await pickDate(line, longDate(env.today), on)
+    }
+    await line.getByRole('textbox', { name: `Montant remboursé par ${share.debtor}` }).fill(typed(amount))
+    return line.getByRole('button', { name: 'Remboursé', exact: true })
+  }
+
   return {
-    async refundShare({ amount, on, ...share }) {
-      const { line, menu } = await claimLine(share)
-      if (on !== env.today) {
-        await menu.click()
-        await page.getByRole('menuitem', { name: 'Revenu à une autre date…' }).click()
-        await pickDate(line, longDate(env.today), on)
+    async refundShare(refund) {
+      await sent(await refunding(refund))
+    },
+    async refundShareTwice(refund) {
+      const refunded = await refunding(refund)
+      const answered = async () => {
+        await refunded.dblclick()
+        throw new Error(await gestureRefusal(page).innerText())
       }
-      await line.getByRole('textbox', { name: `Montant remboursé par ${share.debtor}` }).fill(typed(amount))
-      await sent(line.getByRole('button', { name: 'Remboursé', exact: true }))
+      assert.equal(await refusalOf(answered()), 'advance_settled')
     },
     async removeShare(share) {
       const panel = await correcting(share)
@@ -164,6 +182,13 @@ export function advancesSteps(ctx: WebContext): Partial<Steps> {
       }
       await sheet.getByRole('button', { name: 'Enregistrer l’échéancier' }).click()
       await sheet.waitFor({ state: 'detached' })
+    },
+    async proposeSharePlan({ count, firstDueOn, ...share }) {
+      const sheet = await planning(share)
+      await sheet.getByRole('textbox', { name: 'Nombre d’échéances' }).fill(String(count))
+      await pickDate(sheet, 'Première échéance', firstDueOn)
+      await sheet.getByRole('button', { name: 'Enregistrer l’échéancier' }).click()
+      return refusalOf(settle(sheet))
     },
     async dropSharePlan(share) {
       const sheet = await planning(share)

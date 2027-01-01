@@ -1,7 +1,5 @@
-// What the commitment screens compute, commitment by commitment, in one shape
-// whichever version reads it. A version that has the entries of the commitments
-// is read through them, one from before them through the service of
-// `packages/core`: what its own interfaces end up calling.
+// What the commitment screens compute, commitment by commitment, through the
+// entries that both versions have.
 
 /** A figure as Postgres writes it, whether a version gives a number or a text. */
 const decimal = (amount) => Number(amount).toFixed(2)
@@ -29,16 +27,14 @@ const listedOf = (commitment) => ({
   targetAccountId: commitment.targetAccountId,
 })
 
-/** The figures of these keys, read by `amountOf`. */
-const figures = (row, keys, amountOf) =>
-  Object.fromEntries(keys.map((key) => [key, decimal(amountOf(row[key]))]))
+const figures = (row, keys) => Object.fromEntries(keys.map((key) => [key, decimal(row[key].amount)]))
 
-/** What money received pays of a commitment, both versions naming its parts alike. */
-function moneyOf({ reserve, coverage }, amountOf) {
-  const covered = (part) => figures(part, ['covered', 'ahead'], amountOf)
+/** What money received pays of a commitment. */
+function moneyOf({ reserve, coverage }) {
+  const covered = (part) => figures(part, ['covered', 'ahead'])
   return {
     reserve: reserve && {
-      ...figures(reserve, ['received', 'drawn', 'remaining'], amountOf),
+      ...figures(reserve, ['received', 'drawn', 'remaining']),
       releasedOn: reserve.releasedOn,
     },
     coverage: coverage && {
@@ -46,48 +42,6 @@ function moneyOf({ reserve, coverage }, amountOf) {
       refunds: coverage.refunds && covered(coverage.refunds),
     },
   }
-}
-
-/** No source is asked: a foreign amount reads the last rate the copy holds. */
-const noHistory = async () => []
-
-async function readByService(service, { userId, today }) {
-  const pendingOf = pendingById(
-    (await service.pendingOccurrencesOn(userId, today, today)).map(({ commitment, ...occurrence }) => ({
-      ...occurrence,
-      id: commitment.id,
-    })),
-  )
-  const listed = await service.listCommitmentsWithProgress(userId, false, noHistory)
-  return listed.map((commitment) => {
-    const { id, progress, reserve, nextDueOn } = commitment
-    return {
-      id,
-      pending: pendingOf(id),
-      monthly: decimal(service.monthlyEquivalentEur(commitment)),
-      expectedBack: decimal(service.monthlyExpectedRefundEur(commitment)),
-      progress: progress && {
-        paid: progress.paidInstallments,
-        paidTotal: decimal(progress.paidTotal),
-        remainingDue: decimal(progress.remainingDue),
-        nextDueOn,
-        amount: decimal(commitment.amount),
-      },
-      ...moneyOf({ reserve, coverage: progress?.coverage ?? null }, (amount) => amount),
-      listed: listedOf(commitment),
-    }
-  })
-}
-
-/**
- * The oldest line still due of a schedule, when it is not the first one still
- * due in the order of the contract: the only case where the entries may say
- * another line falls next than the service did.
- */
-function oldestOutOfOrder(installments) {
-  const due = installments.filter(({ movementId }) => movementId === null)
-  const [oldest] = due.toSorted((a, b) => a.dueOn.localeCompare(b.dueOn) || a.position - b.position)
-  return oldest === due[0] ? null : { dueOn: oldest.dueOn, amount: decimal(oldest.amount.amount) }
 }
 
 /** What is owed of the total of a financing, and the movements that settled a line of it. */
@@ -99,7 +53,8 @@ const purchaseOf = ({ totalAmount, shares }, installments) => ({
   lines: installments.flatMap(({ movementId }) => movementId ?? []),
 })
 
-async function readByEntries({ commitments, financingSchedule }, context) {
+/** Reads the commitments of a person as this version does. */
+export async function readCommitments({ commitments, financingSchedule }, context) {
   const { commitments: listed, pending } = await commitments(context, { activeOnly: false })
   const pendingOf = pendingById(
     pending.map(({ commitmentId, amount, ...occurrence }) => ({
@@ -125,18 +80,10 @@ async function readByEntries({ commitments, financingSchedule }, context) {
         nextDueOn,
         amount: decimal(amount.amount),
       },
-      ...moneyOf(commitment, ({ amount }) => amount),
+      ...moneyOf(commitment),
       listed: listedOf(commitment),
-      oldestDue: oldestOutOfOrder(schedule.installments),
       purchase: kind === 'financing' ? purchaseOf(commitment, schedule.installments) : null,
     })
   }
   return read
-}
-
-/** Reads the commitments of a person as this version does. `load` imports one of its modules. */
-export async function commitmentsReader(application, load) {
-  if (application.commitments) return (context) => readByEntries(application, context)
-  const service = await load('packages/core/src/services/commitments.ts')
-  return (context) => readByService(service, context)
 }

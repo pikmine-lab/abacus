@@ -1,15 +1,15 @@
 import * as commitments from '@abacus/commitments'
-import { occurrenceShares } from '@abacus/core/services/advances'
 import { commitmentLinksOf } from '@abacus/core/services/commitmentLinks'
 import { recordOperationIn } from '@abacus/core/services/investments'
-import { linkMovement } from '@abacus/core/services/movementLinks'
+import { linkOthers } from '@abacus/core/services/movementLinks'
 import * as ledger from '@abacus/ledger'
+import { createShares } from '@abacus/recoveries'
 import * as z from 'zod'
 import { amountOutput, dayOutput } from '../account-output.ts'
 import { defineGestureAtRates, refusedWith } from '../entry.ts'
 import { amount, day, id } from '../fields.ts'
 import { stated } from '../stated.ts'
-import { movementOutput, shown } from './movement.shared.ts'
+import { movementOutput, NO_RECOVERY, shown } from './movement.shared.ts'
 
 /** Twelve digits before the point, what the column holds, and as many decimals as an amount may have. */
 const QUANTITY = /^\d{1,12}(\.\d{1,324})?$/
@@ -83,14 +83,14 @@ export const confirmOccurrence = defineGestureAtRates({
   async run({ sql, context: { userId, today }, rates }, { id, ...said }) {
     const occurrence = await commitments.occurrenceToConfirm(sql, userId, id, said, today)
     const { commitment } = occurrence
-    const links = (await commitmentLinksOf(sql, userId, [id])).get(id)
+    const carried = (await commitmentLinksOf(sql, userId, [id])).get(id)
     const movement = await ledger.declareMovement(sql, userId, occurrence.movement, rates)
-    const linked = await linkMovement(sql, userId, movement, {
+    const links = await linkOthers(sql, userId, movement, {
       // None is said as such: left out, it would be inherited from the account or the actor.
-      activityId: links?.activityId ?? null,
+      activityId: carried?.activityId ?? null,
       commitmentId: id,
-      refundShares: await occurrenceShares(sql, id, movement),
     })
+    await createShares(sql, userId, id, movement)
     const operation =
       commitment.kind === 'investment_plan'
         ? await recordOperationIn(
@@ -98,7 +98,7 @@ export const confirmOccurrence = defineGestureAtRates({
             userId,
             stated({
               accountId: commitment.targetAccountId!,
-              assetId: links?.assetId ?? undefined,
+              assetId: carried?.assetId ?? undefined,
               type: 'buy' as const,
               quantity: Number(said.quantity),
               amount: Number(said.investedAmount ?? movement.amount),
@@ -117,7 +117,7 @@ export const confirmOccurrence = defineGestureAtRates({
     )
     const billed = (amount: string) => ({ amount, currency: commitment.currency })
     return {
-      movement: shown(movement, linked),
+      movement: shown(movement, { ...links, ...NO_RECOVERY }),
       operation: operation && {
         quantity: operation.quantity!,
         amount: { amount: operation.amount, currency: operation.currency },

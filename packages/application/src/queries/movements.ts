@@ -1,6 +1,6 @@
-import { ADVANCE_FILTERS, claimState, shareState } from '@abacus/core/domain/advance'
-import { linkedIds, listedLinksOf } from '@abacus/core/services/movementLinks'
+import { linkedIds, otherLinksOf } from '@abacus/core/services/movementLinks'
 import * as ledger from '@abacus/ledger'
+import * as recoveries from '@abacus/recoveries'
 import * as z from 'zod'
 import { defineEntry, refusedWith } from '../entry.ts'
 import { day, id } from '../fields.ts'
@@ -8,11 +8,14 @@ import { movementOutput, shown } from '../gestures/movement.shared.ts'
 import { throughLegacy } from '../legacy.ts'
 import { stated } from '../stated.ts'
 import {
+  ADVANCE_FILTERS,
+  claimState,
   DEFAULT_MOVEMENT_SORT,
   MOVEMENT_KINDS,
   MOVEMENT_SORTS,
   type MovementSortField,
   READINGS,
+  shareState,
 } from '../vocabulary.ts'
 
 /** The most a page holds, and so the most an input names of what it lists. */
@@ -34,6 +37,15 @@ const money = z.object({ amount: z.string(), currency: z.string() })
 
 const claim = z.enum(['open', 'settled', 'written_off'])
 
+/** The links the module of the recoveries leaves out, for a movement that has none there. */
+const TIED_TO_NOTHING: recoveries.RecoveryLinks = {
+  refundsShareId: null,
+  reservesCommitmentId: null,
+  refundsMovementId: null,
+  refundsCommitmentId: null,
+  shares: [],
+}
+
 /** A movement as the list shows it: with what came back of it, what it drew, and what it pays back. */
 const listedMovement = movementOutput.extend({
   /** Who owes what of an advance, in the order they were stated; empty on anything else. */
@@ -49,7 +61,11 @@ const listedMovement = movementOutput.extend({
   ),
   /** Where an advance stands across its shares. */
   claimState: claim.nullable(),
-  /** On an advance only: what came back so far, zero included, and the day the last of it landed. */
+  /**
+   * On an advance only: what came back so far, zero included, and the day the
+   * last of it landed. An installment that nobody owes a part of has none, even
+   * when what someone paid back of the total of its financing covers it.
+   */
   refunded: money.nullable(),
   lastRefundedOn: z.string().nullable(),
   /** On an occurrence of a commitment with a reserve: what it drew from it. */
@@ -135,21 +151,28 @@ export const movements = defineEntry({
       totals ? ledger.selectionTotals(sql, userId, filters) : null,
     ])
     const ids = page.movements.map((movement) => movement.id)
-    const linksOf = await throughLegacy(() => listedLinksOf(sql, userId, ids))
+    const [others, recovered, { byMovement }] = await Promise.all([
+      throughLegacy(() => otherLinksOf(sql, userId, ids)),
+      recoveries.linksOf(sql, userId, ids),
+      // By movement, and never added up: it also gives the other occurrences of the commitments paid here.
+      recoveries.netOf(sql, userId, { movementIds: ids }),
+    ])
     const euros = (amount: string) => ({ amount, currency: 'EUR' })
     return {
       movements: page.movements.flatMap((movement) => {
-        const own = linksOf.get(movement.id)
+        const other = others.get(movement.id)
         // Deleted since the page was read.
-        if (!own) return []
-        const { shares, refunded, drawn, ...others } = own
+        if (!other) return []
+        const { shares, ...tied } = recovered.get(movement.id) ?? TIED_TO_NOTHING
+        const returned = byMovement.get(movement.id)
         const inItsCurrency = (amount: string) => ({ amount, currency: movement.currency })
         return {
-          ...shown(movement, others),
-          ...others,
-          refunded: refunded === null ? null : inItsCurrency(refunded),
-          drawn: drawn === null ? null : inItsCurrency(drawn),
-          claimState: claimState({ shares }),
+          ...shown(movement, { ...other, ...tied }),
+          ...tied,
+          refunded: shares.length > 0 ? inItsCurrency(returned?.ofShares ?? '0.00') : null,
+          lastRefundedOn: returned?.lastRefundedOn ?? null,
+          drawn: returned?.drawn ? inItsCurrency(returned.drawn) : null,
+          claimState: claimState(shares),
           shares: shares.map((share) => ({
             ...share,
             amount: inItsCurrency(share.amount),

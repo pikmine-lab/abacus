@@ -1,3 +1,5 @@
+import { rateNeedsOf } from '@abacus/ledger'
+import type { CalendarDate } from '@abacus/platform'
 import { db, type Executor } from '../db/client.ts'
 import { getActor } from '../db/datasources/actors.ts'
 import { getActivity } from '../db/datasources/catalog.ts'
@@ -13,7 +15,7 @@ import { DomainError, rethrowUnique } from '../domain/errors.ts'
 import type { Activity, Invoice, Movement } from '../domain/types.ts'
 import { currentDayOf } from './day.ts'
 import { writeAtRates } from './fx.ts'
-import { declareMovementIn, rateNeedsOf } from './movements.ts'
+import { declareMovementIn } from './movements.ts'
 
 /**
  * An invoice is what was asked of a client, recorded here after the invoicing
@@ -336,7 +338,7 @@ export async function settleInvoice(
   const happenedOn = date ?? today
   const needs = async (sql: Executor) => {
     const billed = await getInvoice(sql, userId, id)
-    return billed ? rateNeedsOf({ happenedOn, currency: billed.currency }) : []
+    return billed ? rateNeedsOf({ happenedOn: happenedOn as CalendarDate, currency: billed.currency }) : []
   }
   return await writeAtRates(needs, undefined, async (tx, rates) => {
     const invoice = await getInvoice(tx, userId, id)

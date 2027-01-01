@@ -11,6 +11,7 @@ import {
   contextFor,
   createAccount,
   createActor,
+  createCategory,
   declareMovement,
   listActors,
   Refusal,
@@ -116,4 +117,28 @@ test('someone new is created with the adjustment, or not at all', async () => {
     refusal('check_already_settled'),
   )
   assert.deepEqual(await known(), ['Unknown'])
+})
+
+test('nothing of someone else settles a gap, nor is settled', async () => {
+  await db()`
+    insert into auth_user (id, name, email, "emailVerified") values ('second', 'second', 'second@test.local', true)
+  `
+  const stranger = await contextFor('second')
+  const [mine, theirs] = [
+    await createActor(me, { name: 'Mine' }),
+    await createActor(stranger, { name: 'Theirs' }),
+  ]
+  const food = await createCategory(stranger, { name: 'Food' })
+  const { id: checkId } = await check('-60', '2026-03-31')
+  const settle = { checkId, actor: { id: mine.id } }
+  await assert.rejects(
+    settleCheckGap(stranger, { checkId, actor: { id: theirs.id } }),
+    refusal('check_not_found'),
+  )
+  await assert.rejects(
+    settleCheckGap(me, { ...settle, actor: { id: theirs.id } }),
+    refusal('actor_not_found'),
+  )
+  await assert.rejects(settleCheckGap(me, { ...settle, categoryId: food.id }), refusal('category_not_found'))
+  assert.equal((await db()`select from ledger.movement`).length, 0)
 })

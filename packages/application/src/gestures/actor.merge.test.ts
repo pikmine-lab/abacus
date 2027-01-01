@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import { openClaims } from '@abacus/core/services/advances'
 import { createActivity } from '@abacus/core/services/catalog'
 import { declareInvoice, listInvoices, settleInvoice } from '@abacus/core/services/invoices'
 import { closeDb, db, inTransaction } from '@abacus/platform'
@@ -15,6 +14,7 @@ import {
   listActors,
   mergeActors,
   movements,
+  openClaims,
   Refusal,
   type RefusalCode,
 } from '../index.ts'
@@ -123,6 +123,30 @@ test('a refused merge moves nothing', async () => {
   assert.deepEqual(await left(), before)
 })
 
+test('someone else is neither kept nor absorbed', async () => {
+  const mine = await createActor(person, { name: 'Alex' })
+  const theirs = await createActor(await contextFor('second'), { name: 'Alexandre' })
+  const account = await createAccount(person, { name: 'Main', behavior: 'payment' })
+  await createSubscription(person, {
+    label: 'Rent',
+    actor: { id: mine.id },
+    accountId: account.id,
+    amount: '900',
+    periodUnit: 'month',
+    firstDueOn: '2026-03-01',
+  })
+  for (const input of [
+    { keepId: mine.id, absorbedId: theirs.id },
+    { keepId: theirs.id, absorbedId: mine.id },
+    { keepId: '00000000-0000-4000-8000-000000000000', absorbedId: mine.id },
+  ])
+    await assert.rejects(mergeActors(person, input), refusal('actor_not_found'))
+  assert.deepEqual(
+    (await db()`select id from ledger.actor order by name`).map(({ id }) => id),
+    [mine.id, theirs.id],
+  )
+})
+
 test('a merge refused by the ledger leaves shares, commitments and invoices where they were', async () => {
   const { userId } = person
   const activity = await createActivity(userId, { name: 'Freelance', kind: 'business' })
@@ -196,6 +220,7 @@ test('two people owing on the same bill cannot be merged into one silently', asy
   )
   await bill('20', [sam], '10')
   await mergeActors(person, { keepId: lea.id, absorbedId: sam.id })
-  const owed = (await openClaims(person.userId)).filter((c) => c.share.debtorActorId === lea.id)
+  const { claims } = await openClaims(person, {})
+  const owed = claims.filter((c) => c.debtorActorId === lea.id)
   assert.equal(owed.length, 2)
 })

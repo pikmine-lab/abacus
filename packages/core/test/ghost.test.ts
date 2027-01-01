@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { correctMovement, refundShare } from '../src/services/movements.ts'
 import { flowTotals, monthlyFlows, spendingBreakdown } from '../src/services/reports.ts'
-import { seedUser, setupDb, shareOf, teardownDb, truncateAll } from './helpers.ts'
-import { createAccount, createActor, declareMovement } from './ledger.ts'
+import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
+import { correctMovement, createAccount, createActor, declareMovement, refundShare } from './ledger.ts'
 
 before(setupDb)
 beforeEach(truncateAll)
@@ -63,7 +62,7 @@ test('a refund declared a ghost stops reducing what the period cost', async () =
     targetActorId: shop.id,
     refundShares: [{ debtorActorId: colleague.id, amount: 90 }],
   })
-  const refund = await refundShare(user, await shareOf(advance.id), { on: '2026-08-15' })
+  const refund = await refundShare(user, advance.id, '2026-08-15')
   assert.equal((await flowTotals(user, '2026-08-01', '2026-08-31')).expenseNet, '30.00')
 
   await correctMovement(user, refund.id, { ghost: true })

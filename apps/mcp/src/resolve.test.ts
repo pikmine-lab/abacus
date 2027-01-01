@@ -7,6 +7,7 @@ import {
   cards,
   categories,
   commitmentNames,
+  commitments,
   confirmOccurrence,
   contextFor,
   createAccount,
@@ -15,6 +16,9 @@ import {
   createCategory,
   createFinancing,
   createSubscription,
+  editCommitment,
+  financingSchedule,
+  movements,
 } from '@abacus/application'
 import { db } from '@abacus/core/db'
 import { createActivity } from '@abacus/core/services/catalog'
@@ -248,18 +252,32 @@ test('a name no commitment bears is answered with those that run, a name two bea
 
 test('a commitment is found by its name without working out what covers it, nor asking for a rate', async () => {
   const { person } = await committed()
+  const { commitments: named } = await commitmentNames(person, {})
+  const idOf = (label: string) => named.find((c) => c.label === label)!.id
+  // What the review of the commitments reads on top of their names: what covers each, among the rest.
+  const names = await sentBy(() => commitmentNames(person, {}))
+  const review = await sentBy(() => commitments(person, { activeOnly: false }))
+  const workings = new Set(review.filter((query) => !names.includes(query)))
+  assert.ok(workings.size > 0, 'the review reads more than the names')
   await db()`delete from instrument`
-  for (const [tool, args] of [
-    ['manage_financing_schedule', { action: 'show', commitment: 'Casque' }],
-    ['update_commitment', { commitment: 'Serveur', engagedUntil: '2027-01-01' }],
-    ['list_movements', {}],
-  ] as const) {
-    const sent = await sentBy(() => call(person.userId, tool, args))
-    assert.deepEqual(
-      sent.filter((query) => /commitment_reserve|financing_coverage/.test(query)),
-      [],
-      tool,
-    )
-  }
+  const worksOut = async (work: () => Promise<unknown>) =>
+    (await sentBy(work)).filter((query) => workings.has(query)).length
+
+  const engagedUntil = '2027-01-01'
+  // Finding a commitment by its name adds nothing to what the entry behind the tool works out itself.
+  for (const [tool, args, entry] of [
+    [
+      'manage_financing_schedule',
+      { action: 'show', commitment: 'Casque' },
+      () => financingSchedule(person, { id: idOf('Casque') }),
+    ],
+    [
+      'update_commitment',
+      { commitment: 'Serveur', engagedUntil },
+      () => editCommitment(person, { id: idOf('Serveur'), engagedUntil }),
+    ],
+    ['list_movements', {}, () => movements(person, {})],
+  ] as const)
+    assert.equal(await worksOut(() => call(person.userId, tool, args)), await worksOut(entry), tool)
   assert.equal((await db()`select from instrument`).length, 0)
 })

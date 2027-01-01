@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
-import { openClaims } from '@abacus/core/services/advances'
-import { refundShare } from '@abacus/core/services/movements'
+import { createActivity } from '@abacus/core/services/catalog'
 import { flowTotals } from '@abacus/core/services/reports'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
   type Context,
+  closeAccount,
   commitments,
   confirmOccurrence,
   contextFor,
@@ -19,8 +19,11 @@ import {
   financingSchedule,
   listActors,
   movements,
+  openClaims,
   Refusal,
   type RefusalCode,
+  refundShare,
+  reopenAccount,
 } from '../index.ts'
 
 assertTestDatabase(process.env.DATABASE_URL ?? 'postgresql://unset/')
@@ -110,8 +113,8 @@ test('a correction names someone new, and gives who it created', async () => {
     ['Bakery', 'Alex'],
   )
   assert.equal(after.targetActorId, createdActors[0]?.id)
-  const [claim] = await openClaims(userId)
-  assert.equal(claim?.share.debtorActorId, createdActors[1]?.id)
+  const [claim] = (await openClaims(person, {})).claims
+  assert.equal(claim?.debtorActorId, createdActors[1]?.id)
 })
 
 test('a refused correction leaves the movement as it was, and none of the actors it had created', async () => {
@@ -206,22 +209,72 @@ test('a claim is correctable, unless a refund already contradicts the correction
 
   // The share was wrong, and so was the debtor.
   await corrected(advance.id, owedByOther('40'))
-  const [fixed] = await openClaims(userId)
+  const [fixed] = (await openClaims(person, {})).claims
   assert.ok(fixed)
-  assert.equal(fixed.share.debtorActorId, other.id)
-  assert.equal(fixed.share.amount, '40.00')
+  assert.equal(fixed.debtorActorId, other.id)
+  assert.equal(fixed.amount.amount, '40.00')
 
   // Never more than what left the account.
   await refused(owedByOther('140'), 'advance_amount_too_large')
   // Not even by correcting the expense below its shares.
   await refused({ amount: '30' }, 'advance_amount_too_large')
 
-  await refundShare(userId, fixed.share.id, { amount: 40, on: '2026-08-21' })
+  await refundShare(person, { id: fixed.id, amount: '40', on: '2026-08-21' })
 
   // What came back is a fact: the claim cannot be dropped under it, nor shrunk
   // below it.
   await refused({ refundShares: null }, 'advance_has_refund')
   await refused(owedByOther('10'), 'advance_below_refunds')
+})
+
+test('what was recorded beyond what is owed is corrected on anything but that', async () => {
+  const lea = await createActor(person, { name: 'Lea' })
+  const { checking, movement } = await expense({
+    refundShares: [{ debtor: { id: lea.id }, amount: '30' }],
+  })
+  const { movement: back } = await declareMovement(person, {
+    happenedOn: '2026-02-12',
+    amount: '30',
+    sourceActor: { id: lea.id },
+    targetAccountId: checking.id,
+    refundsMovementId: movement.id,
+  })
+  const owes = (amount: string) => db()`update advance_share set amount = ${amount}`
+
+  await owes('20')
+  await corrected(back.id, { note: 'Cash' })
+  await assert.rejects(corrected(back.id, { amount: '25' }), refusal('refund_above_share'))
+
+  await owes('100')
+  await corrected(movement.id, { note: 'With Lea', amount: '95' })
+  await assert.rejects(corrected(movement.id, { amount: '94' }), refusal('advance_amount_too_large'))
+})
+
+test('an income taken by its expense keeps the rest of what it says, and is held again to every rule', async () => {
+  const activity = await createActivity(userId, { name: 'Freelance', kind: 'business' })
+  const { movement } = await expense()
+  const savings = await createAccount(person, { name: 'Savings', behavior: 'savings' })
+  const { movement: back } = await declareMovement(person, {
+    happenedOn: '2026-02-12',
+    amount: '30',
+    sourceActor: { name: 'Lea', create: true },
+    targetAccountId: savings.id,
+    activityId: activity.id,
+    note: 'Cash',
+  })
+  const read = async () => (await movements(person, { ids: [back.id] })).movements[0]
+  const before = await read()
+
+  await closeAccount(person, { id: savings.id, closedOn: '2026-02-11' })
+  await assert.rejects(corrected(movement.id, { refundedBy: [back.id] }), refusal('account_closed'))
+  assert.deepEqual(await read(), before)
+
+  await reopenAccount(person, { id: savings.id })
+  await corrected(movement.id, { refundedBy: [back.id] })
+  const after = await read()
+  assert.equal(after?.refundsMovementId, movement.id)
+  const { refundsShareId, refundsMovementId } = after ?? {}
+  assert.deepEqual(after, { ...before, refundsShareId, refundsMovementId })
 })
 
 test('a movement is marked and unmarked after the fact, and a date fix keeps the mark', async () => {

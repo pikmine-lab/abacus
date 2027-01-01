@@ -12,6 +12,8 @@ const PERSON = 'main-person'
 const OTHER = 'main-other'
 
 async function empty(): Promise<void> {
+  await db()`update ledger.movement set refunds_share_id = null where user_id = ${PERSON}`
+  await db()`delete from recoveries.advance_share where user_id = ${PERSON}`
   await db()`delete from ledger.movement where user_id = ${PERSON}`
   await db()`delete from commitments.commitment where user_id in (${PERSON}, ${OTHER})`
   await db()`delete from investment_operation where user_id = ${PERSON}`
@@ -112,6 +114,35 @@ test('the server stops when a payment cannot be caught up, says why, and never l
   assert.deepEqual(stopped, { listens: false, exitCode: 1 })
   assert.match(said, /commitment_not_found/)
   assert.equal(await payments(), 0)
+})
+
+test('the server answers once what an income pays back is known beyond its column', async () => {
+  await db()`
+    with account as (
+      insert into ledger.account (user_id, name, behavior) values (${PERSON}, 'Everyday', 'payment') returning id
+    ), actor as (
+      insert into ledger.actor (user_id, name) values (${PERSON}, 'Lea') returning id
+    ), expense as (
+      insert into ledger.movement (user_id, happened_on, amount, source_account_id, target_actor_id)
+      select ${PERSON}, '2026-03-01', 60, account.id, actor.id from account, actor returning id
+    ), share as (
+      insert into recoveries.advance_share (user_id, movement_id, debtor_actor_id, amount)
+      select ${PERSON}, expense.id, actor.id, 30 from expense, actor returning id
+    )
+    insert into ledger.movement (user_id, happened_on, amount, source_actor_id, target_account_id, refunds_share_id)
+    select ${PERSON}, '2026-03-02', 30, actor.id, account.id, share.id from account, actor, share
+  `
+  const refunds = async () =>
+    (
+      await db()`
+        select from recoveries.refund r
+        join ledger.movement m on m.id = r.movement_id and m.refunds_share_id = r.share_id
+        where m.user_id = ${PERSON}
+      `
+    ).length
+  assert.equal(await refunds(), 0)
+  assert.equal((await start()).listens, true)
+  assert.equal(await refunds(), 1)
 })
 
 test('the server stops when the database does not answer, and never listens', async () => {

@@ -4,10 +4,10 @@ import {
   categories as categoriesOf,
   listActors,
   movements as movementsOf,
+  openClaims,
 } from '@abacus/application'
-import { DEFAULT_MOVEMENT_SORT, MOVEMENT_SORTS } from '@abacus/application/vocabulary'
+import { ADVANCE_FILTERS, DEFAULT_MOVEMENT_SORT, MOVEMENT_SORTS } from '@abacus/application/vocabulary'
 import type { MovementKind } from '@abacus/core/domain'
-import { ADVANCE_FILTERS } from '@abacus/core/domain/advance'
 import { listActivities } from '@abacus/core/services/catalog'
 import { outstandingInvoices } from '@abacus/core/services/invoices'
 import { getTranslations } from 'next-intl/server'
@@ -22,7 +22,7 @@ import { OutstandingAdvances } from '@/components/outstanding-advances'
 import { PageBody } from '@/components/page-shell'
 import { PeriodHeader } from '@/components/period-header'
 import { RefusedGesture } from '@/components/refused-gesture'
-import { linkChoices, openClaims } from '@/lib/advance-data'
+import { linkChoices } from '@/lib/advance-data'
 import { getFormat } from '@/lib/format-server'
 import { movementFormOptions } from '@/lib/movement-form-data'
 import { type MovementSelection, movementRows } from '@/lib/movement-rows'
@@ -62,12 +62,12 @@ export default async function MovementsPage({
   // The vocabulary first: a filter naming something this user does not own
   // (a stale link, a deleted category) is dropped rather than silently
   // returning an empty list the controls cannot explain.
-  const [accounts, { actors }, categories, activities, claims, openInvoices, cards] = await Promise.all([
+  const [accounts, { actors }, categories, activities, { claims }, openInvoices, cards] = await Promise.all([
     accountsOf(context, {}),
     listActors(context, {}),
     categoriesOf(context, {}),
     listActivities(userId),
-    openClaims(userId),
+    openClaims(context, {}),
     outstandingInvoices(userId),
     cardsOf(context, {}),
   ])
@@ -109,22 +109,22 @@ export default async function MovementsPage({
   // months ago is exactly the one that got forgotten. One line per person.
   const tl = await getTranslations('movements.links')
   const openClaimRows = claims.map((c) => ({
-    shareId: c.share.id,
-    debtor: actorName.get(c.share.debtorActorId) ?? '?',
+    shareId: c.id,
+    debtor: actorName.get(c.debtorActorId) ?? '?',
     on: c.commitment
       ? tl('onFinancing', { label: c.commitment.label })
       : tl('onExpense', {
-          label: actorName.get(c.movement!.targetActorId!) ?? '?',
+          label: actorName.get(c.movement!.actorId!) ?? '?',
           date: format.date(c.movement!.purchasedOn ?? c.movement!.happenedOn),
         }),
     account: accountName.get(c.accountId) ?? '?',
-    owed: Number(c.share.amount),
-    refunded: Number(c.share.refunded),
-    remaining: c.remaining,
-    plan: c.plan.map((line) => ({ dueOn: line.dueOn, amount: Number(line.amount) })),
-    nextDueOn: c.nextDueOn,
-    nextDueAmount: c.nextDueAmount,
-    late: c.lateAmount,
+    owed: Number(c.amount.amount),
+    refunded: Number(c.refunded.amount),
+    remaining: Number(c.remaining.amount),
+    plan: c.plan.map((line) => ({ dueOn: line.dueOn, amount: Number(line.amount.amount) })),
+    nextDueOn: c.nextDue?.dueOn ?? null,
+    nextDueAmount: c.nextDue && Number(c.nextDue.amount.amount),
+    late: Number(c.late.amount),
   }))
 
   const [links, rows] = await Promise.all([

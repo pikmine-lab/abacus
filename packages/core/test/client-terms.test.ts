@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { listActors } from '@abacus/ledger'
 import { db } from '../src/db/client.ts'
 import { DomainError } from '../src/domain/errors.ts'
 import { createActivity } from '../src/services/catalog.ts'
-import { clientTermsOf, reassignActor, setClientTerms } from '../src/services/clientTerms.ts'
+import { clientTermsOf, setClientTerms } from '../src/services/clientTerms.ts'
 import { seedUser, setupDb, teardownDb, truncateAll } from './helpers.ts'
 import { createActor } from './ledger.ts'
 
@@ -20,24 +19,6 @@ const refused = (code: string, message?: string) => (e: unknown) => {
   if (message !== undefined) assert.equal(e.message, message)
   return true
 }
-
-test('a merge names two actors of the person', async () => {
-  const user = await seedUser()
-  const other = await seedUser('user-2')
-  const mine = await createActor(user, { name: 'Mine' })
-  const theirs = await createActor(other, { name: 'Theirs' })
-
-  for (const id of [theirs.id, MISSING])
-    for (const input of [
-      { keepId: mine.id, absorbedId: id },
-      { keepId: id, absorbedId: mine.id },
-    ])
-      await assert.rejects(reassignActor(db(), user, input), refused('actor_not_found'))
-  assert.deepEqual(
-    (await listActors(db(), other)).map((a) => a.name),
-    ['Theirs'],
-  )
-})
 
 test('the terms of a client are read by the actor, and only by its owner', async () => {
   const user = await seedUser()

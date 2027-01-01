@@ -4,6 +4,7 @@ import type { CalendarDate } from '@abacus/kernel'
 import { closeDb, db, inTransaction, Refusal } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
+  commitmentIdsOf,
   commitmentOf,
   commitmentsOf,
   commitmentsOnCard,
@@ -157,6 +158,27 @@ test('several commitments are read as each is alone, what is missing or of someo
 
   assert.equal((await commitmentsOf(db(), STRANGER, [RENT, SOFA], TODAY)).size, 0)
   assert.equal((await commitmentsOf(db(), OWNER, [], TODAY)).size, 0)
+})
+
+test('every commitment of a person is named, those cancelled or paid off included, and nobody else’s', async () => {
+  const AGENCY_THERE = id(21)
+  const CHECKING_THERE = id(22)
+  const PHONE_THERE = id(23)
+  await schedule({ dueOn: '2026-02-10', paid: true })
+  await db()`insert into ledger.actor (id, user_id, name) values (${AGENCY_THERE}, ${STRANGER}, 'Agency')`
+  await db()`
+    insert into ledger.account (id, user_id, name, behavior)
+    values (${CHECKING_THERE}, ${STRANGER}, 'Everyday', 'payment')
+  `
+  await db()`
+    insert into commitments.commitment (id, user_id, kind, label, actor_id, account_id, amount, period_unit, next_due_on)
+    values (${PHONE_THERE}, ${STRANGER}, 'subscription', 'Phone', ${AGENCY_THERE}, ${CHECKING_THERE}, 20, 'month', ${TODAY})
+  `
+  assert.equal((await commitmentOf(db(), OWNER, SOFA, TODAY)).settledOn, '2026-02-10')
+
+  assert.deepEqual((await commitmentIdsOf(db(), OWNER)).toSorted(), [RENT, SOFA, PLAN])
+  assert.deepEqual(await commitmentIdsOf(db(), STRANGER), [PHONE_THERE])
+  assert.deepEqual(await commitmentIdsOf(db(), 'nobody'), [])
 })
 
 test('the account is the one of the day asked for, and the next move already announced comes with it', async () => {

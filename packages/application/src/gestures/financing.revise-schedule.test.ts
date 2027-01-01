@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
+import { createActivity } from '@abacus/core/services/catalog'
 import { declareAsset } from '@abacus/core/services/investments'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
@@ -274,6 +275,24 @@ test('a paid line that was refunded stays on the schedule, and nothing else is r
 
   // The paid line is left out, and a kept one changes: neither goes through.
   await refusesAndWritesNothing(id, [{ ...second!, amount: '150' }, third!], 'refunded_movement')
+})
+
+test('a paid line is not revised below the VAT inside its movement', async () => {
+  const { id: activityId } = await createActivity('first', {
+    name: 'Consulting',
+    kind: 'business',
+    vatRegistered: true,
+  })
+  const id = await financing()
+  const { movement } = await confirmOccurrence(person, { id })
+  await correctMovement(person, { id: movement.id, activityId, vatAmount: '250' })
+  const [first, ...others] = await linesOf(id)
+  await refusesAndWritesNothing(id, [{ ...first!, amount: '200' }, ...others], 'vat_outside_amount')
+  await reviseSchedule(person, { id, installments: [{ ...first!, amount: '300' }, ...others] })
+  assert.deepEqual(
+    (await paid()).map(({ amount, vat }) => [amount, vat]),
+    [[eur('300.00'), eur('250.00')]],
+  )
 })
 
 test('a plan is not revised below what others owe of it, and neither is one of its lines', async () => {
