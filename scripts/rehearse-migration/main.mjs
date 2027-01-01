@@ -35,9 +35,11 @@ suivant fait le ménage. Le fichier de sauvegarde, lui, reste : à supprimer ens
 
 Rien de ce qui s'affiche ne contient un montant, un nom ou un libellé : des
 identifiants, des jours, des mois et des nombres d'écarts. La sortie peut aller dans
-la PR.
+la PR, sauf avec --amounts.
 
 Options :
+  --amounts           dit de combien d'euros bouge le total pour un actif sur plusieurs
+                      comptes : cette sortie porte des montants, ne la publie pas
   --before <commit>   la version en service ; origin/main relu sur GitHub par défaut
   --tests <fichier>   un seul fichier de tests de cette version, pour essayer le script
 
@@ -107,7 +109,7 @@ async function migrationsOf(sql) {
 }
 
 /** The copy, before and after: what the migration changed, and how long it took. */
-async function rehearseOnCopy({ container, file, compressed, previous, copy }) {
+async function rehearseOnCopy({ container, file, compressed, previous, copy, amounts }) {
   await postgres.restore(container, file, compressed, copy)
   say('Sauvegarde restaurée.')
 
@@ -156,6 +158,7 @@ async function rehearseOnCopy({ container, file, compressed, previous, copy }) {
       ...compare(
         { people, tables, ...links },
         { people: after.people, tables: await readTables(sql, tables), ...(await linksOf()) },
+        { amounts },
       ),
       {
         title: 'Valeurs que les nouvelles bornes refusent',
@@ -194,7 +197,7 @@ async function previousStillWorks({ admin, previous, tests, only }) {
 }
 
 /** Goes through the whole rehearsal, and says whether the delivery can go. */
-async function rehearse(given, { before, tests: only }) {
+async function rehearse(given, { before, tests: only, amounts = false }) {
   const file = resolve(given)
   const compressed = await postgres.isCompressed(file)
   const container = await postgres.localServer()
@@ -215,8 +218,9 @@ async function rehearse(given, { before, tests: only }) {
 
   undoLater(() => postgres.dropDatabase(admin, copy))
   await postgres.createDatabase(admin, copy)
-  const checks = await rehearseOnCopy({ container, file, compressed, previous, copy })
+  const checks = await rehearseOnCopy({ container, file, compressed, previous, copy, amounts })
   await postgres.dropDatabase(admin, copy)
+  if (amounts) say('\nCette sortie porte des montants : ne la publie pas.')
   say(`\n${report(checks)}`)
 
   undoLater(() => postgres.dropDatabase(admin, `${tests}_core`))
@@ -272,7 +276,10 @@ let options
 try {
   options = parseArgs({
     allowPositionals: true,
-    options: { help: { type: 'boolean', short: 'h' }, before: { type: 'string' }, tests: { type: 'string' } },
+    options: {
+      ...{ help: { type: 'boolean', short: 'h' }, amounts: { type: 'boolean' } },
+      ...{ before: { type: 'string' }, tests: { type: 'string' } },
+    },
   })
 } catch {
   options = { values: {}, positionals: [] }

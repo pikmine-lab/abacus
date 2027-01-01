@@ -160,13 +160,27 @@ export async function readRecoveries(sql) {
 
 /**
  * What the lists of investments do not say: when each operation was recorded, to
- * the microsecond, and what is recorded over a rule the gestures hold. Of a line,
- * the sales that leave less than nothing are named when a purchase makes up for
- * them later, and the line itself when none ever does.
+ * the microsecond, when each price was made, what came in and out of the accounts,
+ * `waiting` being a purchase on a card whose statement is not debited yet, and what
+ * is recorded over a rule the gestures hold. Of a line, the sales that leave less
+ * than nothing are named when a purchase makes up for them later, and the line
+ * itself when none ever does.
  */
 export async function readInvestments(sql) {
   const operation = await placeOf(sql, 'investments.investment_operation', 'public.investment_operation')
-  const recorded = await sql.unsafe(`select id::text, created_at::text as moment from ${operation}`)
+  const asset = await placeOf(sql, 'investments.asset', 'public.asset')
+  const recorded = await sql.unsafe(`
+    select id::text, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') as moment from ${operation}`)
+  const priced = await sql.unsafe(`
+    select a.id::text, coalesce(q.quoted_at, a.manual_priced_on::timestamp at time zone 'UTC') as at
+    from ${asset} a left join market.instrument_quote q on q.instrument_id = a.instrument_id`)
+  const movements = await sql`
+    select m.id::text, m.source_account_id::text as source, m.target_account_id::text as target, m.amount::text,
+           m.happened_on::text as day, m.card_statement_id is not null and s.debited_on is null as waiting
+    from ledger.movement m left join ledger.card_statement s on s.id = m.card_statement_id
+    where exists (select from ledger.account a
+                  where a.behavior = 'investment' and a.id in (m.source_account_id, m.target_account_id))
+    order by m.id`
   const overRule = await sql.unsafe(`
     with walked as (
       select id, type, account_id, asset_id, row_number() over line as place,
@@ -185,6 +199,8 @@ export async function readInvestments(sql) {
   const named = (rule) => overRule.filter((found) => found.rule === rule).map(({ row }) => row)
   return {
     recordedAt: Object.fromEntries(recorded.map(({ id, moment }) => [id, moment])),
+    pricedAt: Object.fromEntries(priced.map(({ id, at }) => [id, at?.toISOString()])),
+    movements: [...movements],
     overRule: { soldFirst: named('soldFirst'), belowZero: named('belowZero') },
   }
 }

@@ -4,7 +4,8 @@
 //
 // The figures are those of the functions the interfaces end up calling, not of
 // queries rewritten here. Both versions are read through the same ones, but for
-// the claims (`recoveries.mjs`), which each reads its own way.
+// the claims (`recoveries.mjs`) and the investments (`investments.mjs`), which each
+// reads its own way.
 
 import { realpathSync } from 'node:fs'
 import { join } from 'node:path'
@@ -27,10 +28,14 @@ async function migrate() {
   return { applied, milliseconds: Math.round(performance.now() - start) }
 }
 
-/** A day mistyped centuries away would draw millions of points: what precedes the window counts on its first day. */
+/**
+ * A day mistyped centuries away would draw millions of points: what precedes the
+ * window counts on its first day. It ends before the ten years after today that the
+ * history of a portfolio goes to, so that no version cuts it shorter than another.
+ */
 function windowOf(today, first, last) {
   const year = Number(today.slice(0, 4))
-  const [floor, ceiling] = [`${year - 20}-01-01`, `${year + 10}-12-31`]
+  const [floor, ceiling] = [`${year - 20}-01-01`, `${year + 9}-12-31`]
   return { from: first < floor ? floor : first, to: last > ceiling ? ceiling : last }
 }
 
@@ -91,7 +96,7 @@ async function loadVersion() {
   const { db } = await load('packages/core/src/db/client.ts')
   const reports = await load('packages/core/src/services/reports.ts')
   const claimsOf = await claimsReader(application, load)
-  const heldOf = await investmentsReader(load)
+  const heldOf = await investmentsReader(application, load)
   return { application, reports, claimsOf, heldOf, sql: db() }
 }
 
