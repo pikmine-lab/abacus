@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { after, beforeEach, test } from 'node:test'
 import type { CalendarDate } from '@abacus/kernel'
 import * as ledger from '@abacus/ledger'
@@ -11,13 +12,20 @@ import {
   deleteOperation,
   firstOperationOn,
   linkCashEntries,
+  listOperations,
   type OperationEdit,
   type OperationSaid,
   recordOperations,
   recordPlanOperation,
   releaseMovement,
 } from './operations.ts'
-import { holdAssets, tradesOf } from './rows.ts'
+import { holdAssets, type Operation, tradesOf } from './rows.ts'
+import {
+  DEFAULT_OPERATION_SORT,
+  OPERATION_SORTS,
+  type OperationSort,
+  type OperationSortField,
+} from './vocabulary.ts'
 
 assertTestDatabase(process.env.DATABASE_URL ?? 'postgresql://unset/')
 
@@ -891,4 +899,182 @@ test('a history starts the day of the first operation, and never without one', a
   await record(on('2026-02-01', 'fee', { amount: '2' }), buy('2025-12-30', '1', '100'))
   assert.equal(await firstOperationOn(db(), OWNER), '2025-12-30')
   assert.equal(await firstOperationOn(db(), STRANGER), null)
+})
+
+const DATE = DEFAULT_OPERATION_SORT
+const by = (field: OperationSortField, direction: OperationSort['direction']): OperationSort => ({
+  field,
+  direction,
+})
+const EVERY_SORT = (Object.keys(OPERATION_SORTS) as OperationSortField[]).flatMap((field) => [
+  by(field, 'asc'),
+  by(field, 'desc'),
+])
+
+type Filters = Parameters<typeof listOperations>[2]
+const list = (sort: OperationSort, limit: number, filters: Filters = {}, after?: string, userId = OWNER) =>
+  listOperations(db(), userId, filters, { sort, limit, ...(after === undefined ? {} : { after }) })
+/** The notes of a whole list, which say what each operation is. */
+const notes = async (sort: OperationSort = DATE, filters: Filters = {}, userId = OWNER) =>
+  (await list(sort, 100, filters, undefined, userId)).operations.map(({ note }) => note)
+
+test('a list of operations is ordered whole, so that a page holds the right ones', async () => {
+  const [first, second, third] = await record(
+    buy('2026-01-05', '1', '100'),
+    buy('2026-02-05', '1', '800'),
+    buy('2026-03-05', '1', '300'),
+  )
+  assert.deepEqual((await list(DATE, 1)).operations, [third])
+  assert.deepEqual((await list(by('amount', 'desc'), 1)).operations, [second])
+  const { operations, next } = await list(by('amount', 'asc'), 2)
+  assert.deepEqual(operations, [first, third])
+  assert.deepEqual(await list(by('amount', 'asc'), 2, {}, next!), { operations: [second], next: null })
+  assert.deepEqual(await list(DATE, 3), { operations: [third, second, first], next: null })
+  assert.deepEqual(await list(DATE, 3, {}, undefined, STRANGER), { operations: [], next: null })
+})
+
+test('a list is ordered on what it is asked for, what has none last, then the most recent first', async () => {
+  await record(
+    buy('2026-01-05', '10', '900', { note: 'a' }),
+    buy('2026-01-05', '9', '1000', { note: 'b', assetId: HOUSE }),
+    on('2026-01-07', 'fee', { amount: '5', note: 'c' }),
+    on('2026-01-06', 'dividend', { amount: '5', note: 'd', assetId: WORLD }),
+  )
+  const expected: [OperationSort, string][] = [
+    [by('date', 'desc'), 'cdba'],
+    [by('date', 'asc'), 'badc'],
+    [by('type', 'asc'), 'badc'],
+    [by('type', 'desc'), 'cdba'],
+    [by('asset', 'asc'), 'bdac'],
+    [by('asset', 'desc'), 'dabc'],
+    [by('quantity', 'desc'), 'abcd'],
+    [by('quantity', 'asc'), 'bacd'],
+    [by('amount', 'desc'), 'bacd'],
+    [by('amount', 'asc'), 'cdab'],
+  ]
+  for (const [sort, order] of expected)
+    assert.equal((await notes(sort)).join(''), order, `${sort.field} ${sort.direction}`)
+})
+
+test('a list is narrowed to an account, to an asset or to both, and never to those of someone else', async () => {
+  await record(
+    buy('2026-01-05', '1', '1', { note: 'a' }),
+    buy('2026-01-05', '1', '1', { note: 'b', assetId: HOUSE }),
+    buy('2026-01-05', '1', '1', { note: 'c', accountId: SECOND_BROKER }),
+  )
+  await inTransaction((tx) =>
+    recordIn(
+      tx,
+      [buy('2026-01-05', '1', '1', { note: 'theirs', accountId: THEIR_BROKER, assetId: THEIR_WORLD })],
+      STRANGER,
+    ),
+  )
+  assert.deepEqual(await notes(DATE, { accountId: BROKER }), ['b', 'a'])
+  assert.deepEqual(await notes(DATE, { assetId: WORLD }), ['c', 'a'])
+  assert.deepEqual(await notes(DATE, { accountId: BROKER, assetId: WORLD }), ['a'])
+  for (const theirs of [{ accountId: THEIR_BROKER }, { assetId: THEIR_WORLD }, { accountId: MISSING }])
+    assert.deepEqual(await notes(DATE, theirs), [])
+  assert.deepEqual(await notes(DATE, {}, STRANGER), ['theirs'])
+})
+
+test('page after page, every order gives each operation once, however many are equal', async () => {
+  // A thousand, on five days, at four moments, over names a cursor could trip on.
+  await db()`
+    insert into investments.asset (user_id, name, nature)
+    select ${OWNER}, name, 'other' from unnest(${['', 'a.b.c', 'é', 'e', 'line\nbreak', '"quoted"', '100', '16']}::text[]) as name
+  `
+  await db()`
+    insert into investments.investment_operation (user_id, account_id, asset_id, type, quantity, amount, operated_on, created_at)
+    select ${OWNER}, ${BROKER}, a.id, kind, case when kind in ('buy', 'sell') then 1 + n % 12 end, 1 + n % 13,
+           date '2026-01-05' + n % 5, timestamptz '2026-02-01 10:00:00.000001Z' + n % 4 * interval '1 microsecond'
+    from generate_series(1, 1000) n
+    cross join lateral (select (array['buy', 'sell', 'dividend', 'fee'])[1 + n % 4] as kind) k
+    left join (select id, row_number() over (order by id) - 1 as place from investments.asset where user_id = ${OWNER}) a
+      on kind <> 'fee' and a.place = n / 4 % 10
+  `
+  for (const sort of EVERY_SORT) {
+    const whole = (await list(sort, 2000)).operations
+    assert.equal(new Set(whole.map(({ id }) => id)).size, 1000)
+    for (const limit of [1, 37, 500, 1000].slice(sort === EVERY_SORT[0] ? 0 : 1)) {
+      const read: Operation[] = []
+      for (let after: string | null | undefined; after !== null; ) {
+        const page = await list(sort, limit, {}, after)
+        assert.ok(page.operations.length > 0)
+        read.push(...page.operations)
+        after = page.next
+      }
+      assert.deepEqual(
+        read.map(({ id }) => id),
+        whole.map(({ id }) => id),
+        `${sort.field} ${sort.direction}, ${limit} at a time`,
+      )
+    }
+  }
+})
+
+test('what is recorded, corrected or deleted between two pages moves none of the others', async () => {
+  const recorded = await record(
+    ...['a', 'b', 'c', 'd', 'e'].map((note, i) => buy(`2026-01-0${i + 1}`, '1', '1', { note })),
+  )
+  const { operations, next } = await list(DATE, 2)
+  assert.deepEqual(
+    operations.map(({ note }) => note),
+    ['e', 'd'],
+  )
+  await remove(recorded[3]!.id)
+  await correct(recorded[4]!.id, { operatedOn: day('2026-01-20') })
+  await record(buy('2026-01-21', '1', '1', { note: 'f' }))
+  assert.deepEqual(
+    (await list(DATE, 10, {}, next!)).operations.map(({ note }) => note),
+    ['c', 'b', 'a'],
+  )
+})
+
+test('a place in the list that no page gave, or gave for another order, is refused', async () => {
+  await record(
+    ...Array.from({ length: 3 }, () => buy('2026-01-05', '1', '1')),
+    ...Array.from({ length: 3 }, () => on('2026-01-05', 'fee', { amount: '1' })),
+  )
+  const isBad = refused('bad_cursor')
+  for (const sort of EVERY_SORT)
+    for (const limit of [1, 4]) {
+      const { next } = await list(sort, limit)
+      for (const other of EVERY_SORT)
+        if (other !== sort) await assert.rejects(list(other, 1, {}, next!), isBad)
+      for (const altered of [next!.slice(0, -1), next!.slice(1), `${next}A`, `${next} `, next!.toLowerCase()])
+        await assert.rejects(list(sort, 1, {}, altered), isBad)
+    }
+  for (const text of ['', 'next', '\0', '[]', 'e30', 'bnVsbA', Buffer.from('[1,2]').toString('base64url')])
+    await assert.rejects(list(DATE, 1, {}, text), isBad)
+})
+
+test('a place made up with care is refused too, before the database stops on it', async () => {
+  const made = (place: readonly unknown[]) => {
+    const text = JSON.stringify(place)
+    const digest = createHash('sha256').update(text).digest('base64url').slice(0, 8)
+    return Buffer.from(text).toString('base64url') + digest
+  }
+  const [DAY, MOMENT] = ['2026-01-05', '1767607200000001']
+  await record(buy('2026-01-06', '1', '1'), buy('2026-01-04', '1', '1'))
+  // The way a page makes one, so that the others are refused for what they hold.
+  assert.equal(
+    (await list(DATE, 9, {}, made(['date', 'desc', DAY, DAY, MOMENT, WORLD]))).operations.length,
+    1,
+  )
+  const places: [OperationSort, readonly unknown[]][] = [
+    [DATE, ['date', 'desc', DAY, DAY, MOMENT]],
+    [DATE, ['date', 'desc', DAY, DAY, MOMENT, WORLD, WORLD]],
+    [DATE, ['date', 'desc', DAY, DAY, MOMENT, 'not an id']],
+    [DATE, ['date', 'desc', DAY, DAY, '99999999999999999999', WORLD]],
+    [DATE, ['date', 'desc', DAY, DAY, 'now', WORLD]],
+    [DATE, ['date', 'desc', '2026-02-31', '2026-02-31', MOMENT, WORLD]],
+    [DATE, ['date', 'desc', '0000-01-01', '0000-01-01', MOMENT, WORLD]],
+    [DATE, ['date', 'desc', 'today', DAY, MOMENT, WORLD]],
+    [DATE, ['date', 'desc', 5, DAY, MOMENT, WORLD]],
+    [by('amount', 'desc'), ['amount', 'desc', 'NaN', DAY, MOMENT, WORLD]],
+    [by('quantity', 'asc'), ['quantity', 'asc', 'many', DAY, MOMENT, WORLD]],
+    [by('asset', 'asc'), ['asset', 'asc', '\0', DAY, MOMENT, WORLD]],
+  ]
+  for (const [sort, place] of places)
+    await assert.rejects(list(sort, 1, {}, made(place)), refused('bad_cursor'), JSON.stringify(place))
 })

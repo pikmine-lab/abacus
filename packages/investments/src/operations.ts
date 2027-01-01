@@ -1,10 +1,17 @@
-import { type CalendarDate, compareQuantities, quantity, quantityText } from '@abacus/kernel'
+import { createHash } from 'node:crypto'
+import {
+  type CalendarDate,
+  compareQuantities,
+  parseCalendarDate,
+  quantity,
+  quantityText,
+} from '@abacus/kernel'
 import { type Account, type CashEntryInput, getMovements, holdAccounts } from '@abacus/ledger'
 import { type Executor, Refusal } from '@abacus/platform'
 import { NONE, read, toCents } from './cents.ts'
 import { lowestOf, moved, type Trade, totalOf } from './cost.ts'
 import { assetsOf, holdAssets, type Operation, tradesOf } from './rows.ts'
-import type { OperationType } from './vocabulary.ts'
+import type { OperationSort, OperationType } from './vocabulary.ts'
 
 /**
  * What happens inside the investment accounts of a person: what they bought and sold,
@@ -433,4 +440,122 @@ export async function firstOperationOn(sql: Executor, userId: string): Promise<C
     select min(operated_on) as first from investments.investment_operation where user_id = ${userId}
   `
   return first
+}
+
+/** Where a page stopped: what its last operation is sorted on, then what settles equals. */
+interface Place {
+  /** As a text; null for an operation that has none. */
+  key: string | null
+  operatedOn: CalendarDate
+  /** The microsecond it was recorded, counted from 1970. */
+  recordedAt: string
+  id: string
+}
+
+/**
+ * A place as the text that asks for what follows it, with the order it is a place in. The
+ * digest tells one cut or altered on its way, which would otherwise start a page elsewhere
+ * without a word. It protects nothing: a place only ever reads the list of who asks.
+ */
+function cursorAt({ field, direction }: OperationSort, { key, operatedOn, recordedAt, id }: Place): string {
+  const text = JSON.stringify([field, direction, key, operatedOn, recordedAt, id])
+  const digest = createHash('sha256').update(text).digest('base64url').slice(0, 8)
+  return Buffer.from(text).toString('base64url') + digest
+}
+
+const PLACE =
+  /^\["[a-z]+","(?:asc|desc)",(?:null|".*"),"[\d-]{10}","\d{1,16}","[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}"\]$/s
+
+/** What a key looks like in each order: anything else would stop the query. */
+const KEYS: Record<OperationSort['field'], RegExp> = {
+  date: /^[\d-]{10}$/,
+  type: /^[a-z]+$/,
+  asset: /^[^\0]*$/,
+  quantity: /^\d{1,12}\.\d{8}$/,
+  amount: /^\d{1,10}\.\d{2}$/,
+}
+
+/** The calendar of the kernel has a year 0, that of Postgres does not. */
+const isDay = (text: string) => !text.startsWith('0000') && parseCalendarDate(text) !== null
+
+/** Refuses with `bad_cursor` what no page gave, or gave for another order. */
+function placeIn(cursor: string, sort: OperationSort): Place {
+  const text = Buffer.from(cursor.slice(0, -8), 'base64url').toString()
+  if (PLACE.test(text)) {
+    const [, , key, operatedOn, recordedAt, id] = JSON.parse(text)
+    const isKey = key === null || (KEYS[sort.field].test(key) && (sort.field !== 'date' || isDay(key)))
+    const place = { key, operatedOn, recordedAt, id }
+    // Written again, it has to be the same: decoding alone skips what it cannot read.
+    if (isKey && isDay(operatedOn) && cursorAt(sort, place) === cursor) return place
+  }
+  throw new Refusal(
+    'bad_cursor',
+    'Not a place in this list of operations: pass `next` back, with the same sort',
+  )
+}
+
+/** What each operation is sorted on. An asset by its name: its id would rank by nothing. */
+function keyOf(sql: Executor, field: OperationSort['field']) {
+  switch (field) {
+    case 'date':
+      return sql`o.operated_on`
+    case 'type':
+      return sql`o.type`
+    case 'asset':
+      return sql`a.name`
+    case 'quantity':
+      return sql`o.quantity`
+    case 'amount':
+      return sql`o.amount`
+  }
+}
+
+/** What stands after a place. Compared in SQL, in the collation the rows are sorted in. */
+function beyond(sql: Executor, { direction }: OperationSort, { key, operatedOn, recordedAt, id }: Place) {
+  const tied = sql`(operated_on, recorded_at, id) < (${operatedOn}, ${recordedAt}, ${id})`
+  if (key === null) return sql`key is null and ${tied}`
+  return sql`(key ${direction === 'asc' ? sql`>` : sql`<`} ${key} or key is null or (key = ${key} and ${tied}))`
+}
+
+/**
+ * The operations of a person, of one account or of one asset, `limit` at a time. `next`,
+ * passed back as `after` with the same sort, reads the following page; it is null on the
+ * last one. Refuses with `bad_cursor` an `after` that no page gave, or gave for another
+ * sort. A filter that is missing or someone else's finds nothing.
+ *
+ * What an operation does not have (the asset of a fee, the quantity of a dividend) comes
+ * last whichever way the list runs. Among equals the most recent comes first, both ways
+ * too: by its day, then by when it was recorded. The id closes the order, since
+ * operations recorded together once shared their moment.
+ */
+export async function listOperations(
+  sql: Executor,
+  userId: string,
+  { accountId, assetId }: { accountId?: string; assetId?: string },
+  { sort, after, limit }: { sort: OperationSort; after?: string; limit: number },
+): Promise<{ operations: Operation[]; next: string | null }> {
+  // The order names `listed.key`: `key` alone is the text given back, which sorts 100 before 16.
+  const rows = await sql<(Kept & { recordedAt: string; key: string | null })[]>`
+    with listed as (
+      select o.*, (extract(epoch from o.created_at) * 1000000)::bigint as recorded_at,
+             ${keyOf(sql, sort.field)} as key
+      from investments.investment_operation o
+      left join investments.asset a on a.id = o.asset_id
+      where o.user_id = ${userId}
+        ${accountId ? sql`and o.account_id = ${accountId}` : sql``}
+        ${assetId ? sql`and o.asset_id = ${assetId}` : sql``}
+    )
+    select ${columns(sql)}, recorded_at, key::text as key
+    from listed
+    ${after === undefined ? sql`` : sql`where ${beyond(sql, sort, placeIn(after, sort))}`}
+    order by listed.key ${sort.direction === 'asc' ? sql`asc` : sql`desc`} nulls last,
+             listed.operated_on desc, listed.created_at desc, listed.id desc
+    limit ${limit + 1}
+  `
+  const page = rows.slice(0, limit)
+  const last = rows.length > limit ? page.at(-1) : undefined
+  return {
+    operations: page.map(({ recordedAt: _at, key: _key, ...operation }) => shown(operation)),
+    next: last ? cursorAt(sort, last) : null,
+  }
 }
