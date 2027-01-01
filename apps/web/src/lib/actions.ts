@@ -551,6 +551,7 @@ export async function declareAssetAction(_prev: FormState, formData: FormData): 
             priceSource: source as 'yahoo' | 'coingecko',
             priceSourceRef: str(formData, 'reference'),
             name: opt(formData, 'description') ?? str(formData, 'name'),
+            isin: opt(formData, 'isin') ?? null,
           }
         : undefined,
       nature: source ? undefined : (str(formData, 'nature') as AssetNature),
