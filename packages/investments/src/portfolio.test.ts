@@ -537,6 +537,29 @@ test('an asset on several accounts comes to what its lines add up to, in every f
   assert.deepEqual([curve?.history.end.value, totals.value], ['-60.66', '-60.66'])
 })
 
+test('an asset on one account is its line, to the last decimal', async () => {
+  const pea = await account('PEA')
+  const [fund, bare] = [await asset('Fund'), await asset('Bare')]
+  await typed(fund, '40', '2026-08-01')
+  await buy(pea, fund, '2026-08-02', '3', '100')
+  // The cost left is 66.666…, which the line shows to the cent and its average to eight decimals.
+  await operation('sell', pea, fund, '2026-08-03', { quantity: '1', amount: '35' })
+  await buy(pea, bare, '2026-08-02', '7', '10')
+
+  const { accounts, assets } = await portfolio(db(), OWNER, TODAY)
+  assert.deepEqual(
+    assets,
+    accounts[0]!.positions.map(({ accountId: _, ...line }) => line),
+  )
+  assert.deepEqual(
+    assets.map(({ averageCost, costBasis, value, gain }) => [averageCost, costBasis, value, gain]),
+    [
+      ['33.33333333', '66.67', '80.00', '13.33'],
+      ['1.42857143', '10.00', null, null],
+    ],
+  )
+})
+
 test('assets each on an account of their own are rounded together, day by day', async () => {
   const [pea, broker] = [await account('PEA'), await account('Broker')]
   for (const [name, accountId] of [
@@ -546,6 +569,8 @@ test('assets each on an account of their own are rounded together, day by day', 
     const id = await asset(name)
     await typed(id, '33.33', '2026-08-01')
     await buy(accountId, id, '2026-08-02', '0.5', '10')
+    // Each goes to the other account later, which changes nothing of what the window says.
+    await buy(accountId === pea ? broker : pea, id, '2026-08-03', '1', '30')
   }
   const read = await valuationHistory(db(), OWNER, { to: on('2026-08-02') })
   // Twice 16.665, less the 20 spent.
@@ -636,6 +661,19 @@ test('what is worth the same goes by name, the lines as the masses', async () =>
     )
     assert.deepEqual(namesOf(assets), ['Alpha', 'Beta', 'Gamma'])
   }
+})
+
+test('names go as the database orders them on an account, and as a reader counts across accounts', async () => {
+  const broker = await account('Broker')
+  for (const name of ['Fund 2', 'Fund 10']) await buy(broker, await asset(name), '2026-01-05', '1', '100')
+
+  const { accounts, masses, assets } = await portfolio(db(), OWNER, TODAY, {
+    field: 'name',
+    direction: 'asc',
+  })
+  assert.deepEqual(namesOf(accounts[0]!.positions), ['Fund 10', 'Fund 2'])
+  assert.deepEqual(namesOf(assets), ['Fund 10', 'Fund 2'])
+  assert.deepEqual(namesOf(masses[0]!.positions), ['Fund 2', 'Fund 10'])
 })
 
 test('a closed account still counts, in the value of the holdings as in the portfolio', async () => {
