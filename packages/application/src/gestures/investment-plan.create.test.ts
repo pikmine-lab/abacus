@@ -3,6 +3,7 @@ import { after, beforeEach, test } from 'node:test'
 import { createActivity } from '@abacus/core/services/catalog'
 import { commitmentLinksOf } from '@abacus/core/services/commitmentLinks'
 import { declareAsset, listAssets } from '@abacus/core/services/investments'
+import { plansOf } from '@abacus/investments'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
@@ -110,10 +111,30 @@ test('a plan is given back whole, tied to what it buys and to its activity', asy
     activityId: activity.id,
     assetId: house.id,
   })
+  assert.deepEqual([...(await plansOf(db(), person.userId))], [[commitment.id, house.id]])
   const events = await db()`
     select type, occurred_on from commitments.commitment_event where commitment_id = ${commitment.id}
   `
   assert.deepEqual([...events], [{ type: 'created', occurredOn: person.today }])
+})
+
+test('of several faults, a plan is refused for the same one every time', async () => {
+  const { cash, broker, house } = await belongings(person)
+  const terms = { label: 'World', amount: '100', periodUnit: 'month', firstDueOn: '2026-02-02' } as const
+  const faulty = (more: Partial<Input>) =>
+    createInvestmentPlan(person, {
+      ...terms,
+      accountId: cash.id,
+      targetAccountId: broker.id,
+      asset: { id: MISSING },
+      activityId: MISSING,
+      ...more,
+    })
+  const taken = { name: house.name, instrument: WORLD }
+  await assert.rejects(faulty({ asset: taken, accountId: MISSING }), refusal('asset_exists'))
+  await assert.rejects(faulty({ targetAccountId: cash.id }), refusal('not_an_investment_account'))
+  await assert.rejects(faulty({}), refusal('activity_not_found'))
+  assert.equal(await recorded(), 0)
 })
 
 /** A plan of this person, buying what it is told to. */

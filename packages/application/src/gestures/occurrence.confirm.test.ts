@@ -3,6 +3,7 @@ import { after, beforeEach, test } from 'node:test'
 import { closeActivity, createActivity, setActivityAccounts } from '@abacus/core/services/catalog'
 import { declareAsset, listOperations } from '@abacus/core/services/investments'
 import { spendingBreakdown } from '@abacus/core/services/reports'
+import { plansOf } from '@abacus/investments'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import { assertTestDatabase } from '@abacus/test-harness/database'
 import {
@@ -541,6 +542,30 @@ test('a placement needs a quantity and an amount that can be kept', async () => 
 
   const { operation } = await confirmOccurrence(person, { id: plan, quantity: '999999999999.99' })
   assert.equal(operation?.quantity, '999999999999.99000000')
+})
+
+test('a quantity is kept to its eight decimals, whatever a number would make of it', async () => {
+  const { plan } = await placement()
+  for (const quantity of ['123456789012.12345678', '0.00000001', '90071992547.40993001']) {
+    const { operation } = await confirmOccurrence(person, { id: plan, quantity })
+    assert.equal(operation?.quantity, quantity)
+  }
+})
+
+test('a placement buys what an image that knows only its column said last', async () => {
+  const { plan, fund } = await placement()
+  const other = await declareAsset(person.userId, { name: 'Bond fund' })
+  const bought = async () => {
+    const { movement } = await confirmOccurrence(person, { id: plan, quantity: '1' })
+    const { assetId } = (await listOperations(person.userId)).find((o) => o.movementId === movement.id)!
+    assert.equal((await plansOf(db(), person.userId)).get(plan), assetId)
+    return assetId
+  }
+  assert.equal(await bought(), fund)
+  await db()`update commitments.commitment set asset_id = ${other.id} where id = ${plan}`
+  assert.equal(await bought(), other.id)
+  await db()`delete from investments.plan`
+  assert.equal(await bought(), other.id)
 })
 
 test('a purchase that is refused takes its transfer with it', async () => {

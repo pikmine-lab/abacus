@@ -3,6 +3,7 @@ import { after, beforeEach, test } from 'node:test'
 import { createActivity, setActivityAccounts } from '@abacus/core/services/catalog'
 import { commitmentLinksOf } from '@abacus/core/services/commitmentLinks'
 import { declareAsset, listOperations } from '@abacus/core/services/investments'
+import { plansOf } from '@abacus/investments'
 import { closeDb, db, inTransaction } from '@abacus/platform'
 import * as recoveries from '@abacus/recoveries'
 import { assertTestDatabase } from '@abacus/test-harness/database'
@@ -247,6 +248,27 @@ test('a plan corrected to feed another account and buy another asset does so fro
       [broker.id, fund.id],
       [savings.id, bonds.id],
     ],
+  )
+})
+
+test('a correction that says nothing of the asset writes neither of its two places', async () => {
+  const { plan, fund } = await engaged()
+  const bonds = await declareAsset(person.userId, { name: 'Bond fund' })
+  const places = async () => [
+    (await plansOf(db(), person.userId)).get(plan.id),
+    (await commitmentLinksOf(db(), person.userId)).get(plan.id)?.assetId,
+  ]
+  // As an image that knows only the column leaves them.
+  await db()`update commitments.commitment set asset_id = ${bonds.id} where id = ${plan.id}`
+  await edited(plan.id, { label: 'Renamed' })
+  assert.deepEqual(await places(), [fund.id, bonds.id])
+  await edited(plan.id, { assetId: fund.id })
+  assert.deepEqual(await places(), [fund.id, fund.id])
+  await edited(plan.id, { assetId: bonds.id })
+  assert.deepEqual(await places(), [bonds.id, bonds.id])
+  await assert.rejects(
+    edited(plan.id, { activityId: MISSING, assetId: MISSING }),
+    refusal('activity_not_found'),
   )
 })
 

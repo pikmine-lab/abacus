@@ -8,7 +8,6 @@ import { keepCommitments } from '../db/datasources/commitmentLinks.ts'
 import { getInvoice, paidSoFar } from '../db/datasources/invoices.ts'
 import {
   commitmentFedBy,
-  detachOperation,
   type LinkFilters,
   linkedIds as linkedIdsDs,
   type RecoveryGap,
@@ -110,11 +109,6 @@ export async function relinkOthers(
   })
   await writeLinks(tx, movement.id, columns)
   return await othersOf(tx, userId, movement.id)
-}
-
-/** The investment operation a movement about to be deleted paid for stands without it. */
-export async function releaseOthers(tx: Executor, userId: string, movementId: string): Promise<void> {
-  await detachOperation(tx, userId, movementId)
 }
 
 /** These links of some movements, by movement; none for one that is missing or someone else's. */
