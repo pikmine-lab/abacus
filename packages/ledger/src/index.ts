@@ -11,6 +11,9 @@
  *   `defaultWindow` and `firstDeclaredDay` give the days worth drawing.
  * - `changeBetween` gives what the open accounts gained between two days, the
  *   money of the cash entries left out.
+ * - `contributionsOn` and `contributionSeries` give what was put into the
+ *   accounts they are asked for, closed ones included, on a day or day by day:
+ *   their balance without the cash entries.
  * - `accountOf`, `actorOf`, `categoryOf` and `cardOf` read one row by its id,
  *   and refuse with `<what>_not_found` what is missing or someone else's.
  * - `findActor` says who answers to a name, or who comes close. `resolveActor`
@@ -115,6 +118,7 @@ export {
   type Settlement,
   settleCheckGap,
 } from './checks.ts'
+export { contributionSeries, contributionsOn } from './contributions.ts'
 export { listMovements, type MovementFilters, selectionTotals } from './movement-list.ts'
 export {
   correctionRateNeeds,
