@@ -328,6 +328,31 @@ test('a purchase or a sale dated ahead changes nothing of what is held before it
   ])
 })
 
+test('the gain is not said while a line has no price, on its account as on the whole', async () => {
+  const [pea, broker] = [await account('PEA'), await account('Broker')]
+  const [fund, house] = [await asset('Fund'), await asset('House share')]
+  await buy(pea, fund, '2026-08-02', '1', '100')
+  await buy(broker, house, '2026-08-03', '1', '500')
+  await typed(fund, '130', '2026-08-04')
+
+  const gains = async () => {
+    const { accounts, totals } = await portfolio(db(), OWNER, TODAY)
+    return [...accounts, totals].map(({ gain, costBasis, unpriced }) => [gain, costBasis, unpriced])
+  }
+  // Its whole cost would show as a loss.
+  assert.deepEqual(await gains(), [
+    [null, '500.00', 1],
+    ['30.00', '100.00', 0],
+    [null, '600.00', 1],
+  ])
+  await typed(house, '480', '2026-08-04')
+  assert.deepEqual(await gains(), [
+    ['-20.00', '500.00', 0],
+    ['30.00', '100.00', 0],
+    ['10.00', '600.00', 0],
+  ])
+})
+
 test('the lines of an account gather by nature, each mass with its totals, the one worth the most first', async () => {
   const broker = await account('Broker')
   const fund = await asset('Home fund', { nature: 'fund' })

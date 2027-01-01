@@ -55,7 +55,7 @@ export interface Totals {
   holdings: string
   /** What the lines cost, order fees included. */
   costBasis: string
-  /** The holdings less their cost. */
+  /** The holdings less their cost. Null while a line has no price: its cost would show as a loss. */
   gain: string | null
   /** What had been put in by then, less what had been taken out. */
   netContributions: string
@@ -150,7 +150,7 @@ function totalsOf(lines: readonly HeldAsset[], cash: Money, contributions: Money
     cash: amountOf(cash),
     holdings: amountOf(holdings),
     costBasis: amountOf(cost),
-    gain: amountOf(subtract(holdings, cost)),
+    gain: unpriced === 0 ? amountOf(subtract(holdings, cost)) : null,
     netContributions: amountOf(contributions),
     totalReturn: unpriced === 0 ? amountOf(subtract(value, contributions)) : null,
     unpriced,
