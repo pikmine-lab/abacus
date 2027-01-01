@@ -1,10 +1,23 @@
-import { add, addDays, amountOf, type CalendarDate, daysBetween, type Money, subtract } from '@abacus/kernel'
+import {
+  add,
+  addDays,
+  addQuantities,
+  amountOf,
+  type CalendarDate,
+  daysBetween,
+  type Money,
+  perUnit,
+  quantity,
+  quantityText,
+  subtract,
+  times,
+} from '@abacus/kernel'
 import { contributionSeries, contributionsOn, listAccounts } from '@abacus/ledger'
 import { closesOf, instruments, quotesOf } from '@abacus/market'
 import type { Executor } from '@abacus/platform'
 import { sortBy } from '@abacus/platform/sort'
 import { NOTHING, read } from './cents.ts'
-import { type Holding, holdingsOf } from './cost.ts'
+import { type Holding, holdingsOf, type Trade } from './cost.ts'
 import { type Mass, massesOf, natureOf } from './masses.ts'
 import { type Asset, assetsOf, tradesOf } from './rows.ts'
 import { type Closes, historyOf, type ValuationDay, type ValuationHistory, worthByDay } from './series.ts'
@@ -31,7 +44,7 @@ export interface Position extends Holding {
   manualPrice: boolean
 }
 
-/** An asset over all the accounts that hold it. */
+/** An asset over all the accounts that hold it: what its lines add up to, as they are shown. */
 export type HeldAsset = Omit<Position, 'accountId'>
 
 export interface Totals {
@@ -145,6 +158,27 @@ function totalsOf(lines: readonly HeldAsset[], cash: Money, contributions: Money
 }
 
 /**
+ * An asset from its lines. Each account keeps the cost of what it bought, so the average
+ * is that of these costs: to walk the trades as if on one account would mix them.
+ */
+function wholeOf(lines: readonly Position[]): HeldAsset {
+  const { accountId: _, ...asset } = lines[0]!
+  const held = lines.map((line) => quantity(line.quantity))
+  const whole = held.reduce(addQuantities)
+  const cost = lines.map(({ averageCost }, n) => times(read(averageCost), held[n]!)).reduce(add)
+  const sumOf = (figure: 'costBasis' | 'value' | 'gain') => amountOf(total(lines.map((line) => line[figure])))
+  return {
+    ...asset,
+    quantity: quantityText(whole),
+    averageCost: perUnit(cost, whole),
+    costBasis: sumOf('costBasis'),
+    // The price is that of the asset: all its lines have a value, or none has.
+    value: asset.value && sumOf('value'),
+    gain: asset.gain && sumOf('gain'),
+  }
+}
+
+/**
  * What a person holds on that day, account by account and altogether, at the last known
  * prices. Seven queries at most, however many accounts and assets there are.
  *
@@ -181,19 +215,18 @@ export async function portfolio(
       },
     ]),
   )
-  const described = <H extends { assetId: string }>(holdings: readonly H[]) =>
-    holdings.flatMap((holding) => {
-      // Read after the trades: an asset that went away in between is held no more.
-      const asset = byId.get(holding.assetId)
-      return asset ? [{ ...holding, ...asset }] : []
-    })
+  const lines = holdingsOf(trades, prices, on).flatMap((holding): Position[] => {
+    // Read after the trades: an asset that went away in between is held no more.
+    const asset = byId.get(holding.assetId)
+    return asset ? [{ ...holding, ...asset }] : []
+  })
   // The names of one account go as the database orders them, as those of every list it gives.
   const ranks = new Map(assets.map(({ id }, rank) => [id, rank]))
   const rankOf = ({ assetId }: HeldAsset) => ranks.get(assetId)!
 
-  const lines = Map.groupBy(described(holdingsOf(trades, prices, on)), ({ accountId }) => accountId)
+  const byAccount = Map.groupBy(lines, ({ accountId }) => accountId)
   const accounts = held.map(({ id, name, balance }) => {
-    const positions = ranked(lines.get(id) ?? [], sort, rankOf)
+    const positions = ranked(byAccount.get(id) ?? [], sort, rankOf)
     return {
       accountId: id,
       name,
@@ -203,11 +236,7 @@ export async function portfolio(
     }
   })
   const all = accounts.flatMap(({ positions }) => positions)
-  const whole = holdingsOf(
-    trades.map((trade) => ({ ...trade, accountId: '' })),
-    prices,
-    on,
-  ).map(({ accountId: _, ...holding }) => holding)
+  const assetsHeld = [...Map.groupBy(all, ({ assetId }) => assetId).values()].map(wholeOf)
   return {
     accounts,
     masses: massesOf(ranked(all, sort, ({ assetName }) => assetName)),
@@ -216,7 +245,7 @@ export async function portfolio(
       total(accounts.map(({ cash }) => cash)),
       total(accounts.map(({ netContributions }) => netContributions)),
     ),
-    assets: ranked(described(whole), sort, rankOf),
+    assets: ranked(assetsHeld, sort, rankOf),
     since,
   }
 }
@@ -243,6 +272,22 @@ async function closesByAsset(sql: Executor, userId: string, to: CalendarDate): P
       return manualPrice && manualPricedOn ? [[id, { days: [manualPricedOn], prices: [manualPrice] }]] : []
     }),
   )
+}
+
+/**
+ * These trades in the groups whose worth is rounded apart. An asset traded on several
+ * accounts goes account by account, as its lines do in a portfolio, so that the last day
+ * is worth what they add up to. All the others go in one group: rounded account by
+ * account, they would drift from their sum by a cent here and there.
+ */
+function roundedApart(trades: readonly Trade[]): Trade[][] {
+  const accounts = new Map<string, Set<string>>()
+  for (const { assetId, accountId } of trades)
+    accounts.set(assetId, (accounts.get(assetId) ?? new Set()).add(accountId))
+  const groups = Map.groupBy(trades, ({ assetId, accountId }) =>
+    accounts.get(assetId)!.size > 1 ? accountId : null,
+  )
+  return [...groups.values()]
 }
 
 /**
@@ -273,11 +318,11 @@ export async function valuationHistory(
     { from, to },
     held.map(({ id }) => id),
   )
-  const trades = await tradesOf(sql, userId)
+  const trades = (await tradesOf(sql, userId)).filter(({ operatedOn }) => operatedOn <= to)
   const closes = await closesByAsset(sql, userId, to)
-  const worth = worthByDay(trades, closes, { from, to })
+  const worths = roundedApart(trades).map((group) => worthByDay(group, closes, { from, to }))
   const days = flows.map(({ day, balance, contributed }, n) => {
-    const value = add(read(balance), read(worth[n]!))
+    const value = add(read(balance), total(worths.map((worth) => worth[n]!)))
     return {
       day,
       value: amountOf(value),
@@ -299,13 +344,7 @@ export async function holdingsValue(
 ): Promise<{ value: string; unpriced: number }> {
   const trades = await tradesOf(sql, userId)
   const { prices } = await pricedAssets(sql, userId)
-  const held = holdingsOf(
-    trades.map((trade) => ({ ...trade, accountId: '' })),
-    prices,
-    on,
-  )
-  return {
-    value: amountOf(total(held.map(({ value }) => value))),
-    unpriced: held.filter(({ value }) => value === null).length,
-  }
+  const lines = holdingsOf(trades, prices, on)
+  const unpriced = lines.filter(({ value }) => value === null).map(({ assetId }) => assetId)
+  return { value: amountOf(total(lines.map(({ value }) => value))), unpriced: new Set(unpriced).size }
 }

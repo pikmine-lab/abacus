@@ -408,6 +408,57 @@ test('the masses of the whole portfolio span the accounts, each line with the co
   )
 })
 
+test('an asset on several accounts comes to what its lines add up to, in every figure', async () => {
+  const [pea, broker] = [await account('PEA'), await account('Broker')]
+  const fund = await asset('Fund')
+  await typed(fund, '33.33', '2026-08-01')
+  // Walked as if on one account, the sale would take its share of both purchases out of the cost.
+  await buy(pea, fund, '2026-08-02', '1', '100')
+  await buy(broker, fund, '2026-08-03', '0.5', '10')
+  await operation('sell', pea, fund, '2026-08-04', { quantity: '0.5', amount: '16' })
+
+  const { accounts, assets, totals, masses } = await portfolio(db(), OWNER, TODAY)
+  const figures = ({ quantity, averageCost, costBasis, value, gain }: (typeof assets)[number]) => [
+    quantity,
+    averageCost,
+    costBasis,
+    value,
+    gain,
+  ]
+  assert.deepEqual(
+    accounts.map(({ positions }) => positions.map(figures)),
+    [
+      [['0.50000000', '20.00000000', '10.00', '16.67', '6.67']],
+      [['0.50000000', '100.00000000', '50.00', '16.67', '-33.34']],
+    ],
+  )
+  // Each line is 16.665 before it is rounded: their sum, not that of an asset counted whole.
+  assert.deepEqual(assets.map(figures), [['1.00000000', '60.00000000', '60.00', '33.34', '-26.67']])
+  assert.deepEqual(assets.map(Object.keys), [
+    Object.keys(accounts[0]!.positions[0]!).filter((key) => key !== 'accountId'),
+  ])
+  assert.deepEqual([totals.holdings, masses[0]!.value, masses[0]!.gain], ['33.34', '33.34', '-26.67'])
+  assert.deepEqual(await holdingsValue(db(), OWNER, TODAY), { value: '33.34', unpriced: 0 })
+  const curve = await valuationHistory(db(), OWNER, { to: TODAY })
+  // Their cash is 100 + 10 - 16 below zero.
+  assert.deepEqual([curve?.history.end.value, totals.value], ['-60.66', '-60.66'])
+})
+
+test('assets each on an account of their own are rounded together, day by day', async () => {
+  const [pea, broker] = [await account('PEA'), await account('Broker')]
+  for (const [name, accountId] of [
+    ['Fund', pea],
+    ['House share', broker],
+  ] as const) {
+    const id = await asset(name)
+    await typed(id, '33.33', '2026-08-01')
+    await buy(accountId, id, '2026-08-02', '0.5', '10')
+  }
+  const read = await valuationHistory(db(), OWNER, { to: on('2026-08-02') })
+  // Twice 16.665, less the 20 spent.
+  assert.equal(read?.history.end.value, '13.33')
+})
+
 test('a quoted asset takes its nature from its source, and is "other" until the source types it', async () => {
   const broker = await account('Broker')
   for (const [name, kind] of [
