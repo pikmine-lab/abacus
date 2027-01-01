@@ -4,10 +4,7 @@
     "commitments.payment": ["packages/core/src/db/datasources/movements.ts"],
     "investments.asset": ["packages/core/src/db/datasources/investments.ts"],
     "investments.asset_price": ["packages/core/src/db/datasources/investments.ts"],
-    "investments.investment_operation": [
-      "packages/core/src/db/datasources/investments.ts",
-      "packages/core/src/db/datasources/movements.ts"
-    ],
+    "investments.investment_operation": ["packages/core/src/db/datasources/investments.ts"],
     "ledger.account": [
       "packages/core/src/db/datasources/accounts.ts",
       "packages/core/src/db/datasources/investments.ts"
