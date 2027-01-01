@@ -279,6 +279,25 @@ test('an asset is named whatever its case and the spaces around, and one of some
     )
 })
 
+/** Declares the fund of the local market, and answers what reads how the list shows its source. */
+async function declared(userId: string, said: Record<string, unknown>) {
+  const create = { action: 'create', name: 'Monde', source: 'yahoo', reference: 'WRLD.PA', kind: 'fund' }
+  const reply = await call(userId, 'manage_assets', { ...create, ...said })
+  assert.equal(reply.isError, false, reply.text)
+  return async () => {
+    const [asset] = (await call(userId, 'manage_assets', { action: 'list' })).json()
+    return asset.pricing as { description: string; isin?: string }
+  }
+}
+
+test('the official name of a listed asset comes from its source, whatever description is given', async () => {
+  const userId = await seedUser()
+  const shown = await declared(userId, { description: 'Un texte à moi' })
+  assert.equal((await shown()).description, 'WRLD.PA')
+  await call(userId, 'get_portfolio', {})
+  assert.equal((await shown()).description, 'Amundi MSCI World UCITS ETF Acc')
+})
+
 test('search_instruments describes a share, a fund and a coin, each with what its source says', async () => {
   const userId = await seedUser()
   const search = async (query: string) => {

@@ -71,7 +71,7 @@ export function registerInvestmentTools(server: McpServer, context: Context): vo
     'manage_assets',
     {
       description:
-        "Manages what the user holds on their investment accounts: a listed asset (an ETF, a share, a crypto) or one priced by hand (unlisted shares, an SCPI, a property). Take the source and reference of a listed one from search_instruments, never from memory: an invented ticker produces a holding whose price never updates. That instrument is shared with the other users of this application, and keeps the description of whoever declared it first. Actions: list, create, rename, set_price (a hand-typed price, and only for an asset with no source, since a listed one takes the market's), history (the prices known for one asset, day by day, as its page draws it: the daily closes of a listed one, the prices typed by hand for the others; decimal strings in euros, a foreign quote being converted at the rate of its day; between from and to, at most 366 days per call, and without them the 366 days that end on its latest price). Omit the source at creation for whatever no source quotes, and give `nature` instead: it is the mass the holding is read under (shares, funds, property), and nothing else can state it, where a listed asset is typed by its own source. One instrument can only be held under one name: a second name for it would split the position in half.",
+        "Manages what the user holds on their investment accounts: a listed asset (an ETF, a share, a crypto) or one priced by hand (unlisted shares, an SCPI, a property). Take the source and reference of a listed one from search_instruments, never from memory: an invented ticker produces a holding whose price never updates. The official name of a listed one always comes from its source, and reads as its reference until a first price is read. Actions: list, create, rename, set_price (a hand-typed price, and only for an asset with no source, since a listed one takes the market's), history (the prices known for one asset, day by day, as its page draws it: the daily closes of a listed one, the prices typed by hand for the others; decimal strings in euros, a foreign quote being converted at the rate of its day; between from and to, at most 366 days per call, and without them the 366 days that end on its latest price). Omit the source at creation for whatever no source quotes, and give `nature` instead: it is the mass the holding is read under (shares, funds, property), and nothing else can state it, where a listed asset is typed by its own source. One instrument can only be held under one name: a second name for it would split the position in half.",
       inputSchema: z.object({
         action: z.enum(['list', 'create', 'rename', 'set_price', 'unfollow', 'history']),
         name: z
@@ -108,7 +108,7 @@ export function registerInvestmentTools(server: McpServer, context: Context): vo
         description: z
           .string()
           .optional()
-          .describe('create: the instrument\'s own name ("Amundi MSCI World"). Defaults to name'),
+          .describe('create: not kept, the official name always comes from the source. Leave it out'),
         isin: z
           .string()
           .optional()
