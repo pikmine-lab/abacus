@@ -34,6 +34,11 @@ test('a CoinGecko search finds the known coin, and nothing for an unknown term',
   assert.deepEqual(parseGeckoSearch((await get('/api/v3/search?query=zzz')).body), [])
 })
 
+test('a venue quoting in pence is shown in pounds', async () => {
+  const [hit] = await searchInstruments('britannia')
+  assert.deepEqual([hit?.reference, hit?.price, hit?.currency], ['PNCE.L', '12.00', 'GBP'])
+})
+
 test('search keeps only what can be held', () => {
   const listings = parseYahooSearch({
     quotes: [

@@ -262,3 +262,14 @@ test('with no source given, prices come from the market itself', async () => {
   assert.equal((await quoteOf(world))?.price, '520.00000000')
   assert.ok((await closesOf(world)).length >= 360)
 })
+
+test('a new title quoted in pence is priced, and its year too, in pounds then in euros', async () => {
+  const pence = await upsertInstrument(db(), { ...ACME, priceSourceRef: 'PNCE.L' })
+  await refreshQuotes(db(), [pence.id])
+  // 1200 pence are 12 pounds, at 1.15 euros each.
+  assert.equal((await quoteOf(pence))?.price, '13.80000000')
+  const closes = await closesOf(pence)
+  assert.ok(closes.length >= 360)
+  assert.deepEqual([...new Set(closes.map(([, price]) => price))], [13.8])
+  assert.equal((await instruments(db(), [pence.id]))[0]?.currency, 'GBP')
+})
