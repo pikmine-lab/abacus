@@ -403,6 +403,7 @@ test('a refused correction changes nothing, and leaves neither payee nor debtor'
     ['claim_needs_financing', subscription.id, { refundShares: [owes('Employer', '40', false)] }],
     ['advance_is_expense', salary.id, { refundShares: [owes('Employer', '10')] }],
     ['financing_has_no_lock_in', financing.id, { engagedUntil: '2027-01-01' }],
+    ['financing_has_no_lock_in', financing.id, { engagedUntil: '2027-01-01', targetAccountId: MISSING }],
     // Only a plan feeds an account and buys an asset, and it pays nobody.
     ...[subscription.id, financing.id].flatMap((id): [RefusalCode, string, Edit][] => [
       ['not_a_placement', id, { targetAccountId: broker.id }],

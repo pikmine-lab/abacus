@@ -1,6 +1,7 @@
 import * as commitments from '@abacus/commitments'
 import { linkCommitment, mirrorPlan } from '@abacus/core/services/commitmentLinks'
 import { attachPlan } from '@abacus/investments'
+import { holdAccounts } from '@abacus/ledger'
 import * as z from 'zod'
 import { defineEntry } from '../entry.ts'
 import { amount, day, id } from '../fields.ts'
@@ -36,6 +37,8 @@ export const createInvestmentPlan = defineEntry({
   run: ({ sql, context: { userId, today } }, { asset, activityId, ...terms }) =>
     throughLegacy(async () => {
       const assetId = await assetIdOf(sql, userId, asset)
+      // The one it feeds stays an investment account until the plan is kept.
+      await holdAccounts(sql, userId, [terms.accountId, terms.targetAccountId])
       const plan = await commitments.createPlan(sql, userId, stated(terms), today)
       await linkCommitment(sql, userId, plan.id, { activityId })
       await attachPlan(sql, userId, plan.id, assetId)

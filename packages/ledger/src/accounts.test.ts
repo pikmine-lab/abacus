@@ -113,6 +113,35 @@ test('the behavior of an account holding investment operations no longer moves',
   )
 })
 
+test('the behavior of an account that plans feed no longer moves', async () => {
+  const account = await create({ name: 'PEA', behavior: 'investment' })
+  let asked = 0
+  const fed = (count: number) => ({
+    plans: async () => {
+      asked++
+      return count
+    },
+  })
+  const becomes = (behavior: AccountBehavior, count: number) =>
+    editAccount(db(), OWNER, account.id, { behavior }, fed(count))
+
+  await assert.rejects(becomes('savings', 1), refusal('account_has_plans'))
+  assert.equal((await becomes('savings', 0)).behavior, 'savings')
+  await becomes('investment', 0)
+
+  // Counted only when the behavior moves, and once nothing else holds it where it is.
+  asked = 0
+  await becomes('investment', 1)
+  await editAccount(db(), OWNER, account.id, { name: 'PEA Bourse' }, fed(1))
+  await assert.rejects(
+    editAccount(db(), STRANGER, account.id, { behavior: 'savings' }, fed(1)),
+    refusal('account_not_found'),
+  )
+  await recordCashEntry(db(), OWNER, { accountId: account.id, happenedOn: on('2026-02-01'), amount: '-12' })
+  await assert.rejects(becomes('savings', 1), refusal('account_has_operations'))
+  assert.equal(asked, 0)
+})
+
 test('closing the wrong account is not a dead end', async () => {
   const account = await create({ name: 'Courant' })
 

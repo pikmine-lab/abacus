@@ -9,8 +9,8 @@
  *   reads several and leaves those out. `commitmentIdsOf` names all those of a
  *   person, ended ones included. `holdCommitment` holds one too, until the
  *   transaction ends.
- * - `commitmentsOnCard` counts those charged to a card, and `reassignActor`
- *   gives those of an actor to another one.
+ * - `commitmentsOnCard` counts those charged to a card, `plansFeeding` those that
+ *   feed an account, and `reassignActor` gives those of an actor to another one.
  * - declare.ts creates them, changes.ts corrects and cancels them.
  * - occurrences.ts says what falls next, confirms it or skips it, and
  *   schedule.ts revises the schedule of a financing.
@@ -45,6 +45,7 @@ export {
   commitmentsOnCard,
   holdCommitment,
   type Installment,
+  plansFeeding,
   reassignActor,
 } from './rows.ts'
 export * from './schedule.ts'

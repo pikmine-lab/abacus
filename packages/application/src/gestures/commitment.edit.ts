@@ -2,6 +2,7 @@ import * as commitments from '@abacus/commitments'
 import { linkCommitment, mirrorPlan } from '@abacus/core/services/commitmentLinks'
 import { catchUpLinks } from '@abacus/core/services/movementLinks'
 import { attachPlan } from '@abacus/investments'
+import { holdAccounts } from '@abacus/ledger'
 import { Refusal } from '@abacus/platform'
 import { setCommitmentShares } from '@abacus/recoveries'
 import * as z from 'zod'
@@ -19,6 +20,11 @@ import {
   shownCommitment,
 } from './commitment.shared.ts'
 import { actorRef, actorsNamed } from './movement.shared.ts'
+
+/** An account that is missing is refused by the module, in its turn among the faults of a correction. */
+function leftToRefuse(error: unknown): void {
+  if (!(error instanceof Refusal)) throw error
+}
 
 /**
  * Corrects what a commitment says of itself, from its next occurrence on: what
@@ -59,6 +65,8 @@ export const editCommitment = defineEntry({
     if (asset && kind !== 'investment_plan')
       throw new Refusal('not_a_placement', 'Only a scheduled placement buys an asset')
     const assetId = asset && (await assetIdOf(sql, userId, asset))
+    // The account it is to feed stays an investment one until the correction is kept.
+    if (edit.targetAccountId) await holdAccounts(sql, userId, [edit.targetAccountId]).catch(leftToRefuse)
     const commitment = await commitments.editCommitment(sql, userId, id, said, today)
     await throughLegacy(async () => {
       await linkCommitment(sql, userId, id, { activityId })

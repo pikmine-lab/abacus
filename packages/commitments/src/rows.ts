@@ -156,6 +156,18 @@ export async function commitmentsOnCard(sql: Executor, cardId: string): Promise<
   return row.count
 }
 
+/**
+ * How many plans feed an account, cancelled or not: each says it feeds an investment
+ * account, which the account has to stay. It holds nothing.
+ */
+export async function plansFeeding(sql: Executor, userId: string, accountId: string): Promise<number> {
+  const [row] = await sql<[{ count: number }]>`
+    select count(*)::int as count from commitments.commitment
+    where user_id = ${userId} and target_account_id = ${accountId}
+  `
+  return row.count
+}
+
 /** Gives every commitment of an actor to another one, when the two turn out to be the same. */
 export async function reassignActor(tx: Executor, userId: string, from: string, to: string): Promise<void> {
   await tx`
