@@ -59,9 +59,11 @@ export async function stateShares(panel: Locator, shares: FinancingShareOwed[]):
 /** Opens a movement of the list, then its correction. */
 async function correctingOf({ page, visit }: WebContext, { counterparty, on }: MovementRef) {
   await visit('/movements')
+  // A transfer's line names both accounts, "Compte courant → PEA", and is
+  // pointed at by the second. Two lines answering to it fail the click.
   await page
     .getByRole('button', {
-      name: new RegExp(`^Ouvrir ${escaped(shortDate(on))} · ${escaped(counterparty)} · `),
+      name: new RegExp(`^Ouvrir ${escaped(shortDate(on))} · (?:[^→]+ → )?${escaped(counterparty)} · `),
     })
     .click()
   await page.getByRole('dialog', { name: counterparty }).getByRole('button', { name: 'Corriger' }).click()
