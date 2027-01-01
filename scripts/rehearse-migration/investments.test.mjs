@@ -22,6 +22,8 @@ const service = (said = {}) => ({
           averageCost: '10.00000000',
           costBasis: '100.00',
           price: '11.5',
+          pricedAt: new Date('2026-03-02T16:30:00Z'),
+          manualPrice: false,
           value: '115.00',
           gain: '15.00',
           nature: 'equity',
@@ -33,10 +35,16 @@ const service = (said = {}) => ({
           averageCost: '200.00000000',
           costBasis: '400.00',
           price: null,
+          pricedAt: null,
+          manualPrice: false,
           value: null,
           gain: null,
           nature: 'real_estate',
         },
+      ],
+      masses: [
+        { nature: 'equity', positions: [], value: '115.00', costBasis: '100.00', gain: '15.00', unpriced: 0 },
+        { nature: 'real_estate', positions: [], value: '0.00', costBasis: '400.00', gain: null, unpriced: 1 },
       ],
       costBasis: '500.00',
       value: '94.90',
@@ -73,7 +81,52 @@ const service = (said = {}) => ({
       movementId: 'm1',
     },
   ],
-  listAssets: async () => [{ id: 'share' }, { id: 'followed' }],
+  // Another order than the one of each account: this one is its own.
+  holdingsByNature: ([{ account, positions, masses }]) =>
+    masses.toReversed().map((mass) => ({
+      ...mass,
+      positions: positions
+        .filter(({ nature }) => nature === mass.nature)
+        .map((position) => ({ ...position, accountId: account.id })),
+    })),
+  holdingsValue: async () => ({ value: 115.1 + 0.2, unpriced: 1 }),
+  listAssets: async () => [
+    {
+      id: 'share',
+      name: 'Air Liquide',
+      instrument: {
+        id: 'i1',
+        priceSource: 'euronext',
+        priceSourceRef: 'FR0000120073-XPAR',
+        name: 'AIR LIQUIDE',
+        isin: 'FR0000120073',
+      },
+      nature: 'equity',
+      manualPrice: null,
+      manualPricedOn: null,
+    },
+    {
+      id: 'followed',
+      name: 'SCPI suivie',
+      instrument: null,
+      nature: 'real_estate',
+      manualPrice: '200.5',
+      manualPricedOn: '2026-01-31',
+    },
+    {
+      id: 'unknown',
+      name: 'Inconnu',
+      instrument: null,
+      nature: 'other',
+      manualPrice: null,
+      manualPricedOn: null,
+    },
+  ],
+  assetPrices: async () =>
+    new Map([
+      ['share', '11.5'],
+      ['followed', '200.5'],
+    ]),
   assetHistory: async (_, id) =>
     id === 'share'
       ? [
@@ -111,16 +164,55 @@ test('what is held is read by account, by line, by operation and by day, each fi
         contributions: '94.90',
         performance: '0.00',
         unpriced: 1,
+        masses: 'equity 115.00 100.00 15.00 0, real_estate 0.00 400.00  1',
+      },
+    ],
+    portfolio: {
+      value: '115.30',
+      unpriced: 1,
+      masses: 'real_estate 0.00 400.00  1, equity 115.00 100.00 15.00 0',
+      order: ['compte pea, actif unlisted', 'compte pea, actif share'],
+    },
+    assets: [
+      {
+        id: 'share',
+        name: 'Air Liquide',
+        nature: 'equity',
+        instrument: '["euronext","FR0000120073-XPAR","AIR LIQUIDE","FR0000120073"]',
+        price: '11.50000000',
+        manualPrice: null,
+        manualPricedOn: null,
+      },
+      {
+        id: 'followed',
+        name: 'SCPI suivie',
+        nature: 'real_estate',
+        instrument: null,
+        price: '200.50000000',
+        manualPrice: '200.50000000',
+        manualPricedOn: '2026-01-31',
+      },
+      {
+        id: 'unknown',
+        name: 'Inconnu',
+        nature: 'other',
+        instrument: null,
+        price: null,
+        manualPrice: null,
+        manualPricedOn: null,
       },
     ],
     lines: [
       {
         accountId: 'pea',
         assetId: 'share',
+        name: 'Air Liquide',
         quantity: '123456789012.12345678',
         averageCost: '10.00000000',
         costBasis: '100.00',
         price: '11.50000000',
+        pricedAt: '2026-03-02T16:30:00.000Z',
+        byHand: false,
         value: '115.00',
         gain: '15.00',
         mass: 'equity',
@@ -128,10 +220,13 @@ test('what is held is read by account, by line, by operation and by day, each fi
       {
         accountId: 'pea',
         assetId: 'unlisted',
+        name: 'SCPI',
         quantity: '2.00000000',
         averageCost: '200.00000000',
         costBasis: '400.00',
         price: null,
+        pricedAt: null,
+        byHand: false,
         value: null,
         gain: null,
         mass: 'real_estate',
@@ -173,7 +268,11 @@ test('what is held is read by account, by line, by operation and by day, each fi
       low: { '2026-03-01': first },
       milestones: { '2026-03-01': first, '2026-03-02': second },
     },
-    prices: { share: { '2026-03-01': '11.00000000', '2026-03-02': '11.50000000' }, followed: {} },
+    prices: {
+      share: { '2026-03-01': '11.00000000', '2026-03-02': '11.50000000' },
+      followed: {},
+      unknown: {},
+    },
   })
 })
 
@@ -210,7 +309,10 @@ test('someone who never bought anything has no day to read', async () => {
   const empty = {
     portfolio: async () => [],
     listOperations: async () => [],
+    holdingsByNature: () => [],
+    holdingsValue: async () => ({ value: 0, unpriced: 0 }),
     listAssets: async () => [],
+    assetPrices: async () => new Map(),
     valuation: () => assert.fail('there is no day to value'),
   }
   assert.deepEqual(await read(empty), NOTHING_HELD)
