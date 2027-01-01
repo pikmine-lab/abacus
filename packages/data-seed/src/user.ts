@@ -74,6 +74,12 @@ export const OWNED_TABLES = [
  */
 export async function wipe(userId: string): Promise<void> {
   await db().begin(async (tx) => {
+    // What a placement buys has no owner column either, and no cascade takes it away: its
+    // key keeps the commitment from being deleted under it.
+    await tx`
+      delete from investments.plan
+      where commitment_id in (select id from commitments.commitment where user_id = ${userId})
+    `
     for (const table of OWNED_TABLES) await tx`delete from ${tx(table)} where user_id = ${userId}`
   })
 }

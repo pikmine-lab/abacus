@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, mock, test } from 'node:test'
-import { commitments, contextFor, financingSchedule, movements } from '@abacus/application'
+import { catchUp, commitments, contextFor, financingSchedule, movements } from '@abacus/application'
 import { auth } from '@abacus/auth'
 import { db } from '@abacus/core/db'
 import { setupDb, teardownDb, truncateAll } from '../../core/test/helpers.ts'
@@ -154,6 +154,9 @@ test('the demo data writes through every service, and a second run rewrites it w
   const userId = await seedDemo()
   const first = await rowsOwnedBy(userId)
   assert.ok(first.movement! > 0)
+
+  // The application that reads the demo has started since, and noted what each placement buys.
+  await catchUp()
 
   assert.equal(await seedDemo(), userId)
   assert.deepEqual(await rowsOwnedBy(userId), first)
