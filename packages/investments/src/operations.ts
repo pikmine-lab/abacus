@@ -130,8 +130,7 @@ function totalSaid({ quantity, amount, unitPrice }: OperationSaid): string {
   if (amount !== undefined && unitPrice !== undefined) throw contradictory()
   if (unitPrice !== undefined && !isAboveZero(quantity))
     throw new Refusal('needs_quantity', 'A unit price needs the quantity it applies to')
-  const total =
-    unitPrice === undefined ? amount : isAboveZero(unitPrice) ? totalOf(quantity!, unitPrice) : '0'
+  const total = unitPrice === undefined ? amount : totalAt(quantity!, unitPrice)
   if (!isAboveZero(total))
     throw new Refusal('bad_amount', 'An operation needs its amount, or a unit price, always above zero')
   return total
@@ -353,7 +352,7 @@ export async function correctOperation(
   id: string,
   edit: OperationEdit,
 ): Promise<{ operation: Operation; cash: CashLeg | null }> {
-  // Neither its type nor its asset ever changes: the rest is read again once it is held.
+  // Its type never changes: the rest is read again once it is held.
   const found = await operationOf(tx, userId, id)
   if (edit.quantity !== undefined) {
     if (!isTrade(found.type)) throw noQuantity()

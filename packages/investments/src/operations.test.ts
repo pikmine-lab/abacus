@@ -545,11 +545,19 @@ test('an operation is not moved to a closed account, and stays correctable on th
 })
 
 test('nobody corrects or deletes the operation of someone else, nor moves theirs to another person', async () => {
-  const [bought] = await record(buy('2026-01-05', '10', '1000'))
-  await assert.rejects(correct(bought!.id, { amount: '1' }, STRANGER), refused('operation_not_found'))
-  await assert.rejects(remove(bought!.id, STRANGER), refused('operation_not_found'))
+  const [bought, fee] = await record(
+    buy('2026-01-05', '10', '1000'),
+    on('2026-01-06', 'fee', { amount: '1' }),
+  )
+  for (const { id } of [bought!, fee!]) {
+    await assert.rejects(correct(id, { amount: '2' }, STRANGER), refused('operation_not_found'))
+    await assert.rejects(remove(id, STRANGER), refused('operation_not_found'))
+  }
   await assert.rejects(correct(bought!.id, { accountId: THEIR_BROKER }), refused('account_not_found'))
-  assert.equal((await rows())[0]!.amount, '1000.00')
+  assert.deepEqual(
+    (await rows()).map(({ amount }) => amount),
+    ['1000.00', '1.00'],
+  )
 })
 
 test('a trade declared by its unit price stores the exact cost basis', async () => {
@@ -1071,6 +1079,7 @@ test('a place made up with care is refused too, before the database stops on it'
     [DATE, ['date', 'desc', '0000-01-01', '0000-01-01', MOMENT, WORLD]],
     [DATE, ['date', 'desc', 'today', DAY, MOMENT, WORLD]],
     [DATE, ['date', 'desc', 5, DAY, MOMENT, WORLD]],
+    [by('amount', 'desc'), ['amount', 'desc', '1.00', '2026-02-31', MOMENT, WORLD]],
     [by('amount', 'desc'), ['amount', 'desc', 'NaN', DAY, MOMENT, WORLD]],
     [by('quantity', 'asc'), ['quantity', 'asc', 'many', DAY, MOMENT, WORLD]],
     [by('asset', 'asc'), ['asset', 'asc', '\0', DAY, MOMENT, WORLD]],
