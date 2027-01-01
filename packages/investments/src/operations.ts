@@ -72,6 +72,33 @@ const isTrade = (type: OperationType) => type === 'buy' || type === 'sell'
 const ABOVE_ZERO = /^(?=.*[1-9])\d+(\.\d+)?$/
 const isAboveZero = (text: string | undefined): text is string => text !== undefined && ABOVE_ZERO.test(text)
 
+/** Whether a column that keeps so many digits before the point takes this, rounded to its decimals. */
+const fits = (rounded: string, digits: number) => isAboveZero(rounded) && rounded.indexOf('.') <= digits
+
+function keptQuantity(said: string): string {
+  const rounded = quantityText(quantity(said))
+  if (!fits(rounded, 12))
+    throw new Refusal(
+      'needs_quantity',
+      'A quantity is above zero with its eight decimals, and has twelve digits at most before them',
+    )
+  return rounded
+}
+
+function keptAmount(said: string): string {
+  const rounded = toCents(read(said))
+  if (!fits(rounded, 10))
+    throw new Refusal(
+      'bad_amount',
+      'An amount is at least a cent, and has ten digits at most before the cents',
+    )
+  return rounded
+}
+
+/** What a quantity comes to. A unit price that is none comes to nothing, which no operation takes. */
+const totalAt = (quantity: string, unitPrice: string) =>
+  isAboveZero(unitPrice) ? totalOf(quantity, unitPrice) : '0'
+
 /** Read off the row, so that the ledger holds the same amount to the cent. */
 function legOf({ id, type, accountId, operatedOn, amount, cashEntryId }: Kept): CashLeg {
   const received = type === 'sell' || type === 'dividend'
@@ -108,7 +135,8 @@ const contradictory = () =>
     'amount_or_unit_price',
     'Give either the total amount or the unit price, not both: they would contradict each other',
   )
-const noQuantity = () => new Refusal('unexpected_quantity', 'Only a buy or a sell moves a quantity')
+const noQuantity = () =>
+  new Refusal('unexpected_quantity', 'Only a buy or a sell moves a quantity, or has a unit price')
 
 /** An operation as it is recorded. Judged in this order: of two faults, a person is always told the same one. */
 function rowOf(
@@ -132,8 +160,8 @@ function rowOf(
     accountId: account.id,
     assetId,
     type,
-    quantity: trade ? quantityText(quantity(said.quantity!)) : null,
-    amount: toCents(read(amount)),
+    quantity: trade ? keptQuantity(said.quantity!) : null,
+    amount: keptAmount(amount),
     operatedOn,
     note,
   }
@@ -246,8 +274,9 @@ async function record(
  * The first line at fault is the one refused, and its faults come in this order:
  * `account_not_found`, `not_an_investment_account`, `account_closed`,
  * `amount_or_unit_price`, `needs_quantity` without one for a unit price, `bad_amount`,
- * `needs_quantity`, `unexpected_quantity`, `needs_asset`, `asset_not_found`. Then, once
- * every line is right, `oversold`. Nothing said is `no_operations`.
+ * `needs_quantity`, `unexpected_quantity`, `needs_asset`, `asset_not_found`, then
+ * `needs_quantity` and `bad_amount` for what rounds to nothing or is too large to keep.
+ * Once every line is right, `oversold`. Nothing said is `no_operations`.
  */
 export async function recordOperations(
   tx: Executor,
@@ -307,8 +336,9 @@ async function hold(tx: Executor, userId: string, { id, assetId }: Operation): P
  *
  * Refuses, in this order, with `operation_not_found`, `unexpected_quantity`,
  * `needs_quantity`, `bad_amount`, `amount_or_unit_price`, `account_not_found`,
- * `not_an_investment_account`, `account_closed`, then `oversold`. An operation already on
- * a closed account stays correctable there.
+ * `not_an_investment_account`, `account_closed`, `unexpected_quantity` for a unit price,
+ * `needs_quantity` and `bad_amount` for what rounds to nothing or is too large to keep,
+ * then `oversold`. An operation already on a closed account stays correctable there.
  */
 export async function correctOperation(
   tx: Executor,
@@ -331,12 +361,13 @@ export async function correctOperation(
   if (arrival && arrival.id !== before.accountId) requireOpenInvestment(arrival)
   if (Object.keys(edit).length === 0) return { operation: shown(before), cash: null }
 
+  if (edit.unitPrice !== undefined && !isTrade(before.type)) throw noQuantity()
   const total =
-    edit.unitPrice === undefined ? edit.amount : totalOf(edit.quantity ?? before.quantity!, edit.unitPrice)
+    edit.unitPrice === undefined ? edit.amount : totalAt(edit.quantity ?? before.quantity!, edit.unitPrice)
   const row = {
     accountId: arrival?.id ?? before.accountId,
-    quantity: edit.quantity === undefined ? before.quantity : quantityText(quantity(edit.quantity)),
-    amount: total === undefined ? before.amount : toCents(read(total)),
+    quantity: edit.quantity === undefined ? before.quantity : keptQuantity(edit.quantity),
+    amount: total === undefined ? before.amount : keptAmount(total),
     operatedOn: edit.operatedOn ?? before.operatedOn,
     note: edit.note === undefined ? before.note : edit.note,
   }

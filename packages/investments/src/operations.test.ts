@@ -580,6 +580,46 @@ test('a correction by unit price recomputes the total from the quantity', async 
   assert.deepEqual([line!.quantity, line!.costBasis], ['4.00000000', '520.00'])
 })
 
+test('what rounds to nothing or has too many digits is refused, to the last one that holds', async () => {
+  const bounds: [RefusalCode | null, Said][] = [
+    ['needs_quantity', { quantity: '0.000000004' }],
+    [null, { quantity: '0.000000005' }],
+    [null, { quantity: '999999999999.999999994' }],
+    ['needs_quantity', { quantity: '999999999999.999999995' }],
+    ['bad_amount', { amount: '0.004' }],
+    [null, { amount: '0.005' }],
+    [null, { amount: '9999999999.994' }],
+    ['bad_amount', { amount: '9999999999.995' }],
+  ]
+  for (const [code, said] of bounds) {
+    assert.equal(await refusalOf(record(buy('2026-01-05', '1', '1', said))), code, JSON.stringify(said))
+    const [bought] = await record(buy('2026-01-06', '1', '1'))
+    assert.equal(await refusalOf(correct(bought!.id, said)), code, JSON.stringify(said))
+  }
+  // The total of a unit price is held to the same bounds.
+  const { amount: _, ...priced } = buy('2026-01-05', '100000', '0', { unitPrice: '100000' })
+  await assert.rejects(record(priced), refused('bad_amount'))
+  const [bought] = await record(buy('2026-01-07', '100000', '1'))
+  for (const unitPrice of ['100000', '0.00000001', '0', '-1'])
+    await assert.rejects(correct(bought!.id, { unitPrice }), refused('bad_amount'), unitPrice)
+  // Said last of all the faults of a line, but for a sale that is not covered.
+  await assert.rejects(
+    record(sell('2026-01-05', '0.000000004', '0.004', { assetId: MISSING })),
+    refused('asset_not_found'),
+  )
+  await assert.rejects(record(sell('2026-01-05', '9999', '0.004', { assetId: HOUSE })), refused('bad_amount'))
+})
+
+test('a dividend and a fee have no unit price', async () => {
+  const [dividend] = await record(on('2026-01-05', 'dividend', { assetId: WORLD, amount: '12' }))
+  await assert.rejects(correct(dividend!.id, { unitPrice: '3' }), refused('unexpected_quantity'))
+  await assert.rejects(
+    correct(dividend!.id, { unitPrice: '3', accountId: MISSING }),
+    refused('account_not_found'),
+  )
+  assert.equal((await rows())[0]!.amount, '12.00')
+})
+
 test('the purchase of a placement is recorded with the transfer that paid for it', async () => {
   const said = { ...buy('2026-02-01', '0.5', '49.9'), movementId: TRANSFER }
   const { operation, cash } = await inTransaction(async (tx) => {
