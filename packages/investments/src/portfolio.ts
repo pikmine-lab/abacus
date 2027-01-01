@@ -19,6 +19,7 @@ import { sortBy } from '@abacus/platform/sort'
 import { NOTHING, read } from './cents.ts'
 import { type Holding, holdingsOf, type Trade } from './cost.ts'
 import { type Mass, massesOf, natureOf } from './masses.ts'
+import { firstOperationOn } from './operations.ts'
 import { type Asset, assetsOf, tradesOf } from './rows.ts'
 import { type Closes, historyOf, type ValuationDay, type ValuationHistory, worthByDay } from './series.ts'
 import { type AssetNature, DEFAULT_POSITION_SORT, type PositionSort } from './vocabulary.ts'
@@ -95,14 +96,6 @@ const total = (amounts: readonly (string | null)[]): Money =>
 
 const instrumentsOf = (assets: readonly Asset[]): string[] =>
   assets.flatMap(({ instrumentId }) => instrumentId ?? [])
-
-/** The day of the first operation of a person, whatever it was. */
-async function firstOperationOn(sql: Executor, userId: string): Promise<CalendarDate | null> {
-  const [row] = await sql<[{ first: CalendarDate | null }]>`
-    select min(operated_on) as first from investments.investment_operation where user_id = ${userId}
-  `
-  return row.first
-}
 
 /** The assets of a person by name, and the last price of each, or null when none is known. */
 async function pricedAssets(
