@@ -212,6 +212,120 @@ test('fix_investment_operation takes the price of one unit, and the total follow
 const batch = (userId: string, operations: object[]) =>
   call(userId, 'record_investment_operations', { operations })
 
+test('manage_assets list says of each asset its nature, its price and where that price comes from', async () => {
+  const userId = await seedUser()
+  const manage = async (args: Record<string, unknown>) => {
+    const reply = await call(userId, 'manage_assets', args)
+    assert.equal(reply.isError, false, reply.text)
+    return reply.json()
+  }
+  await manage({ action: 'create', name: 'Forêt' })
+  await manage({ action: 'create', name: 'SCPI Rivage', nature: 'real_estate' })
+  await manage({ action: 'set_price', name: 'SCPI Rivage', price: 210.5, pricedOn: '2026-06-30' })
+  assert.deepEqual(await manage({ action: 'list' }), [
+    { name: 'Forêt', status: 'followed', nature: 'other', pricing: 'priced by hand, no price given yet' },
+    {
+      name: 'SCPI Rivage',
+      status: 'followed',
+      nature: 'real_estate',
+      price: 210.5,
+      pricing: 'priced by hand: 210.50000000 on 2026-06-30',
+    },
+  ])
+})
+
+test('get_portfolio keeps the account asked for, its positions in the order asked for', async () => {
+  const userId = await holder()
+  await createAccount(await contextFor(userId), { name: 'CTO', behavior: 'investment' })
+  const bond = await declareAsset(userId, { name: 'Obligation', nature: 'bond' })
+  await setManualPrice(userId, bond.id, '110', '2026-06-30')
+  const buy = { type: 'buy', date: '2026-06-01', account: 'CTO' }
+  await batch(userId, [
+    purchase,
+    { ...buy, asset: 'Obligation', quantity: 3, amount: 300 },
+    { ...buy, asset: 'Fonds Monde', quantity: 2, amount: 900 },
+  ])
+  const read = async (args: Record<string, unknown>) => {
+    const reply = await call(userId, 'get_portfolio', args)
+    assert.equal(reply.isError, false, reply.text)
+    return reply.json()
+  }
+  assert.deepEqual(await read({ account: 'cto', sortBy: 'name' }), {
+    positionOrder: 'name asc',
+    accounts: [
+      {
+        account: 'CTO',
+        cash: -1200,
+        value: -870,
+        costBasis: 1200,
+        netContributions: 0,
+        totalReturn: null,
+        unpricedPositions: 1,
+        masses: [
+          { nature: 'bond', value: 330, costBasis: 300, unrealizedGain: 30, positions: 1 },
+          {
+            nature: 'fund',
+            value: 0,
+            costBasis: 900,
+            unrealizedGain: null,
+            positions: 1,
+            unpricedPositions: 1,
+          },
+        ],
+        positions: [
+          {
+            asset: 'Fonds Monde',
+            nature: 'fund',
+            quantity: 2,
+            averageCost: 450,
+            costBasis: 900,
+            price: null,
+            pricedAt: null,
+            value: null,
+            unrealizedGain: null,
+          },
+          {
+            asset: 'Obligation',
+            nature: 'bond',
+            quantity: 3,
+            averageCost: 100,
+            costBasis: 300,
+            price: 110,
+            pricedAt: '2026-06-30T00:00:00.000Z',
+            pricedByHand: true,
+            value: 330,
+            unrealizedGain: 30,
+          },
+        ],
+      },
+    ],
+  })
+  const all = (await read({})) as { accounts: { account: string }[] }
+  assert.deepEqual(
+    all.accounts.map(({ account }) => account),
+    ['CTO', 'PEA'],
+  )
+})
+
+test('fix_investment_operation corrects the day, the account and the note, which "none" clears', async () => {
+  const userId = await holder()
+  await createAccount(await contextFor(userId), { name: 'CTO', behavior: 'investment' })
+  const [operation] = (await batch(userId, [{ ...purchase, note: 'premier ordre' }])).json().operations
+  const shown = async (account: string) =>
+    (await call(userId, 'list_investment_operations', { account })).json().operations
+  const asRecorded = {
+    ...{ id: operation.id, date: '2026-06-01', type: 'buy', asset: 'Fonds Monde' },
+    ...{ quantity: '10.00000000', amount: 5000 },
+  }
+  assert.deepEqual(await shown('PEA'), [{ ...asRecorded, note: 'premier ordre' }])
+  const fix = (args: Record<string, unknown>) =>
+    call(userId, 'fix_investment_operation', { operationId: operation.id, action: 'correct', ...args })
+  const fixed = await fix({ date: '2026-06-03', account: 'CTO', note: 'None' })
+  assert.equal(fixed.isError, false, fixed.text)
+  assert.deepEqual(await shown('PEA'), [])
+  assert.deepEqual(await shown('CTO'), [{ ...asRecorded, date: '2026-06-03' }])
+})
+
 async function costOf(userId: string, asset: string): Promise<number> {
   const { accounts } = (await call(userId, 'get_portfolio', {})).json() as {
     accounts: { positions: { asset: string; costBasis: number }[] }[]
