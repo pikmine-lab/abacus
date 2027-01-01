@@ -16,6 +16,8 @@
  *   their balance without the cash entries.
  * - `accountOf`, `actorOf`, `categoryOf` and `cardOf` read one row by its id,
  *   and refuse with `<what>_not_found` what is missing or someone else's.
+ *   `holdAccounts` reads accounts and keeps their behavior as it is until the
+ *   transaction ends, for a gesture that depends on it.
  * - `findActor` says who answers to a name, or who comes close. `resolveActor`
  *   gives the actor of a gesture and creates it when allowed to, refusing with
  *   `actor_unknown` otherwise. `createActor`, `editActor`, `addAlias` and
@@ -45,9 +47,10 @@
  *   `checkOf`, `latestChecks` and `listChecks` read the checks.
  *
  * What a correction reads before it writes, it holds first, in one order
- * everywhere: the account or the balance check, then the card, then the
- * movements by ascending id, then the statement. A gesture about several
- * movements holds them all in one call to `holdMovements`, before it reads any.
+ * everywhere: the accounts by ascending id or the balance check, then the card,
+ * then the movements by ascending id, then the statement. A gesture about
+ * several movements holds them all in one call to `holdMovements`, before it
+ * reads any, and one about several accounts in one call to `holdAccounts`.
  *
  * What another module attaches to a movement has its place in that order too:
  * the commitment a movement paid and its installments come before all of these,
@@ -144,6 +147,7 @@ export {
   type Category,
   cardOf,
   categoryOf,
+  holdAccounts,
   type LedgerMovement,
 } from './rows.ts'
 export { cardStatements, confirmStatement, type Statement } from './statements.ts'
