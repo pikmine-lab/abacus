@@ -44,7 +44,7 @@ export interface Totals {
   costBasis: string
   /** The holdings less their cost. */
   gain: string | null
-  /** What was put in, less what was taken out. */
+  /** What had been put in by then, less what had been taken out. */
   netContributions: string
   /** The value less what was put in, so dividends and fees are in it. Null while a line has no price. */
   totalReturn: string | null
@@ -164,7 +164,7 @@ export async function portfolio(
   const contributions = await contributionsOn(
     sql,
     userId,
-    EVER,
+    on,
     held.map(({ id }) => id),
   )
   const since = await firstOperationOn(sql, userId)
