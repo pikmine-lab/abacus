@@ -4,8 +4,8 @@
 // ABACUS_MARKET_COINGECKO_URL (packages/market/src/endpoints.ts). Started
 // once per test run by `--test-global-setup`, this server answers on the paths
 // the app calls, in the shapes the real sources use, with fixed data: one
-// share quoted in dollars, one fund in euros on two venues, one coin, and the USD/EUR and
-// GBP/EUR rates. Prices are flat over the year, so a result never depends on
+// share quoted in dollars, one in pence, one fund in euros on two venues, one coin, and
+// the USD/EUR and GBP/EUR rates. Prices are flat over the year, so a result never depends on
 // the day the tests run. What the real source does not know gets its empty
 // answer, so the app's "nothing found" path is the one exercised.
 //
@@ -33,6 +33,16 @@ const SECURITIES: Record<string, Security> = {
     shortname: 'Acme Corp',
     longname: 'Acme Corporation',
     exchDisp: 'NASDAQ',
+    typeDisp: 'Equity',
+  },
+  // Quoted in pence, as London does: `GBp`, not `GBP`.
+  'PNCE.L': {
+    price: 1200,
+    currency: 'GBp',
+    quoteType: 'EQUITY',
+    shortname: 'Britannia Pence',
+    longname: 'Britannia Pence plc',
+    exchDisp: 'London',
     typeDisp: 'Equity',
   },
   'WRLD.PA': {
