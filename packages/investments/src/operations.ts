@@ -82,15 +82,12 @@ function legOf({ id, type, accountId, operatedOn, amount, cashEntryId }: Kept): 
   }
 }
 
-function requireInvestment({ name, behavior }: Account): void {
+function requireOpenInvestment({ name, behavior, closedOn }: Account): void {
   if (behavior !== 'investment')
     throw new Refusal(
       'not_an_investment_account',
       `"${name}" is not an investment account: only those carry operations`,
     )
-}
-
-function requireOpen({ name, closedOn }: Account): void {
   if (closedOn) throw new Refusal('account_closed', `"${name}" is closed: reopen it before writing to it`)
 }
 
@@ -122,8 +119,7 @@ function rowOf(
   const { accountId, assetId = null, type, operatedOn, note = null } = said
   const account = accounts.get(accountId.toLowerCase())
   if (!account) throw new Refusal('account_not_found', `No account ${accountId} for this user`)
-  requireInvestment(account)
-  requireOpen(account)
+  requireOpenInvestment(account)
   const amount = totalSaid(said)
   const trade = isTrade(type)
   if (trade && !isAboveZero(said.quantity))
@@ -311,7 +307,8 @@ async function hold(tx: Executor, userId: string, { id, assetId }: Operation): P
  *
  * Refuses, in this order, with `operation_not_found`, `unexpected_quantity`,
  * `needs_quantity`, `bad_amount`, `amount_or_unit_price`, `account_not_found`,
- * `not_an_investment_account`, then `oversold`.
+ * `not_an_investment_account`, `account_closed`, then `oversold`. An operation already on
+ * a closed account stays correctable there.
  */
 export async function correctOperation(
   tx: Executor,
@@ -331,7 +328,7 @@ export async function correctOperation(
   }
   const [arrival] = edit.accountId === undefined ? [] : await holdAccounts(tx, userId, [edit.accountId])
   const before = await hold(tx, userId, found)
-  if (arrival && arrival.id !== before.accountId) requireInvestment(arrival)
+  if (arrival && arrival.id !== before.accountId) requireOpenInvestment(arrival)
   if (Object.keys(edit).length === 0) return { operation: shown(before), cash: null }
 
   const total =

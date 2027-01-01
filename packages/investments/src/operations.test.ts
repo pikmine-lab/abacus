@@ -524,6 +524,18 @@ test('of several faults in a correction, the same one is always said', async () 
     assert.equal(await refusalOf(correct(operationId, edit)), code, JSON.stringify(edit))
 })
 
+test('an operation is not moved to a closed account, and stays correctable on the one it is on', async () => {
+  const [bought] = await record(buy('2026-01-05', '10', '1000'))
+  await assert.rejects(correct(bought!.id, { accountId: CLOSED_BROKER }), refused('account_closed'))
+  await db()`update ledger.account set closed_on = '2026-02-01' where id = ${BROKER}`
+  // The form of the web says the account it is on, whatever else is corrected.
+  await correct(bought!.id, { accountId: BROKER.toUpperCase(), amount: '900' })
+  await correct(bought!.id, { accountId: SECOND_BROKER })
+  await assert.rejects(correct(bought!.id, { accountId: BROKER }), refused('account_closed'))
+  const [row] = await rows()
+  assert.deepEqual([row!.accountId, row!.amount], [SECOND_BROKER, '900.00'])
+})
+
 test('nobody corrects or deletes the operation of someone else, nor moves theirs to another person', async () => {
   const [bought] = await record(buy('2026-01-05', '10', '1000'))
   await assert.rejects(correct(bought!.id, { amount: '1' }, STRANGER), refused('operation_not_found'))
