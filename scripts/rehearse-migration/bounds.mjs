@@ -214,6 +214,7 @@ export const NOT_STORED = {
   'financing.create.actor': 'names an actor, whose name is read where it is kept',
   'commitment.edit.actor': 'names an actor, whose name is read where it is kept',
   'investment-plan.create.asset': 'names an asset, which no entry corrects yet',
+  'commitment.edit.asset': 'names an asset, which no entry corrects yet',
   'share.plan.periodUnit': 'spaces the payments worked out from a count, which are kept by their days',
   'share.plan.periodCount': 'spaces the payments worked out from a count, which are kept by their days',
 }
