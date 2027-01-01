@@ -46,6 +46,8 @@ export const REFUSALS: Readonly<Record<RefusalCode, string>> = {
     'This account is closed at that date, so nothing is declared on it afterwards and no activity starts living on it. Check the movement date or the targeted account; reopen it with manage_accounts if it was closed by mistake.',
   account_has_operations:
     'This account holds investment operations, which only an investment account can hold: its behavior cannot change. Everything else about it still corrects.',
+  account_has_plans:
+    'A scheduled placement feeds this account, running or cancelled, so it stays an investment account: what the placement buys lands on it. Everything else about it can change. For an account of another kind, declare a new one.',
   opening_needs_its_day:
     'An opening balance needs the day the account opened: that is the day it starts counting',
   actor_not_found:
@@ -178,6 +180,23 @@ export const REFUSALS: Readonly<Record<RefusalCode, string>> = {
     'No such asset for this user. Get the current names from manage_assets with action list, and declare it there if it was never declared.',
   asset_exists:
     'That name is taken, or that instrument is already held under another name. Reuse it: one instrument held twice would split the position in half.',
+  nature_comes_from_source:
+    'A quoted asset is typed by its price source: leave the nature out, or drop the source',
+  asset_has_operations:
+    'This asset carries operations, so it is part of the history: forgetting it would take a position and its cost with it. Delete its operations with fix_investment_operation first, or keep it.',
+  asset_has_plans:
+    'A scheduled placement buys this asset and keeps it, whether it still runs or was cancelled: the asset is part of its history. Cancelling the placement would not free it, so keep the asset.',
+  asset_is_quoted:
+    'This asset follows a price source, so its price comes from the market: a hand-typed one would be a second answer to the same question. Only an asset declared without a source takes set_price.',
+  amount_or_unit_price:
+    'An operation carries either a total amount or a unit price, not both: passing both would state two different totals. Pick the one the user actually gave.',
+  no_operations: 'There is nothing to record: pass at least one operation.',
+  unexpected_quantity: 'Only a buy or a sell moves a quantity. A dividend and a fee are amounts alone.',
+  needs_asset: 'This operation is about an asset: name the one it concerns.',
+  oversold:
+    'That would sell more than the account holds. Check the quantity, and check the account: a holding bought on one account cannot be sold from another.',
+  operation_not_found:
+    'No such operation for this user. Get a current id from list_investment_operations: an id from an earlier answer may already be gone.',
   reserve_is_income:
     "Only an income is received for a commitment: money from someone into one of the user's accounts. Declare it as an income, or drop forCommitment.",
   reserve_or_refund:
@@ -265,8 +284,6 @@ export const GUIDANCE: Readonly<Record<string, string>> = {
   ...Object.fromEntries(Object.entries(REFUSALS).filter(([code]) => !SAID_BY_THEIR_MESSAGE.has(code))),
   actor_has_no_activity:
     'This actor has no activity, so there is nothing to reattach its history to: attach one with update first.',
-  asset_has_plans:
-    'A scheduled placement buys this asset, so forgetting it would leave the plan with nothing to buy. Cancel the placement first (manage_investment_plan), or keep the asset.',
   activity_exists:
     'An activity already uses that name. Reuse it: activities partition the finances, duplicates defeat that.',
   activity_regime_fixed:
@@ -288,19 +305,6 @@ export const GUIDANCE: Readonly<Record<string, string>> = {
     'The model reads an answer that has not been given. Keep walking browse_regimes (action questions) with the answers so far until it says done, and pass all of them: a rate or a threshold of this model is chosen by that answer.',
   regime_model_excluded:
     'The answers given rule this model out. Call browse_regimes (action questions) with them: it answers with the models they still allow.',
-  oversold:
-    'That would sell more than the account holds. Check the quantity, and check the account: a holding bought on one account cannot be sold from another.',
-  unexpected_quantity: 'Only a buy or a sell moves a quantity. A dividend and a fee are amounts alone.',
-  needs_asset: 'This operation is about an asset: name the one it concerns.',
-  no_operations: 'There is nothing to record: pass at least one operation.',
-  asset_has_operations:
-    'This asset carries operations, so it is part of the history: forgetting it would take a position and its cost with it. Delete its operations with fix_investment_operation first, or keep it.',
-  operation_not_found:
-    'No such operation for this user. Get a current id from list_investment_operations: an id from an earlier answer may already be gone.',
-  amount_or_unit_price:
-    'An operation carries either a total amount or a unit price, not both: passing both would state two different totals. Pick the one the user actually gave.',
-  asset_is_quoted:
-    'This asset follows a price source, so its price comes from the market: a hand-typed one would be a second answer to the same question. Only an asset declared without a source takes set_price.',
   levy_has_settlements:
     'An expense of the activity already settled this rule in its category: it is part of the history and cannot be deleted. Close it instead (action close with validTo), or supersede it if the values changed.',
   levy_referenced:
