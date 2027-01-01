@@ -88,7 +88,8 @@ test('each asset says what it is, whether it is held, and its last price', async
         ...{ id: quoted, name: 'World', nature: 'fund', held: true },
         instrument: {
           ...{ priceSource: 'yahoo', priceSourceRef: 'CW8.PA' },
-          ...{ name: 'Amundi MSCI World', isin: 'FR0010315770' },
+          // Named by its reference until its source gives a name: see upsertInstrument.
+          ...{ name: 'CW8.PA', isin: 'FR0010315770' },
         },
         price: eur('709.07000000'),
         manual: null,
