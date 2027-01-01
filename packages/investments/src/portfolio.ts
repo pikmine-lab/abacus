@@ -315,10 +315,12 @@ export async function valuationHistory(
   const closes = await closesByAsset(sql, userId, to)
   const worths = roundedApart(trades).map((group) => worthByDay(group, closes, { from, to }))
   const days = flows.map(({ day, balance, contributed }, n) => {
-    const value = add(read(balance), total(worths.map((worth) => worth[n]!)))
+    const holdings = total(worths.map((worth) => worth[n]!))
+    const value = add(read(balance), holdings)
     return {
       day,
       value: amountOf(value),
+      holdings: amountOf(holdings),
       contributions: contributed,
       performance: amountOf(subtract(value, read(contributed))),
     }

@@ -250,7 +250,13 @@ test('the opening of an account is money put in, never a gain', async () => {
   )
   const read = await valuationHistory(db(), OWNER, { from: on('2026-01-03'), to: on('2026-01-03') })
   assert.deepEqual(read?.days, [
-    { day: '2026-01-03', value: '5000.00', contributions: '5000.00', performance: '0.00' },
+    {
+      day: '2026-01-03',
+      value: '5000.00',
+      holdings: '2000.00',
+      contributions: '5000.00',
+      performance: '0.00',
+    },
   ])
 })
 
@@ -264,11 +270,12 @@ test('a transfer or an opening dated ahead is no money put in before its day', a
   const returnsOn = async (day: string) => {
     const { accounts, totals } = await portfolio(db(), OWNER, on(day))
     const curve = await valuationHistory(db(), OWNER, { to: on(day) })
-    const { value, netContributions, totalReturn } = totals
+    const { value, holdings, netContributions, totalReturn } = totals
     // The last day of the curve says the same.
     assert.deepEqual(curve?.history.end, {
       day,
       value,
+      holdings,
       contributions: netContributions,
       performance: totalReturn,
     })
@@ -368,6 +375,7 @@ test('a transfer from an account to itself is no money put in, neither in the po
   assert.deepEqual(curve?.history.end, {
     day: '2026-08-02',
     value: '100.00',
+    holdings: '100.00',
     contributions: '100.00',
     performance: '0.00',
   })
@@ -398,10 +406,11 @@ test('a deferred purchase takes money out on the day it is debited, in the portf
     const curve = await valuationHistory(db(), OWNER, { to: on(days.at(-1)!) })
     return await Promise.all(
       days.map(async (day) => {
-        const { value, netContributions, totalReturn } = (await portfolio(db(), OWNER, on(day))).totals
+        const { totals } = await portfolio(db(), OWNER, on(day))
+        const { value, holdings, netContributions, totalReturn } = totals
         assert.deepEqual(
           curve?.days.find((point) => point.day === day),
-          { day, value, contributions: netContributions, performance: totalReturn },
+          { day, value, holdings, contributions: netContributions, performance: totalReturn },
         )
         return [value, netContributions, totalReturn]
       }),
@@ -731,9 +740,29 @@ test('there is no history before the first operation, which may buy nothing', as
   assert.equal((await portfolio(db(), OWNER, TODAY)).since, '2026-01-04')
   const read = await valuationHistory(db(), OWNER, { to: on('2026-01-05') })
   assert.deepEqual(read?.days, [
-    { day: '2026-01-04', value: '45.00', contributions: '50.00', performance: '-5.00' },
-    { day: '2026-01-05', value: '45.00', contributions: '50.00', performance: '-5.00' },
+    { day: '2026-01-04', value: '45.00', holdings: '0.00', contributions: '50.00', performance: '-5.00' },
+    { day: '2026-01-05', value: '45.00', holdings: '0.00', contributions: '50.00', performance: '-5.00' },
   ])
+})
+
+test('the holdings of a day leave the cash out, and are zero without a price or once all is sold', async () => {
+  const pea = await account('PEA', { openingBalance: '1000', openedOn: '2026-01-01' })
+  const unpriced = await asset('Unlisted shares')
+  const house = await asset('House share')
+  await typed(house, '60.005', '2026-01-02')
+  await buy(pea, unpriced, '2026-01-01', '1', '100')
+  await buy(pea, house, '2026-01-02', '3', '150')
+  await operation('sell', pea, house, '2026-01-03', { quantity: '3', amount: '180' })
+
+  const read = await valuationHistory(db(), OWNER, { to: on('2026-01-03') })
+  assert.deepEqual(
+    read?.days.map(({ holdings, value }) => [holdings, value]),
+    [
+      ['0.00', '900.00'],
+      ['180.02', '930.02'],
+      ['0.00', '930.00'],
+    ],
+  )
 })
 
 test('each day is worth the quantity held by then, at the last close known', async () => {
@@ -810,12 +839,14 @@ test('money put in does not move the performance, a price does', async () => {
   assert.deepEqual(day('2026-01-04'), {
     day: '2026-01-04',
     value: '1000.00',
+    holdings: '1000.00',
     contributions: '1000.00',
     performance: '0.00',
   })
   assert.deepEqual(day('2026-01-05'), {
     day: '2026-01-05',
     value: '2000.00',
+    holdings: '1000.00',
     contributions: '2000.00',
     performance: '0.00',
   })

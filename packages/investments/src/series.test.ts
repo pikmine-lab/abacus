@@ -137,6 +137,7 @@ const daysOf = (performances: readonly string[]): ValuationDay[] =>
   performances.map((performance, n) => ({
     day: addDays(day('2026-01-01'), n),
     value: '1.00',
+    holdings: '1.00',
     contributions: '1.00',
     performance,
   }))
