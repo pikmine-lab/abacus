@@ -16,6 +16,7 @@ import {
   stopFollowing,
 } from './assets.ts'
 import { type Asset, assetsOf, holdAssets, plansOf } from './rows.ts'
+import type { AssetNature } from './vocabulary.ts'
 
 assertTestDatabase(process.env.DATABASE_URL ?? 'postgresql://unset/')
 
@@ -259,6 +260,46 @@ test('a price below zero is refused before anything else', async () => {
   const world = await declare(OWNER, { name: 'World', instrument: WORLD })
   for (const assetId of [world.id, MISSING])
     await assert.rejects(price(OWNER, assetId, '-0.01', '2026-02-20'), refused('bad_amount'))
+})
+
+test('a price holds ten digits once rounded to eight decimals, and nothing but a number', async () => {
+  const house = await declare(OWNER, { name: 'House share' })
+  const highest = await price(OWNER, house.id, '9999999999.999999994', '2026-02-20')
+  assert.equal(highest.manualPrice, '9999999999.99999999')
+  for (const impossible of [
+    '9999999999.999999995',
+    '10000000000',
+    '-0.000000001',
+    '1e3',
+    'NaN',
+    'Infinity',
+    '',
+  ])
+    await assert.rejects(price(OWNER, house.id, impossible, '2026-02-21'), refused('bad_amount'), impossible)
+  assert.deepEqual(await kept(OWNER), [highest])
+  assert.equal((await pricesOf(OWNER, house.id)).length, 1)
+})
+
+test('a name made of blanks is refused, for a new asset as for one that has a name', async () => {
+  const house = await declare(OWNER, { name: 'House share' })
+  for (const name of ['', '   ', '\t\n', '\u00a0']) {
+    await assert.rejects(declare(OWNER, { name }), refused('invalid_input'))
+    await assert.rejects(declare(OWNER, { name, instrument: WORLD }), refused('invalid_input'))
+    await assert.rejects(
+      inTransaction((tx) => renameAsset(tx, OWNER, house.id, name)),
+      refused('invalid_input'),
+    )
+  }
+  assert.deepEqual(await kept(OWNER), [house])
+})
+
+test('a nature nobody knows is refused', async () => {
+  for (const nature of ['gold', 'Fund', 'security'])
+    await assert.rejects(
+      declare(OWNER, { name: 'House share', nature: nature as AssetNature }),
+      refused('invalid_input'),
+    )
+  assert.deepEqual(await kept(OWNER), [])
 })
 
 test('an asset nothing happened on is forgotten with its prices, and its instrument stays', async () => {

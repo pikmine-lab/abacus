@@ -6,7 +6,7 @@ import { NONE } from './cents.ts'
 import { holdingsOf } from './cost.ts'
 import { natureOf } from './masses.ts'
 import { type Asset, assetsOf, holdAssets, tradesOf } from './rows.ts'
-import type { AssetNature } from './vocabulary.ts'
+import { ASSET_NATURES, type AssetNature } from './vocabulary.ts'
 
 /**
  * What a person holds, or follows: an asset with no operation is simply one being
@@ -32,8 +32,9 @@ export interface AssetSaid {
  * split in half. An asset can thus be declared along with its operation, and again.
  *
  * Refuses with `nature_comes_from_source` a nature said of a quoted asset, which
- * would read as a fact when its source is the one to say it, and with `asset_exists`
- * a name already given.
+ * would read as a fact when its source is the one to say it, with `invalid_input` a
+ * name made of blanks and a nature that does not exist, and with `asset_exists` a name
+ * already given.
  */
 export async function declareAsset(tx: Executor, userId: string, said: AssetSaid): Promise<Asset> {
   const { name, instrument, nature } = said
@@ -42,6 +43,8 @@ export async function declareAsset(tx: Executor, userId: string, said: AssetSaid
       'nature_comes_from_source',
       'A quoted asset is typed by its price source: leave the nature out, or drop the source',
     )
+  requireName(name)
+  if (nature && !ASSET_NATURES.includes(nature)) throw new Refusal('invalid_input', 'Unknown nature')
   // Waits for a declaration of the same name or the same instrument that is not done
   // yet. What it left is read after, in a query of its own, which alone can see it.
   const [declared] = await tx<Asset[]>`
@@ -62,11 +65,19 @@ export async function declareAsset(tx: Executor, userId: string, said: AssetSaid
   return held
 }
 
+function requireName(name: string): void {
+  if (name.trim() === '') throw new Refusal('invalid_input', 'An asset has a name')
+}
+
 const nameTaken = (name: string) =>
   new Refusal('asset_exists', `An asset of this user is already named "${name}"`)
 
-/** Refuses with `asset_not_found`, and with `asset_exists` the name of another asset. */
+/**
+ * Refuses with `asset_not_found`, with `invalid_input` a name made of blanks, and with
+ * `asset_exists` the name of another asset.
+ */
 export async function renameAsset(tx: Executor, userId: string, id: string, name: string): Promise<Asset> {
+  requireName(name)
   try {
     const [renamed] = await tx<Asset[]>`
       update investments.asset set name = ${name}, updated_at = now()
@@ -81,13 +92,21 @@ export async function renameAsset(tx: Executor, userId: string, id: string, name
 }
 
 const PLAIN_DECIMAL = /^-?\d+(\.\d+)?$/
+/** The first price too high for its column, which keeps ten digits before the point. */
+const TOO_HIGH = quantity('10000000000')
 
-/** The price of one unit as its column keeps it, with eight decimals like a quantity. Zero is what a worthless asset is worth. */
+/**
+ * The price of one unit as its column keeps it, with eight decimals like a quantity. It
+ * is judged too high once rounded. Zero is a price: that of what is worth nothing.
+ */
 function keptPrice(text: string): string {
   const price = PLAIN_DECIMAL.test(text) ? quantity(text) : null
   if (!price || compareQuantities(price, NONE) < 0)
-    throw new Refusal('bad_amount', 'A price is never below zero')
-  return quantityText(price)
+    throw new Refusal('bad_amount', 'A price is a number, never below zero')
+  const rounded = quantityText(price)
+  if (compareQuantities(quantity(rounded), TOO_HIGH) >= 0)
+    throw new Refusal('bad_amount', 'A price has ten digits at most before its decimals')
+  return rounded
 }
 
 /**
