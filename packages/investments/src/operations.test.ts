@@ -420,6 +420,59 @@ test('a correction cannot leave a sale selling what was never held', async () =>
   await remove(bought!.id)
 })
 
+test('a sale dated before the purchase that covers it is refused', async () => {
+  await record(buy('2026-02-10', '10', '1000'))
+  await assert.rejects(record(sell('2026-02-09', '1', '110')), refused('oversold'))
+  await record(buy('2026-01-05', '2', '200'))
+  await record(sell('2026-02-09', '2', '220'))
+  await assert.rejects(record(sell('2026-02-09', '0.5', '55')), refused('oversold'))
+})
+
+test('in a batch the days count, not the order of the lines', async () => {
+  await record(sell('2026-02-10', '4', '440'), buy('2026-01-05', '10', '1000'))
+  await assert.rejects(
+    record(buy('2026-03-10', '9', '900'), sell('2026-03-09', '7', '770')),
+    refused('oversold'),
+  )
+})
+
+/** What the former version let in: a sale of 5 dated a month before the purchase of 10 that covers it. */
+const soldTooSoon = async () => {
+  const [bought, sold] = await record(buy('2026-01-05', '10', '1000'), sell('2026-02-05', '5', '550'))
+  await db()`update investments.investment_operation set operated_on = '2026-03-05' where id = ${bought!.id}`
+  await db()`update ledger.cash_entry set happened_on = '2026-03-05' where amount < 0`
+  return { bought: bought!.id, sold: sold!.id }
+}
+
+test('a line already sold too soon stays correctable, as long as it does not get worse', async () => {
+  const { bought, sold } = await soldTooSoon()
+  await correct(sold, { note: 'Order 12' })
+  // As the form of the web says it: everything, changed or not.
+  await correct(bought, {
+    accountId: BROKER,
+    quantity: '10.00000000',
+    amount: '1001',
+    operatedOn: day('2026-03-05'),
+    note: 'Order 13',
+  })
+  await assert.rejects(correct(sold, { quantity: '5.00000001' }), refused('oversold'))
+  await assert.rejects(remove(bought), refused('oversold'))
+  await correct(sold, { quantity: '4' })
+  await assert.rejects(correct(sold, { quantity: '5' }), refused('oversold'))
+  await record(buy('2026-03-06', '1', '100'))
+  await correct(bought, { operatedOn: day('2026-02-04') })
+  await assert.rejects(correct(bought, { operatedOn: day('2026-02-06') }), refused('oversold'))
+})
+
+test('a line already sold too soon still sells no more than it ends with', async () => {
+  const { bought, sold } = await soldTooSoon()
+  // Five are left. Six would not go as low as the sale of February did.
+  await assert.rejects(record(sell('2026-04-05', '6', '660')), refused('oversold'))
+  await assert.rejects(correct(bought, { quantity: '4' }), refused('oversold'))
+  await record(sell('2026-04-05', '5', '550'))
+  await remove(sold)
+})
+
 test('what a correction may not touch is what would make it another operation', async () => {
   const [fee] = await record(on('2026-01-05', 'fee', { amount: '12' }))
   await assert.rejects(correct(fee!.id, { quantity: '3' }), refused('unexpected_quantity'))

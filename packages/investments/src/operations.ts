@@ -165,7 +165,55 @@ async function holdNamed(
 const byLine = (trades: readonly Trade[]) =>
   Map.groupBy(trades, ({ accountId, assetId }) => `${accountId} ${assetId}`)
 
-const oversold = () => new Refusal('oversold', 'That would sell more than was held at the time')
+/** What may not go below zero on a line: the lowest it gets to on any day, and what it ends with. */
+const extremes = (line: readonly Trade[]) => [quantity(lowestOf(line)), line.reduce(moved, NONE)]
+
+/** Whether a line sells more than it holds, and goes further that way than it did. */
+function sinks(after: readonly Trade[], before: readonly Trade[]): boolean {
+  const were = extremes(before)
+  return extremes(after).some(
+    (now, i) => compareQuantities(now, NONE) < 0 && compareQuantities(now, were[i]!) < 0,
+  )
+}
+
+/**
+ * Runs what writes operations about these assets, and refuses with `oversold` what makes
+ * any account sell one before it holds it: every average cost after that would be
+ * nonsense. An account that already did, from before this was refused, stays
+ * correctable: what does not make it worse goes through.
+ */
+async function keepingCovered<T>(
+  tx: Executor,
+  userId: string,
+  assetIds: readonly string[],
+  write: () => Promise<T>,
+): Promise<T> {
+  const before = byLine(await tradesOf(tx, userId, { assetIds }))
+  const written = await write()
+  for (const [line, after] of byLine(await tradesOf(tx, userId, { assetIds })))
+    if (sinks(after, before.get(line) ?? []))
+      throw new Refusal('oversold', 'That would sell more than was held at the time')
+  return written
+}
+
+/** Writes them in the order they are given, and gives them back in it. */
+async function insert(
+  tx: Executor,
+  userId: string,
+  rows: readonly Row[],
+  movementId: string | null,
+): Promise<Kept[]> {
+  return await tx<Kept[]>`
+    insert into investments.investment_operation
+           (user_id, account_id, asset_id, type, quantity, amount, operated_on, note, movement_id)
+    select ${userId}, line.*, ${movementId}::uuid
+    from unnest(${rows.map((row) => row.accountId)}::uuid[], ${rows.map((row) => row.assetId)}::uuid[],
+                ${rows.map((row) => row.type)}::text[], ${rows.map((row) => row.quantity)}::numeric[],
+                ${rows.map((row) => row.amount)}::numeric[], ${rows.map((row) => row.operatedOn)}::date[],
+                ${rows.map((row) => row.note)}::text[]) as line
+    returning ${columns(tx)}
+  `
+}
 
 async function record(
   tx: Executor,
@@ -181,19 +229,7 @@ async function record(
   const assetIds = said.flatMap(({ assetId }) => assetId ?? [])
   const assets = new Set((await assetsOf(tx, userId, assetIds)).map(({ id }) => id))
   const rows = said.map((line) => rowOf(line, accounts, assets))
-  const recorded = await tx<Kept[]>`
-    insert into investments.investment_operation
-           (user_id, account_id, asset_id, type, quantity, amount, operated_on, note, movement_id)
-    select ${userId}, line.*, ${movementId}::uuid
-    from unnest(${rows.map((row) => row.accountId)}::uuid[], ${rows.map((row) => row.assetId)}::uuid[],
-                ${rows.map((row) => row.type)}::text[], ${rows.map((row) => row.quantity)}::numeric[],
-                ${rows.map((row) => row.amount)}::numeric[], ${rows.map((row) => row.operatedOn)}::date[],
-                ${rows.map((row) => row.note)}::text[]) as line
-    returning ${columns(tx)}
-  `
-  for (const trades of byLine(await tradesOf(tx, userId, { assetIds })).values())
-    if (compareQuantities(trades.reduce(moved, NONE), NONE) < 0) throw oversold()
-  return recorded
+  return await keepingCovered(tx, userId, assetIds, () => insert(tx, userId, rows, movementId))
 }
 
 /**
@@ -244,15 +280,6 @@ async function operationOf(tx: Executor, userId: string, id: string): Promise<Ke
   return operation
 }
 
-/** Refuses what leaves one of these lines below zero at any point: every average cost after it would be nonsense. */
-async function requireCovered(tx: Executor, userId: string, touched: readonly Operation[]): Promise<void> {
-  const assetIds = touched.flatMap(({ assetId }) => assetId ?? [])
-  const lines = byLine(await tradesOf(tx, userId, { assetIds }))
-  for (const { accountId, assetId } of touched)
-    if (compareQuantities(quantity(lowestOf(lines.get(`${accountId} ${assetId}`) ?? [])), NONE) < 0)
-      throw oversold()
-}
-
 /**
  * Corrects an operation, and gives the money to correct with it: null when nothing is
  * said, and nothing is then written.
@@ -289,12 +316,16 @@ export async function correctOperation(
     operatedOn: edit.operatedOn ?? before.operatedOn,
     note: edit.note === undefined ? before.note : edit.note,
   }
-  const [after] = await tx<[Kept]>`
-    update investments.investment_operation set ${tx(row)}, updated_at = now()
-    where user_id = ${userId} and id = ${id}
-    returning ${columns(tx)}
-  `
-  await requireCovered(tx, userId, [before, after])
+  const [after] = await keepingCovered(
+    tx,
+    userId,
+    before.assetId ? [before.assetId] : [],
+    () => tx<[Kept]>`
+      update investments.investment_operation set ${tx(row)}, updated_at = now()
+      where user_id = ${userId} and id = ${id}
+      returning ${columns(tx)}
+    `,
+  )
   return { operation: shown(after), cash: legOf(after) }
 }
 
@@ -304,10 +335,14 @@ export async function correctOperation(
  * `oversold` when a sale needed what it bought.
  */
 export async function deleteOperation(tx: Executor, userId: string, id: string): Promise<string> {
-  const operation = await operationOf(tx, userId, id)
-  await tx`delete from investments.investment_operation where user_id = ${userId} and id = ${id}`
-  await requireCovered(tx, userId, [operation])
-  return operation.cashEntryId!
+  const { assetId, cashEntryId } = await operationOf(tx, userId, id)
+  await keepingCovered(
+    tx,
+    userId,
+    assetId ? [assetId] : [],
+    () => tx`delete from investments.investment_operation where user_id = ${userId} and id = ${id}`,
+  )
+  return cashEntryId!
 }
 
 /**
